@@ -168,6 +168,18 @@ Console.WriteLine("Bank importi");
     Check(!Ok(Reply("""{"id":9,"method":"import.receipts","args":{"content":"MUNDbGllbnRCYW5r","fileName":""}}""", a)), "fayl nomisiz rad");
 }
 
+Console.WriteLine("Sotib bo'lmaydigan kodlar");
+{
+    var a = new FakeActions(bases);
+    var list = Reply("""{"id":1,"method":"unsellable.list"}""", a);
+    Check(Ok(list) && list.GetProperty("result")[0].GetProperty("warehouse").GetString() == "Asosiy", "ro'yxat camelCase");
+    Check(Ok(Reply("""{"id":2,"method":"unsellable.remove","args":{"items":[{"inn":"302222222","db":"baza04","code":"0104780001"}]}}""", a))
+          && a.Log.Last() == "unsell:0104780001", "o'chirish");
+    Check(!Ok(Reply("""{"id":3,"method":"unsellable.remove","args":{"items":[]}}""", a)), "bo'sh ro'yxat rad");
+    Check(!Ok(Reply("""{"id":4,"method":"unsellable.remove","args":{"items":[{"code":""}]}}""", a)), "bo'sh kod rad");
+    Check(!Ok(Reply("""{"id":5,"method":"app.open","args":{"target":"unsellable"}}""", a)), "eski tab ochish buyrug'i endi yo'q");
+}
+
 Console.WriteLine("Hodisa");
 {
     var ev = JsonDocument.Parse(ShellProtocol.Event("update.status", new UpdateDto(true, null))).RootElement;
@@ -284,6 +296,11 @@ sealed class FakeActions(List<BaseEntry> bases) : IShellActions
         Log.Add($"create:{b.Id}:{string.Join(",", lines)}");
         return Task.FromResult(new ReportTable("Natija", "", [], [], null, []));
     }
+
+    public IReadOnlyList<UnsellableDto> ListUnsellable() =>
+        [new("0104780001", "Green Market", "302222222", "baza04", "Asosiy", "Pivo", "Pivo 0.5", "sotilgan", "2026-10-03 12:00")];
+
+    public void RemoveUnsellable(IReadOnlyList<UnsellableKeyDto> keys) => Log.Add("unsell:" + string.Join(",", keys.Select(k => k.Code)));
 
     public ReportTable PreviewReceipts(byte[] file, string fileName)
     {

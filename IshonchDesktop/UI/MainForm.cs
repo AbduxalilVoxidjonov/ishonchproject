@@ -55,7 +55,6 @@ public sealed class MainForm : Form
         home.OpenDebtor += b => OpenDebtor(b);
         home.OpenBatchDebtor += OpenBatchDebtor;
         home.Open4790 += async b => await Open4790Async(b);
-        home.OpenUnsellable += OpenUnsellable;
         home.OpenMarkCheck += OpenMarkCheck;
         home.OpenElektr += () => OpenElektrTab();
         home.OpenSolishtiruv += () => OpenSolishtiruvTab();
@@ -398,20 +397,15 @@ public sealed class MainForm : Form
 
     const string UnsellableKey = "unsellable";
 
-    /// <summary>Barcha bazalardan yig'ilgan sotib bo'lmaydigan markirovkalar jadvali — asosiy oynadagi alohida tab.</summary>
-    void OpenUnsellable() => OpenUnsellableTab();
-
+    /// <summary>
+    /// «Sotib bo'lmaydigan markirovkalar» endi yangi interfeysdagi sahifa. Eski versiyada saqlangan ochiq tab tiklanganda
+    /// (yoki select bo'lsa) bosh sahifada shu bo'lim ochiladi.
+    /// </summary>
     void OpenUnsellableTab(bool select = true)
     {
-        if (FindTab(UnsellableKey) is { } existing)
-        {
-            if (select) tabs.SelectedTab = existing;
-            return;
-        }
-        var page = new TabPage("Sotib bo'lmaydigan markirovkalar") { Tag = UnsellableKey, Padding = new Padding(0) };
-        page.Controls.Add(new UnsellableTab());
-        tabs.TabPages.Add(page);
-        if (select) tabs.SelectedTab = page;
+        if (!select) return;
+        tabs.SelectedIndex = 0;
+        home.ShowSection("unsellable");
     }
 
     /// <summary>

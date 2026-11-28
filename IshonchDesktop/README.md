@@ -24,8 +24,11 @@ Baza ro'yxati: `%APPDATA%\Ishonch\bases.json` (tahrirlash: «Ro'yxat faylini och
 - **Telegram**: hisobotni bir tugma bilan yuborish (jami va izohlar — xabar, jadval — CSV fayl). Bot tokeni va chat ID —
   Yordam va sozlamalar → Telegram, «Saqlash va sinov xabari».
 - **Bank importi** (Hisobotlar → «Bank importi»): bank-klientning 1C formatidagi fayli (`1CClientBankExchange`, Windows-1251/DOS/UTF-8)
-  o'qiladi, har to'lov kirim/chiqim va kontragent 1C da INN bo'yicha topilgan-topilmagani ko'rsatiladi. **Faqat ko'rish** —
-  1C da hujjat yaratish keyingi bosqich (haqiqiy bazada sinovdan keyin, tasdiqlash bilan).
+  o'qiladi, har to'lov kirim/chiqim va kontragent 1C da INN bo'yicha topilgan-topilmagani ko'rsatiladi. «1C da qoralama yaratish» —
+  tasdiqlashdan keyin kontragenti topilganlar uchun **o'tkazilmagan** «Поступление/Списание с расчетного счета» yaratiladi
+  (maydonlar shu turdagi oxirgi hujjatdan; takroriy to'lov yaratilmaydi; izohda «Ishonch: bank ko'chirmasidan»).
+- **Soliq cheklari** (Hisobotlar → «Soliq cheklari»): my.soliq.uz eksporti (Excel/CSV) → kunma-kun cheklar, naqd, karta, jami, QQS.
+- **Sotib bo'lmaydigan markirovkalar** endi yangi interfeysdagi sahifa (WinForms tabi olib tashlandi).
 - Interfeys React'da (`../shell-ui`), exe ichiga joylangan va WebView2 da ochiladi — internet kerak emas.
   1C tablari, markirovka/E-POS avtomatikasi, o'ng paneldagi bo'limlar va tablar o'zgarmagan.
 - Testlar: `dotnet run --project tests/ShellTests` (protokol), `cd ../shell-ui && npm test`.

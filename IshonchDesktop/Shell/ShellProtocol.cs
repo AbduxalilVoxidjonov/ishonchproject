@@ -33,6 +33,11 @@ public sealed record IntegrationsDto(bool AiConfigured, string KnowledgePath, in
 
 public sealed record TelegramTestDto(bool Ok, string Message);
 
+/// <summary>Sotib bo'lmaydigan markirovka kodi (Marking/UnsellableStore).</summary>
+public sealed record UnsellableDto(string Code, string Firm, string Inn, string Db, string Warehouse, string Name, string Product, string Reason, string Time);
+
+public sealed record UnsellableKeyDto(string Inn, string Db, string Code);
+
 /// <summary>Interfeys so'raydigan ishlar. ShellHost ularni MainForm dagi mavjud Open… metodlariga va IshonchCore ga uzatadi.</summary>
 public interface IShellActions
 {
@@ -76,6 +81,8 @@ public interface IShellActions
     Task<ReportTable> CreateBankDocumentsAsync(BaseEntry b, byte[] file, IReadOnlyList<int> lines, CancellationToken ct);
     /// <summary>my.soliq.uz cheklari fayli → kunma-kun yig'indi (1C ga tegmaydi).</summary>
     ReportTable PreviewReceipts(byte[] file, string fileName);
+    IReadOnlyList<UnsellableDto> ListUnsellable();
+    void RemoveUnsellable(IReadOnlyList<UnsellableKeyDto> keys);
 }
 
 public static class ShellProtocol
@@ -88,7 +95,7 @@ public static class ShellProtocol
 
     /// <summary>Bazaga bog'liq bo'lmagan bo'limlar ("soliq" va "markCheck" — umumiy, firmasiz).</summary>
     public static readonly IReadOnlySet<string> AppTargets = new HashSet<string>(StringComparer.Ordinal)
-        { "soliq", "markCheck", "batchDebtor", "unsellable", "elektr", "solishtiruv", "crm" };
+        { "soliq", "markCheck", "batchDebtor", "elektr", "solishtiruv", "crm" };
 
     public static readonly IReadOnlySet<string> HelpActions = new HashSet<string>(StringComparer.Ordinal)
         { "copyPhone", "telegram", "problemLog", "dataFolder", "updateSettings", "about" };
@@ -286,6 +293,24 @@ public static class ShellProtocol
             }
             case "import.bank":
                 return await a.PreviewBankImportAsync(Base(args, a), File(args), ct);
+            case "unsellable.list":
+                return a.ListUnsellable();
+            case "unsellable.remove":
+            {
+                if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
+                    throw new ShellException("Kodlar tanlanmagan.");
+                var keys = new List<UnsellableKeyDto>();
+                foreach (var it in items.EnumerateArray())
+                {
+                    if (it.ValueKind != JsonValueKind.Object) throw new ShellException("Kod noto'g'ri.");
+                    var code = Str(it, "code");
+                    if (code.Length is 0 or > 500) throw new ShellException("Kod noto'g'ri.");
+                    keys.Add(new UnsellableKeyDto(Str(it, "inn"), Str(it, "db"), code));
+                }
+                if (keys.Count is 0 or > 20_000) throw new ShellException("Kodlar soni noto'g'ri.");
+                a.RemoveUnsellable(keys);
+                return null;
+            }
             case "import.receipts":
             {
                 var name = Str(args, "fileName");
