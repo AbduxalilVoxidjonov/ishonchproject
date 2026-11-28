@@ -94,5 +94,24 @@
     <EmbeddedResource Include="..\elektr\parallel-app\src\engine.js" LogicalName="elektr/engine.js" />
   </ItemGroup>
 
-</Project>
+  <!--
+    1C COM worker (IshonchComWorker, .NET Framework 4.8) ikki bitlikda yig'iladi va exe ichiga joylanadi:
+    32-bit 1C uchun x86, 64-bit 1C uchun x64. Ishonch ishga tushganda kerakligini %LOCALAPPDATA% ga chiqaradi.
+  -->
+  <Target Name="BuildComWorkers" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <ComWorkerProject>$(MSBuildProjectDirectory)/../IshonchComWorker/IshonchComWorker.csproj</ComWorkerProject>
+      <ComWorkerOut>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)comworker/</ComWorkerOut>
+    </PropertyGroup>
+    <MSBuild Projects="$(ComWorkerProject)" Targets="Restore" Properties="MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
+    <MSBuild Projects="$(ComWorkerProject)" Targets="Build"
+             Properties="Configuration=Release;PlatformTarget=x86;IntermediateOutputPath=obj/x86/;OutDir=$(ComWorkerOut)x86/" />
+    <MSBuild Projects="$(ComWorkerProject)" Targets="Build"
+             Properties="Configuration=Release;PlatformTarget=x64;IntermediateOutputPath=obj/x64/;OutDir=$(ComWorkerOut)x64/" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(ComWorkerOut)x86/IshonchComWorker.exe" LogicalName="comworker/x86/IshonchComWorker.exe" />
+      <EmbeddedResource Include="$(ComWorkerOut)x64/IshonchComWorker.exe" LogicalName="comworker/x64/IshonchComWorker.exe" />
+    </ItemGroup>
+  </Target>
 
+</Project>

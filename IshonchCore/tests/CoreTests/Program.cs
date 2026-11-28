@@ -163,6 +163,26 @@ Console.WriteLine("COM worker protokoli (soxta worker, haqiqiy protokol kodi)");
     }
 }
 
+Console.WriteLine("Avtomatik rejim (COM → OData)");
+{
+    var fake = new Fake1C();
+    using var oc = new ODataClient(new OneCConnection("http://srv/b", "Админ", "123"), fake);
+    var created = 0;
+    var auto = new FallbackAccountingData(new ComAccountingData(new FailingRunner(new ComNotAvailableException("comcntr yo'q"))),
+        () => { created++; return new ODataAccountingData(oc); });
+    var t = await new AccountingReports(auto).TrialBalanceAsync(oct);
+    Check(t.Rows.Count == 5 && t.Notes.Last().StartsWith("Manba: OData (COM ishlamadi: comcntr yo'q)"), "COM yo'q → OData, izohda sababi");
+    await new AccountingReports(auto).DebtsAsync(new DateOnly(2026, 10, 31));
+    Check(created == 1, "OData ga bir marta o'tadi va shunda qoladi");
+
+    var loginFail = new FallbackAccountingData(new ComAccountingData(new FailingRunner(new OneCException("1C (COM): Идентификация не выполнена"))),
+        () => throw new InvalidOperationException("OData ga o'tmasligi kerak edi"));
+    await Throws<OneCException>(() => new AccountingReports(loginFail).TrialBalanceAsync(oct), "login xatosi OData ga o'tkazmaydi", "Идентификация");
+
+    var ok = new FallbackAccountingData(new ComAccountingData(new FakeRunner()), () => throw new InvalidOperationException("kerak emas"));
+    Check((await new AccountingReports(ok).TrialBalanceAsync(oct)).Notes.Last() == "Manba: COM.", "COM ishlasa — COM");
+}
+
 Console.WriteLine("Xatolar");
 {
     using var c = new ODataClient(new OneCConnection("http://srv/b", "Админ", "123"), new Fake1C { NoRegister = true });
@@ -583,5 +603,12 @@ sealed class FakeRunner : IOneCQueryRunner
         return Task.FromResult(t);
     }
 
+    public void Dispose() { }
+}
+
+sealed class FailingRunner(Exception error) : IOneCQueryRunner
+{
+    public Task<IReadOnlyList<string>> AccountingRegistersAsync(CancellationToken ct) => Task.FromException<IReadOnlyList<string>>(error);
+    public Task<QueryTable> QueryAsync(string text, IReadOnlyList<QueryParam> parameters, CancellationToken ct) => Task.FromException<QueryTable>(error);
     public void Dispose() { }
 }

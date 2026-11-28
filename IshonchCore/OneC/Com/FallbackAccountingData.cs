@@ -1,0 +1,49 @@
+using IshonchCore.Reports;
+
+namespace IshonchCore.OneC.Com;
+
+/// <summary>
+/// «Avtomatik» rejim: avval COM; komponent yo'q yoki ishga tushmasa (<see cref="ComNotAvailableException"/>) — OData,
+/// va shu sessiya oxirigacha OData da qoladi. Login yoki so'rov xatosi (COM bor, lekin 1C rad etdi) OData ga o'tkazmaydi.
+/// </summary>
+public sealed class FallbackAccountingData(IAccountingData com, Func<IAccountingData> odata) : IAccountingData
+{
+    IAccountingData? fallback;
+    string? reason;
+
+    public string Name => fallback is null ? com.Name : $"{fallback.Name} (COM ishlamadi: {reason})";
+
+    /// <summary>COM ishlamay OData ga o'tilgan bo'lsa — sababi.</summary>
+    public string? FallbackReason => reason;
+
+    async Task<T> Run<T>(Func<IAccountingData, Task<T>> f)
+    {
+        if (fallback is not null) return await f(fallback);
+        try
+        {
+            return await f(com);
+        }
+        catch (ComNotAvailableException e)
+        {
+            reason = e.Message;
+            fallback = odata();
+            return await f(fallback);
+        }
+    }
+
+    public Task<IReadOnlyList<AccountTurnover>> TurnoversAsync(Period period, CancellationToken ct) => Run(d => d.TurnoversAsync(period, ct));
+
+    public Task<(decimal Opening, IReadOnlyList<DayTurnover> Days)> DailyAsync(Period period, IReadOnlyList<string> prefixes, CancellationToken ct) =>
+        Run(d => d.DailyAsync(period, prefixes, ct));
+
+    public Task<IReadOnlyList<PartyBalance>> PartyBalancesAsync(DateOnly date, IReadOnlyList<string> prefixes, CancellationToken ct) =>
+        Run(d => d.PartyBalancesAsync(date, prefixes, ct));
+}
+
+/// <summary>COM bu kompyuterda yo'q (masalan comcntr.dll ro'yxatdan o'tmagan): har so'rovda sababi bilan xato.</summary>
+public sealed class ComUnavailableRunner(string reason) : IOneCQueryRunner
+{
+    public Task<IReadOnlyList<string>> AccountingRegistersAsync(CancellationToken ct) => Task.FromException<IReadOnlyList<string>>(new ComNotAvailableException(reason));
+    public Task<QueryTable> QueryAsync(string text, IReadOnlyList<QueryParam> parameters, CancellationToken ct) => Task.FromException<QueryTable>(new ComNotAvailableException(reason));
+    public void Dispose() { }
+}

@@ -93,7 +93,16 @@ export interface OneCInfo {
   hasPassword: boolean;
   remembered: boolean;
   canRemember: boolean;
+  /** auto — avval COM, ishlamasa OData; com; odata. */
+  mode: OneCMode;
+  comServer: string;
+  comBase: string;
+  /** Kompyuterdagi 1C platformasi va COM holati (matn). */
+  comStatus: string;
 }
+
+/** C#: ShellProtocol.OneCModes */
+export type OneCMode = 'auto' | 'com' | 'odata';
 
 export interface OneCTest {
   ok: boolean;

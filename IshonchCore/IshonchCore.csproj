@@ -6,6 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>IshonchCore</RootNamespace>
+    <!-- tests/ ichidagi loyihalar (CoreTests, FakeComWorker) kutubxonaga kirmaydi -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
