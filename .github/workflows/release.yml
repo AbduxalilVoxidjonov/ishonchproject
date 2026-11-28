@@ -43,6 +43,9 @@ jobs:
       - name: Interfeys protokoli testlari
         run: dotnet run -c Release --project IshonchDesktop/tests/ShellTests/ShellTests.csproj
 
+      - name: 1C OData va hisobotlar testlari
+        run: dotnet run -c Release --project IshonchCore/tests/CoreTests/CoreTests.csproj
+
       - name: Testlar
         run: dotnet run -c Release --project IshonchDesktop/tests/AppTests/AppTests.csproj
 

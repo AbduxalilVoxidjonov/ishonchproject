@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 1C ma'lumotlari (OData), hisobotlar va bilimlar bazasi. Windows ga bog'liq emas: Mac/Linux da ham sinovdan o'tadi. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>IshonchCore</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="tests\**" />
+    <InternalsVisibleTo Include="CoreTests" />
+  </ItemGroup>
+
+</Project>
