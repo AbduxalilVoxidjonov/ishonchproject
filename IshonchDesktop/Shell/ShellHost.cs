@@ -1,4 +1,8 @@
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using IshonchCore.OneC;
+using IshonchCore.Reports;
 using IshonchDesktop.Models;
 using IshonchDesktop.UI;
 using IshonchDesktop.Update;
@@ -150,12 +154,19 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         _ => "application/octet-stream",
     };
 
-    void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    async void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
         // Faqat o'zimizning sahifadan
         if (core is null || !e.Source.StartsWith(Origin, StringComparison.OrdinalIgnoreCase)) return;
-        var reply = ShellProtocol.Handle(e.WebMessageAsJson, this, ex => Log.Error("Shell buyrug'i", ex));
-        if (reply is not null) core.PostWebMessageAsJson(reply);
+        try
+        {
+            var reply = await ShellProtocol.HandleAsync(e.WebMessageAsJson, this, ex => Log.Error("Shell buyrug'i", ex));
+            if (reply is not null && core is not null && !IsDisposed) core.PostWebMessageAsJson(reply);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Shell javobi", ex);
+        }
     }
 
     void Post(string name, object? data)
@@ -294,4 +305,95 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
     public void Help(string action) => HelpAction?.Invoke(action);
 
     public void Copy(string text) => Clipboard.SetText(text);
+
+    // ---- 1C (OData) va hisobotlar ----------------------------------------------------------------
+
+    static readonly byte[] Entropy = "Ishonch.OneC.v1"u8.ToArray();
+
+    /// <summary>«Eslab qolinmagan» parollar — faqat dastur yopilguncha xotirada.</summary>
+    readonly Dictionary<string, string> sessionPasswords = new();
+    /// <summary>Har baza uchun bitta klient (login/parol o'zgarsa yangilanadi).</summary>
+    readonly Dictionary<string, (string Sig, ODataClient Client, AccountingReports Reports)> clients = new();
+
+    OneCPrefs? Prefs(BaseEntry b) => settings.OneCByBase.TryGetValue(b.ProfileKey, out var p) ? p : null;
+
+    string? Password(BaseEntry b)
+    {
+        if (sessionPasswords.TryGetValue(b.ProfileKey, out var s)) return s;
+        if (Prefs(b)?.PasswordProtected is not { Length: > 0 } enc) return null;
+        try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(enc), Entropy, DataProtectionScope.CurrentUser)); }
+        catch (Exception e) when (e is CryptographicException or FormatException) { return null; } // boshqa foydalanuvchida shifrlangan
+    }
+
+    public OneCInfoDto GetOneC(BaseEntry b)
+    {
+        string url;
+        try { url = new OneCConnection(b.Url, "", "").ODataRoot.ToString(); }
+        catch (OneCException e) { url = e.Message; }
+        var p = Prefs(b);
+        return new OneCInfoDto(url, p?.User ?? "", Password(b) is not null, p?.PasswordProtected is not null, CanRemember: true);
+    }
+
+    public void SaveOneC(BaseEntry b, string user, string? password, bool remember)
+    {
+        var p = Prefs(b) ?? (settings.OneCByBase[b.ProfileKey] = new OneCPrefs());
+        p.User = user;
+        if (password is not null) sessionPasswords[b.ProfileKey] = password;
+        var current = Password(b);
+        p.PasswordProtected = remember && current is not null
+            ? Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(current), Entropy, DataProtectionScope.CurrentUser))
+            : null;
+        settings.Save();
+        DropClient(b);
+    }
+
+    void DropClient(BaseEntry b)
+    {
+        if (clients.Remove(b.ProfileKey, out var c)) c.Client.Dispose();
+    }
+
+    AccountingReports Reports(BaseEntry b)
+    {
+        var user = Prefs(b)?.User ?? "";
+        var password = Password(b);
+        if (user.Length == 0 || password is null)
+            throw new ShellException("Bu baza uchun 1C login va parol kiritilmagan (Hisobotlar → «1C ulanish»).");
+        var sig = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(b.Url + "\n" + user + "\n" + password)));
+        if (clients.TryGetValue(b.ProfileKey, out var c) && c.Sig == sig) return c.Reports;
+        DropClient(b);
+        var client = new ODataClient(new OneCConnection(b.Url, user, password), timeout: TimeSpan.FromMinutes(3));
+        var reports = new AccountingReports(client);
+        clients[b.ProfileKey] = (sig, client, reports);
+        return reports;
+    }
+
+    public async Task<OneCTestDto> TestOneCAsync(BaseEntry b, CancellationToken ct)
+    {
+        var reports = Reports(b);
+        AccountingSource? src = null;
+        string? missing = null;
+        try { src = await reports.SourceAsync(ct); }
+        catch (ReportException e) { missing = e.Message; }
+        // SourceAsync obyektlar ro'yxatini allaqachon olgan; sonini ko'rsatish uchun yana bir marta (kichik so'rov)
+        var count = (await clients[b.ProfileKey].Client.GetEntitySetsAsync(ct)).Count;
+        return src is not null
+            ? new OneCTestDto(true, $"Ulandi. Nashr qilingan obyektlar: {count}. Hisobotlar uchun: {src.Register}.", count)
+            : new OneCTestDto(false, $"Ulandi ({count} ta obyekt), lekin {missing}", count);
+    }
+
+    public async Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, CancellationToken ct)
+    {
+        var r = Reports(b);
+        var started = DateTime.Now;
+        var table = kind switch
+        {
+            "trialBalance" => await r.TrialBalanceAsync(period, ct),
+            "cash" => await r.DailyCashAsync(period, bank: false, ct),
+            "bank" => await r.DailyCashAsync(period, bank: true, ct),
+            "debts" => await r.DebtsAsync(period.To, ct),
+            _ => throw new ShellException("Noma'lum hisobot: " + kind),
+        };
+        Log.Write($"Hisobot {kind} {b.Db} {period}: {table.Rows.Count} qator, {(DateTime.Now - started).TotalSeconds:0.0} s");
+        return table;
+    }
 }

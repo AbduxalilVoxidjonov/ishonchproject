@@ -122,6 +122,9 @@ public sealed class Settings
 
     public Dictionary<string, MarkedPrefs> MarkedByBase { get; set; } = new();
 
+    /// <summary>1C OData ulanishi (hisobotlar uchun) — har baza (ProfileKey) uchun login va DPAPI bilan shifrlangan parol.</summary>
+    public Dictionary<string, OneCPrefs> OneCByBase { get; set; } = new();
+
     /// <summary>Har baza o'z E-POS Communicator i va fiskal moduli bilan ishlaydi (bir bazaning cheki boshqasinikiga ketmasin).</summary>
     public Dictionary<string, EposPrefs> EposByBase { get; set; } = new();
 
@@ -170,6 +173,14 @@ public sealed class UnmarkedPrefs
     public bool RefreshInventory { get; set; } = true;
     /// <summary>Dastur yangilab turadigan «Инвентаризация товаров» hujjati raqami.</summary>
     public string? InventoryNumber { get; set; }
+}
+
+/// <summary>Bitta bazaning 1C OData ulanishi. Parol ochiq holda hech qachon yozilmaydi.</summary>
+public sealed class OneCPrefs
+{
+    public string User { get; set; } = "";
+    /// <summary>DPAPI (CurrentUser) bilan shifrlangan parol, base64; null — eslab qolinmagan.</summary>
+    public string? PasswordProtected { get; set; }
 }
 
 /// <summary>Bitta bazaning E-POS i: Communicator manzili va unga biriktirilgan fiskal modul.</summary>

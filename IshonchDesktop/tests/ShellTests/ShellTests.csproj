@@ -11,6 +11,7 @@
   <ItemGroup>
     <Compile Include="..\..\Shell\ShellProtocol.cs" Link="ShellProtocol.cs" />
     <Compile Include="..\..\Models\BaseEntry.cs" Link="BaseEntry.cs" />
+    <ProjectReference Include="..\..\..\IshonchCore\IshonchCore.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,4 +1,4 @@
-import { ArrowUpRight, LifeBuoy, Moon, Sun, Users, type LucideIcon } from 'lucide-react';
+import { ArrowUpRight, BarChart3, LifeBuoy, Moon, Sun, Users, type LucideIcon } from 'lucide-react';
 import { tools, type ActionDef, type SectionId } from '../lib/actions';
 import { cx } from './ui';
 
@@ -45,6 +45,7 @@ export function Sidebar({
 
       <nav className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto" aria-label="Bo'limlar">
         {page('bases', 'Bazalar', Users)}
+        {page('reports', 'Hisobotlar', BarChart3)}
 
         <div className="mb-1 mt-5 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 max-lg:hidden">Vositalar</div>
         <div className="my-2 border-t border-slate-200 dark:border-slate-800 lg:hidden" />

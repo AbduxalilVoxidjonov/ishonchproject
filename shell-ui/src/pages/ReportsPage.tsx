@@ -1,0 +1,274 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle, CheckCircle2, ClipboardCopy, KeyRound, Loader2, Play, PlugZap, Save, Scale, Wallet, Landmark, BookOpen,
+  type LucideIcon,
+} from 'lucide-react';
+import { bridge } from '../lib/bridge';
+import { formatCell, monthRange, toTsv } from '../lib/format';
+import type { BaseInfo, OneCInfo, OneCTest, ReportKind, ReportTable } from '../lib/types';
+import { Button, Card, PageHeader, cx } from '../components/ui';
+
+const kinds: { id: ReportKind; title: string; hint: string; icon: LucideIcon; singleDate?: boolean }[] = [
+  { id: 'trialBalance', title: 'ОСВ', hint: 'Aylanma-saldo vedomosti — barcha hisoblar', icon: BookOpen },
+  { id: 'cash', title: 'Kassa', hint: '50xx kunma-kun, manfiy kunlar', icon: Wallet },
+  { id: 'bank', title: 'Bank', hint: '51xx/52xx kunma-kun', icon: Landmark },
+  { id: 'debts', title: 'Qarzlar', hint: 'Debitor/kreditor kontragentlar bo\'yicha', icon: Scale, singleDate: true },
+];
+
+type Status = { tone: 'ok' | 'error' | 'info'; text: string } | null;
+
+export function ReportsPage({ selected, onPickBase, onCopy }: {
+  selected: BaseInfo | null;
+  onPickBase: () => void;
+  onCopy: (text: string) => void;
+}) {
+  const [kind, setKind] = useState<ReportKind>('trialBalance');
+  const [range, setRange] = useState(() => monthRange(-1));
+  const [table, setTable] = useState<ReportTable | null>(null);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [info, setInfo] = useState<OneCInfo | null>(null);
+  const [showConn, setShowConn] = useState(false);
+
+  const loadInfo = useCallback(async () => {
+    if (!selected) return;
+    try {
+      const i = await bridge.call<OneCInfo>('onec.get', { id: selected.id });
+      setInfo(i);
+      setShowConn(!i.user || !i.hasPassword);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [selected]);
+
+  useEffect(() => { setTable(null); setError(null); setInfo(null); void loadInfo(); }, [loadInfo]);
+
+  if (!selected) {
+    return (
+      <div className="mx-auto max-w-3xl">
+        <PageHeader title="Hisobotlar" subtitle="1C ma'lumotlari to'g'ridan-to'g'ri (OData orqali, faqat o'qish)" />
+        <Card className="p-8 text-center">
+          <p className="text-slate-600 dark:text-slate-300">Hisobot uchun avval bazani tanlang.</p>
+          <Button variant="primary" className="mt-4" onClick={onPickBase}>Bazani tanlash</Button>
+        </Card>
+      </div>
+    );
+  }
+
+  const current = kinds.find((k) => k.id === kind)!;
+  const ready = !!info?.user && !!info?.hasPassword;
+
+  const run = async () => {
+    setRunning(true);
+    setError(null);
+    try {
+      const from = current.singleDate ? range.to : range.from;
+      setTable(await bridge.call<ReportTable>('report.run', { id: selected.id, kind, from, to: range.to }));
+    } catch (e) {
+      setTable(null);
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto flex h-full max-w-6xl flex-col">
+      <PageHeader title="Hisobotlar" subtitle={`${selected.firm} · ${selected.db} — 1C dan to'g'ridan-to'g'ri, faqat o'qish`}>
+        <Button icon={KeyRound} onClick={() => setShowConn((v) => !v)}>
+          1C ulanish {ready ? <CheckCircle2 className="h-4 w-4 text-emerald-500" /> : <AlertTriangle className="h-4 w-4 text-amber-500" />}
+        </Button>
+      </PageHeader>
+
+      {showConn && info && <ConnectionCard base={selected} info={info} onSaved={loadInfo} />}
+
+      <Card className="mb-4 p-4">
+        <div className="flex flex-wrap items-end gap-4">
+          <div>
+            <div className="mb-1.5 text-xs font-medium text-slate-500">Hisobot</div>
+            <div className="flex rounded-lg border border-slate-200 p-0.5 dark:border-slate-700" role="tablist">
+              {kinds.map((k) => (
+                <button
+                  key={k.id}
+                  role="tab"
+                  aria-selected={kind === k.id}
+                  title={k.hint}
+                  onClick={() => { setKind(k.id); setTable(null); }}
+                  className={cx(
+                    'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium',
+                    kind === k.id ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',
+                  )}
+                >
+                  <k.icon className="h-4 w-4" /> {k.title}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {!current.singleDate && (
+            <label className="text-sm">
+              <div className="mb-1.5 text-xs font-medium text-slate-500">Dan</div>
+              <input type="date" value={range.from} onChange={(e) => setRange((r) => ({ ...r, from: e.target.value }))} className={inputCls} />
+            </label>
+          )}
+          <label className="text-sm">
+            <div className="mb-1.5 text-xs font-medium text-slate-500">{current.singleDate ? 'Sana holatiga' : 'Gacha'}</div>
+            <input type="date" value={range.to} onChange={(e) => setRange((r) => ({ ...r, to: e.target.value }))} className={inputCls} />
+          </label>
+          <div className="flex gap-1">
+            <Button variant="ghost" onClick={() => setRange(monthRange(0))}>Joriy oy</Button>
+            <Button variant="ghost" onClick={() => setRange(monthRange(-1))}>O'tgan oy</Button>
+          </div>
+          <Button variant="primary" icon={running ? Loader2 : Play} onClick={() => void run()} disabled={running || !ready || !range.to || (!current.singleDate && !range.from)}
+            className={cx('ml-auto', running && '[&>svg]:animate-spin')}>
+            {running ? 'Olinmoqda…' : 'Shakllantirish'}
+          </Button>
+        </div>
+        {!ready && <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">Avval «1C ulanish» da shu baza uchun login va parolni kiriting.</p>}
+      </Card>
+
+      {error && (
+        <div className="mb-4 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-500/30 dark:bg-red-950/50 dark:text-red-200">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> <span>{error}</span>
+        </div>
+      )}
+
+      {table && <ReportView table={table} onCopy={() => onCopy(toTsv(table))} />}
+      {!table && !error && !running && ready && (
+        <div className="grid flex-1 place-items-center text-sm text-slate-400">Hisobot va davrni tanlab, «Shakllantirish» ni bosing.</div>
+      )}
+    </div>
+  );
+}
+
+const inputCls =
+  'h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-900 outline-none focus:border-brand-400 focus:ring-4 focus:ring-brand-100 ' +
+  'dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:[color-scheme:dark] dark:focus:ring-brand-500/20';
+
+function ConnectionCard({ base, info, onSaved }: { base: BaseInfo; info: OneCInfo; onSaved: () => Promise<void> }) {
+  const [user, setUser] = useState(info.user);
+  const [password, setPassword] = useState('');
+  const [remember, setRemember] = useState(info.remembered || !info.user);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<Status>(null);
+
+  const save = async (andTest: boolean) => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      await bridge.call('onec.save', { id: base.id, user, password: password || undefined, remember });
+      setPassword('');
+      await onSaved();
+      if (andTest) {
+        const t = await bridge.call<OneCTest>('onec.test', { id: base.id });
+        setStatus({ tone: t.ok ? 'ok' : 'error', text: t.message });
+      } else setStatus({ tone: 'info', text: 'Saqlandi.' });
+    } catch (e) {
+      setStatus({ tone: 'error', text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card className="mb-4 p-4">
+      <div className="mb-3 flex items-center gap-2">
+        <PlugZap className="h-4 w-4 text-brand-600" />
+        <h2 className="font-semibold text-slate-900 dark:text-white">1C ulanish (OData)</h2>
+        <span className="ml-2 truncate text-xs text-slate-400" title={info.oDataUrl}>{info.oDataUrl}</span>
+      </div>
+      <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); void save(true); }}>
+        <label className="text-sm">
+          <div className="mb-1.5 text-xs font-medium text-slate-500">1C foydalanuvchi</div>
+          <input value={user} onChange={(e) => setUser(e.target.value)} autoComplete="off" className={cx(inputCls, 'w-56')} placeholder="Абдуллаев Ш." />
+        </label>
+        <label className="text-sm">
+          <div className="mb-1.5 text-xs font-medium text-slate-500">Parol {info.hasPassword && <span className="text-emerald-600">(saqlangan)</span>}</div>
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password"
+            className={cx(inputCls, 'w-48')} placeholder={info.hasPassword ? '•••••• (o\'zgartirish)' : ''} />
+        </label>
+        <label className="flex h-9 items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="h-4 w-4 accent-brand-600" />
+          Eslab qolish (Windows foydalanuvchisiga shifrlangan)
+        </label>
+        <div className="ml-auto flex gap-2">
+          <Button icon={Save} onClick={() => void save(false)} disabled={busy || !user.trim()}>Saqlash</Button>
+          <Button type="submit" variant="primary" icon={busy ? Loader2 : PlugZap} disabled={busy || !user.trim() || (!password && !info.hasPassword)}>
+            Saqlash va tekshirish
+          </Button>
+        </div>
+      </form>
+      {status && (
+        <p className={cx('mt-3 text-sm', status.tone === 'ok' ? 'text-emerald-700 dark:text-emerald-400' : status.tone === 'error' ? 'text-red-700 dark:text-red-400' : 'text-slate-500')}>
+          {status.text}
+        </p>
+      )}
+      <p className="mt-2 text-xs text-slate-400">
+        Bazada «Standart OData interfeysi» nashr qilingan va tarkibiga Хозрасчетный registri, hisoblar rejasi va kontragentlar qo'shilgan bo'lishi kerak.
+      </p>
+    </Card>
+  );
+}
+
+function ReportView({ table, onCopy }: { table: ReportTable; onCopy: () => void }) {
+  const numeric = (k: string) => table.columns.find((c) => c.key === k)?.kind === 'money';
+  return (
+    <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+        <div>
+          <h2 className="font-semibold text-slate-900 dark:text-white">{table.title}</h2>
+          <p className="text-xs text-slate-500">{table.subtitle} · {table.rows.length} qator</p>
+        </div>
+        <Button icon={ClipboardCopy} onClick={onCopy} className="ml-auto" title="Jadvalni nusxalab, Excel'ga qo'yish (Ctrl+V)">Excel uchun nusxalash</Button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">
+        <table className="w-full border-collapse text-sm">
+          <thead className="sticky top-0 z-10 bg-slate-50 text-xs font-semibold text-slate-500 dark:bg-slate-900 dark:text-slate-400">
+            <tr>
+              {table.columns.map((c) => (
+                <th key={c.key} className={cx('whitespace-nowrap border-b border-slate-200 px-3 py-2.5 dark:border-slate-800', numeric(c.key) ? 'text-right' : 'text-left')}>
+                  {c.title}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {table.rows.map((r, i) => (
+              <tr key={i} className={cx('border-b border-slate-100 dark:border-slate-800/70', r._tone === 'warn' ? 'bg-amber-50 dark:bg-amber-500/10' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40')}>
+                {table.columns.map((c) => {
+                  const v = r[c.key];
+                  return (
+                    <td key={c.key} className={cx('px-3 py-2', numeric(c.key) ? 'whitespace-nowrap text-right tabular-nums' : '',
+                      typeof v === 'number' && v < 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-700 dark:text-slate-200')}>
+                      {formatCell(c, v)}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+            {table.rows.length === 0 && (
+              <tr><td colSpan={table.columns.length} className="p-8 text-center text-slate-500">Bu davrda ma'lumot yo'q.</td></tr>
+            )}
+          </tbody>
+          {table.totals && (
+            <tfoot className="sticky bottom-0 bg-slate-100 font-semibold dark:bg-slate-800">
+              <tr>
+                {table.columns.map((c) => (
+                  <td key={c.key} className={cx('px-3 py-2.5 text-slate-900 dark:text-white', numeric(c.key) && 'whitespace-nowrap text-right tabular-nums')}>
+                    {formatCell(c, table.totals![c.key])}
+                  </td>
+                ))}
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+      {table.notes.length > 0 && (
+        <div className="border-t border-slate-200 px-4 py-2.5 text-xs text-slate-500 dark:border-slate-800">
+          {table.notes.map((n, i) => <p key={i}>• {n}</p>)}
+        </div>
+      )}
+    </Card>
+  );
+}

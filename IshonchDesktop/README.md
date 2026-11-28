@@ -14,6 +14,10 @@ Baza ro'yxati: `%APPDATA%\Ishonch\bases.json` (tahrirlash: «Ro'yxat faylini och
 - Amallar bitta joyda: tanlangan bazaga oidlari — o'ng panelda (Asosiy, Savdo va markirovka, Hisob-kitob),
   bazaga bog'liq bo'lmaganlari — chap menyuning «Vositalar» qismida (bosilsa o'z tabi ochiladi).
 - 1C tabi yonidagi panellar, tab qatori va manzil qatori yangi interfeys ranglariga o'tkazildi (`UI/PanelStyle.cs`).
+- **Hisobotlar** (chap menyu): ОСВ, kassa va bank kunma-kun (manfiy kunlar ajratiladi), debitor/kreditor qarzlar —
+  1C dan OData orqali to'g'ridan-to'g'ri, faqat o'qish; «Excel uchun nusxalash». Har baza uchun 1C login va parol
+  (Windows foydalanuvchisiga DPAPI bilan shifrlangan). Bazada «Standart OData interfeysi» nashr qilingan bo'lishi kerak.
+  Mantiq `../IshonchCore` da (Windows ga bog'liq emas, `tests/CoreTests`). Haqiqiy bazada hali tekshirilmagan.
 - Interfeys React'da (`../shell-ui`), exe ichiga joylangan va WebView2 da ochiladi — internet kerak emas.
   1C tablari, markirovka/E-POS avtomatikasi, o'ng paneldagi bo'limlar va tablar o'zgarmagan.
 - Testlar: `dotnet run --project tests/ShellTests` (protokol), `cd ../shell-ui && npm test`.
