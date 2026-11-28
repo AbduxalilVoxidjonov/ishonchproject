@@ -75,7 +75,7 @@ export interface ReportColumn {
   kind: 'text' | 'money' | 'date';
 }
 
-export type ReportRow = Record<string, string | number | null> & { _tone?: 'warn' };
+export type ReportRow = Record<string, string | number | boolean | null> & { _tone?: 'warn'; _line?: number; _ready?: boolean };
 
 /** C#: IshonchCore.Reports.ReportTable */
 export interface ReportTable {

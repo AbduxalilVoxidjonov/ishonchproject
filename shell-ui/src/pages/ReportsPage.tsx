@@ -7,6 +7,7 @@ import { bridge } from '../lib/bridge';
 import { formatCell, monthRange, toTsv } from '../lib/format';
 import type { BaseInfo, Integrations, OneCInfo, OneCTest, ReportKind, ReportTable } from '../lib/types';
 import { Button, Card, PageHeader, cx } from '../components/ui';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 
 type TabId = ReportKind | 'bankImport';
 
@@ -37,6 +38,8 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
   useEffect(() => { bridge.call<Integrations>('settings.get').then((i) => setTelegram(i.telegramConfigured && !!i.telegramChatId)).catch(() => undefined); }, []);
   const [kind, setKind] = useState<TabId>('trialBalance');
   const [file, setFile] = useState<File | null>(null);
+  const [confirm, setConfirm] = useState<number[] | null>(null);
+  const [writing, setWriting] = useState(false);
   const [range, setRange] = useState(() => monthRange(-1));
   const [table, setTable] = useState<ReportTable | null>(null);
   const [running, setRunning] = useState(false);
@@ -95,7 +98,7 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
 
   return (
     <div className="mx-auto flex h-full max-w-6xl flex-col">
-      <PageHeader title="Hisobotlar" subtitle={`${selected.firm} · ${selected.db} — 1C dan to'g'ridan-to'g'ri, faqat o'qish`}>
+      <PageHeader title="Hisobotlar" subtitle={`${selected.firm} · ${selected.db} — 1C dan to'g'ridan-to'g'ri (OData)`}>
         <Button icon={KeyRound} onClick={() => setShowConn((v) => !v)}>
           1C ulanish {ready ? <CheckCircle2 className="h-4 w-4 text-emerald-500" /> : <AlertTriangle className="h-4 w-4 text-amber-500" />}
         </Button>
@@ -162,6 +165,48 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
         <div className="mb-4 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-500/30 dark:bg-red-950/50 dark:text-red-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> <span>{error}</span>
         </div>
+      )}
+
+      {table && current.file && (() => {
+        const ready = table.rows.filter((r) => r._ready === true && typeof r._line === 'number').map((r) => r._line as number);
+        if (ready.length === 0) return null;
+        return (
+          <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-900 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-200">
+            <span>Kontragenti 1C da topilgan <b>{ready.length}</b> ta to'lov uchun hujjat yaratish mumkin. Hujjatlar <b>o'tkazilmagan</b> (qoralama) bo'ladi.</span>
+            <Button variant="primary" icon={writing ? Loader2 : FileUp} disabled={writing} className="ml-auto" onClick={() => setConfirm(ready)}>
+              1C da qoralama yaratish ({ready.length} ta)
+            </Button>
+          </div>
+        );
+      })()}
+
+      {confirm && (
+        <ConfirmDialog
+          title={`1C ga ${confirm.length} ta hujjat yoziladi`}
+          confirmText="Ha, yaratish"
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => {
+            const lines = confirm;
+            setConfirm(null);
+            void (async () => {
+              if (!file) return;
+              setWriting(true);
+              setError(null);
+              try {
+                setTable(await bridge.call<ReportTable>('import.bankCreate', { id: selected.id, content: toBase64(await file.arrayBuffer()), lines }));
+                onNotify('1C ga yozish tugadi — natijani tekshiring', 'success');
+              } catch (e) {
+                setError(e instanceof Error ? e.message : String(e));
+              } finally {
+                setWriting(false);
+              }
+            })();
+          }}
+        >
+          <p>Baza: <b>{selected.firm} · {selected.db}</b></p>
+          <p>Kirimlar — «Поступление на расчетный счет», chiqimlar — «Списание с расчетного счета». Maydonlar shu turdagi oxirgi hujjatdan olinadi.</p>
+          <p>Hujjatlar <b>o'tkazilmaydi</b>: 1C da ochib, shartnoma va QQS ni tekshirib, o'zingiz «Провести» qilasiz. Allaqachon kiritilgan to'lovlar qayta yaratilmaydi.</p>
+        </ConfirmDialog>
       )}
 
       {table && (

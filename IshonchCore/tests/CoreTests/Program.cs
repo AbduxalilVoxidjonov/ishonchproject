@@ -214,6 +214,41 @@ Console.WriteLine("Bank ko'chirmasi (1CClientBankExchange)");
     Check(t.Notes.Any(n => n.Contains("1 ta to'lovning kontragenti")) && t.Notes.Any(n => n.Contains("hech narsa yozilmadi")), "izohlar: topilmaganlar va faqat ko'rish");
 }
 
+Console.WriteLine("1C ga hujjat yozish (qoralama)");
+{
+    var sample3 = string.Join("\r\n",
+        "1CClientBankExchange", "ДатаНачала=01.10.2026", "ДатаКонца=31.10.2026", "РасчСчет=20208000100000001001",
+        "СекцияДокумент=Платежное поручение", "Номер=15", "Дата=03.10.2026", "Сумма=1500000.00", "ПлательщикИНН=302222222",
+        "ПолучательСчет=20208000100000001001", "НазначениеПлатежа=Оплата", "КонецДокумента",
+        "СекцияДокумент=Платежное поручение", "Номер=16", "Дата=05.10.2026", "Сумма=250000.50", "ПлательщикСчет=20208000100000001001",
+        "ПолучательИНН=309999999", "НазначениеПлатежа=Ижара", "КонецДокумента",
+        "СекцияДокумент=Платежное поручение", "Номер=17", "Дата=07.10.2026", "Сумма=777.25", "ПлательщикСчет=20208000100000001001",
+        "ПолучательИНН=303333333", "НазначениеПлатежа=Товар учун тўлов", "КонецДокумента", "КонецФайла");
+    var st3 = BankStatementParser.Parse(Encoding.UTF8.GetBytes(sample3));
+    var fake = new Fake1C { WithBankDocs = true };
+    using var c = new ODataClient(new OneCConnection("http://srv/b", "Админ", "123"), fake);
+    var res = await new BankDocumentWriter(c).CreateDraftsAsync(st3, [0, 1, 2], "301000100");
+    Check(res.Select(r => r.Status).SequenceEqual(["duplicate", "skipped", "created"]), "takroriy, noma'lum kontragent, yangi — holatlar to'g'ri");
+    Check(fake.Posts.Count == 1 && fake.Posts[0].StartsWith("Document_СписаниеСРасчетногоСчета "), "faqat bitta POST, chiqim hujjatiga");
+    var body = JsonDocument.Parse(fake.Posts[0][(fake.Posts[0].IndexOf(' ') + 1)..]).RootElement;
+    Check(body.GetProperty("Организация_Key").GetString() == "org-1" && body.GetProperty("ВидОперации").GetString() == "ОплатаПоставщику",
+        "namunadan doimiy maydonlar ko'chirildi");
+    Check(body.GetProperty("Контрагент_Key").GetString() == "b0000000-0000-0000-0000-000000000002" && body.GetProperty("СуммаДокумента").GetDecimal() == 777.25m
+          && body.GetProperty("Date").GetString() == "2026-10-07T00:00:00" && body.GetProperty("НомерВходящегоДокумента").GetString() == "17",
+        "kontragent (INN bo'yicha), summa, sana, raqam ko'chirmadan");
+    Check(!body.TryGetProperty("СуммаНДС", out _) && !body.TryGetProperty("Posted", out _) && !body.TryGetProperty("Ref_Key", out _),
+        "namunaning QQS, Posted, Ref_Key maydonlari ko'chirilmaydi");
+    var row = body.GetProperty("РасшифровкаПлатежа")[0];
+    Check(row.GetProperty("СуммаПлатежа").GetDecimal() == 777.25m && !row.TryGetProperty("ДоговорКонтрагента_Key", out _),
+        "to'lov taqsimoti: faqat summa, eski shartnoma ko'chirilmaydi");
+    Check(res[2].Number == "0000-000077" && body.GetProperty("Комментарий").GetString() == BankDocumentWriter.Marker, "1C raqami qaytdi, izohda belgi");
+    var tbl = BankDocumentWriter.ToTable(st3, res);
+    Check(tbl.Subtitle.StartsWith("1 ta qoralama") && (string?)tbl.Rows[1].GetValueOrDefault(ReportTable.ToneKey) == "warn", "natija jadvali");
+    using var c2 = new ODataClient(new OneCConnection("http://srv/b", "Админ", "123"), new Fake1C());
+    await Throws<ReportException>(() => new BankDocumentWriter(c2).CreateDraftsAsync(st3, [2], "301000100"), "hujjat turi nashr qilinmagan", "nashr qilinmagan");
+    await Throws<ReportException>(() => new BankDocumentWriter(c).CreateDraftsAsync(st3, [5], "301000100"), "noto'g'ri qator raqami", "qayta yuklang");
+}
+
 Console.WriteLine("CSV");
 {
     var csv = Csv.FromTsv("Kontragent\tSof\r\nA;B \"X\"\t-1500,50\r\n=HYPERLINK(1)\t0\r\n");
@@ -254,7 +289,10 @@ sealed class Fake1C : HttpMessageHandler
 {
     public string? LastAuth;
     public bool NoRegister;
+    public bool WithBankDocs;
     public List<string> Paths { get; } = [];
+    public List<string> Posts { get; } = [];
+    public List<string> Queries { get; } = [];
 
     const string K4010 = "a0000000-0000-0000-0000-000000004010", K5010 = "a0000000-0000-0000-0000-000000005010",
         K5110 = "a0000000-0000-0000-0000-000000005110", K6010 = "a0000000-0000-0000-0000-000000006010",
@@ -267,9 +305,32 @@ sealed class Fake1C : HttpMessageHandler
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
 
         var path = Uri.UnescapeDataString(req.RequestUri!.AbsolutePath).Split("/odata/standard.odata/")[^1];
+        var query = Uri.UnescapeDataString(req.RequestUri.Query);
         Paths.Add(path);
+        Queries.Add(query);
+        if (req.Method == HttpMethod.Post)
+        {
+            Posts.Add(path + " " + req.Content!.ReadAsStringAsync(ct).Result);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+            {
+                Content = new StringContent("""{"Ref_Key":"new-1","Number":"0000-000077","Posted":false}""", Encoding.UTF8, "application/json"),
+            });
+        }
         var body = path switch
         {
+            "" when WithBankDocs => """
+                  {"value":[{"name":"Catalog_Контрагенты"},{"name":"ChartOfAccounts_Хозрасчетный"},{"name":"AccountingRegister_Хозрасчетный"},
+                  {"name":"Document_ПоступлениеНаРасчетныйСчет"},{"name":"Document_СписаниеСРасчетногоСчета"}]}
+                  """,
+            "Document_ПоступлениеНаРасчетныйСчет" when query.Contains("НомерВходящегоДокумента eq '15'") => """{"value":[{"Ref_Key":"old-15"}]}""",
+            "Document_ПоступлениеНаРасчетныйСчет" or "Document_СписаниеСРасчетногоСчета" when query.Contains("НомерВходящегоДокумента") => """{"value":[]}""",
+            "Document_ПоступлениеНаРасчетныйСчет" or "Document_СписаниеСРасчетногоСчета" => """
+                  {"value":[{"Ref_Key":"tpl","Number":"0000-000050","Date":"2026-09-30T00:00:00","Posted":true,"DeletionMark":false,
+                  "Организация_Key":"org-1","СчетОрганизации_Key":"acc-1","ВидОперации":"ОплатаПоставщику","СчетУчетаРасчетовСКонтрагентом_Key":"a6010",
+                  "Контрагент_Key":"old-party","СуммаДокумента":1,"НазначениеПлатежа":"eski","НомерВходящегоДокумента":"9","ДатаВходящегоДокумента":"2026-09-30T00:00:00",
+                  "Комментарий":"","СуммаНДС":99,
+                  "РасшифровкаПлатежа":[{"LineNumber":"1","ДоговорКонтрагента_Key":"old-contract","СуммаПлатежа":1,"СтавкаНДС":"НДС12"}]}]}
+                  """,
             "" => NoRegister
                 ? """{"value":[{"name":"Catalog_Контрагенты"}]}"""
                 : """
