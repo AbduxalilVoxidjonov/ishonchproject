@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using IshonchCore.Ai;
 using IshonchCore.Reports;
 using IshonchDesktop.Models;
 
@@ -26,6 +28,11 @@ public sealed record OneCInfoDto(string ODataUrl, string User, bool HasPassword,
 
 public sealed record OneCTestDto(bool Ok, string Message, int Objects);
 
+/// <summary>Integratsiyalar holati: kalit va tokenlarning o'zi hech qachon sahifaga yuborilmaydi.</summary>
+public sealed record IntegrationsDto(bool AiConfigured, string KnowledgePath, int KnowledgeFiles, bool TelegramConfigured, string TelegramChatId);
+
+public sealed record TelegramTestDto(bool Ok, string Message);
+
 /// <summary>Interfeys so'raydigan ishlar. ShellHost ularni MainForm dagi mavjud Open… metodlariga va IshonchCore ga uzatadi.</summary>
 public interface IShellActions
 {
@@ -51,6 +58,18 @@ public interface IShellActions
     Task<OneCTestDto> TestOneCAsync(BaseEntry b, CancellationToken ct);
     /// <summary>kind — <see cref="ShellProtocol.ReportKinds"/> dan biri; davr tekshirilgan.</summary>
     Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, CancellationToken ct);
+
+    IntegrationsDto GetIntegrations();
+    /// <summary>apiKey null — o'zgarmaydi, "" — o'chiriladi.</summary>
+    Task SaveAiAsync(string? apiKey, string? knowledgePath, CancellationToken ct);
+    /// <summary>b null — bazasiz (faqat bilimlar bazasi). conversation — sahifa bergan suhbat ID si (tekshirilgan).</summary>
+    Task<AssistantReply> AskAsync(BaseEntry? b, string conversation, string message, CancellationToken ct);
+    void ResetChat(string conversation);
+    /// <summary>token null — o'zgarmaydi, "" — o'chiriladi.</summary>
+    void SaveTelegram(string? token, string chatId);
+    Task<TelegramTestDto> TestTelegramAsync(CancellationToken ct);
+    /// <summary>Matn va (bo'lsa) jadval CSV fayl sifatida.</summary>
+    Task SendTelegramAsync(string title, string text, string? tsv, CancellationToken ct);
 }
 
 public static class ShellProtocol
@@ -76,6 +95,10 @@ public static class ShellProtocol
     public const int MaxCopyLength = 2_000_000;
 
     public const int MaxLoginLength = 200;
+    public const int MaxQuestionLength = 8_000;
+    public const int MaxPathLength = 400;
+
+    static readonly Regex ConversationId = new("^[a-z0-9-]{1,40}$", RegexOptions.CultureInvariant);
 
     public static BaseDto ToDto(BaseEntry b, IReadOnlyList<string> pinnedKeys)
     {
@@ -124,7 +147,7 @@ public static class ShellProtocol
             var result = await DispatchAsync(method, args, actions, ct);
             return JsonSerializer.Serialize(new { id, ok = true, result }, Json);
         }
-        catch (Exception e) when (e is ShellException or ReportException or IshonchCore.OneC.OneCException)
+        catch (Exception e) when (e is ShellException or ReportException or IshonchCore.OneC.OneCException or IshonchCore.Telegram.TelegramException)
         {
             // Kutilgan xato (noto'g'ri so'rov, 1C javobi): foydalanuvchiga matn sifatida
             return JsonSerializer.Serialize(new { id, ok = false, error = e.Message }, Json);
@@ -201,6 +224,60 @@ public static class ShellProtocol
                 period.Validate();
                 return await a.RunReportAsync(b, kind, period, ct);
             }
+            case "settings.get":
+                return a.GetIntegrations();
+            case "ai.save":
+            {
+                var key = Opt(args, "apiKey");
+                if (key is { Length: > 0 } && (key.Length > 300 || key.Any(char.IsWhiteSpace) || !key.StartsWith("sk-ant-", StringComparison.Ordinal)))
+                    throw new ShellException("API kaliti noto'g'ri ko'rinishda (sk-ant-… bilan boshlanadi).");
+                var path = Opt(args, "knowledgePath")?.Trim();
+                if (path is { Length: > MaxPathLength }) throw new ShellException("Papka yo'li juda uzun.");
+                await a.SaveAiAsync(key, path, ct);
+                return a.GetIntegrations();
+            }
+            case "ai.ask":
+            {
+                var conversation = Str(args, "conversation");
+                if (!ConversationId.IsMatch(conversation)) throw new ShellException("Suhbat ID si noto'g'ri.");
+                var message = Str(args, "message").Trim();
+                if (message.Length == 0) throw new ShellException("Savol bo'sh.");
+                if (message.Length > MaxQuestionLength) throw new ShellException("Savol juda uzun.");
+                var b = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.Number
+                    ? Base(args, a)
+                    : null;
+                return await a.AskAsync(b, conversation, message, ct);
+            }
+            case "ai.reset":
+            {
+                var conversation = Str(args, "conversation");
+                if (!ConversationId.IsMatch(conversation)) throw new ShellException("Suhbat ID si noto'g'ri.");
+                a.ResetChat(conversation);
+                return null;
+            }
+            case "telegram.save":
+            {
+                var token = Opt(args, "token");
+                if (token is { Length: > 0 } && !IshonchCore.Telegram.TelegramClient.IsValidToken(token.Trim()))
+                    throw new ShellException("Bot tokeni noto'g'ri ko'rinishda (masalan 123456789:AA…).");
+                var chat = Str(args, "chatId").Trim();
+                if (chat.Length > 64) throw new ShellException("Chat ID juda uzun.");
+                a.SaveTelegram(token?.Trim(), chat);
+                return a.GetIntegrations();
+            }
+            case "telegram.test":
+                return await a.TestTelegramAsync(ct);
+            case "telegram.send":
+            {
+                var title = Str(args, "title").Trim();
+                var body = Str(args, "text").Trim();
+                if (body.Length == 0) throw new ShellException("Xabar bo'sh.");
+                if (title.Length > 200 || body.Length > 20_000) throw new ShellException("Xabar juda uzun.");
+                var tsv = Opt(args, "tsv");
+                if (tsv is { Length: > MaxCopyLength }) throw new ShellException("Jadval juda katta.");
+                await a.SendTelegramAsync(title, body, tsv, ct);
+                return null;
+            }
             default:
                 throw new ShellException($"Noma'lum buyruq: {method}");
         }
@@ -218,6 +295,10 @@ public static class ShellProtocol
         args.ValueKind == JsonValueKind.Object && args.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String
             ? el.GetString() ?? ""
             : "";
+
+    /// <summary>Maydon yo'q yoki null — null; aks holda matn ("" ham bo'lishi mumkin).</summary>
+    static string? Opt(JsonElement args, string name) =>
+        args.ValueKind == JsonValueKind.Object && args.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
 
     static bool Bool(JsonElement args, string name) =>
         args.ValueKind == JsonValueKind.Object && args.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.True;

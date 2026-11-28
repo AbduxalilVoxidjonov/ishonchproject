@@ -57,6 +57,7 @@ export function createMock(): Bridge {
   const emit = (event: string, data: unknown) => handlers.get(event)?.forEach((h) => h(data));
   const notice = (text: string) => emit('notice', { text, tone: 'info' });
 
+  const integrations = { aiConfigured: true, knowledgePath: 'C:\\Users\\buxgalter\\Obsidian\\1c', knowledgeFiles: 1856, telegramConfigured: true, telegramChatId: '-1001234567890' };
   const creds = new Map<number, { user: string; password: string | null; remember: boolean }>([[1, { user: 'Абдуллаев Ш.', password: 'x', remember: true }]]);
 
   const methods: Record<string, (a: Record<string, unknown>) => unknown> = {
@@ -77,6 +78,39 @@ export function createMock(): Bridge {
       return { ok: true, message: 'Ulandi. Nashr qilingan obyektlar: 412. Hisobotlar uchun: AccountingRegister_Хозрасчетный.', objects: 412 };
     },
     'report.run': (a) => sampleReport(String(a.kind), String(a.from), String(a.to)),
+    'settings.get': () => ({ ...integrations }),
+    'ai.save': (a) => {
+      if (typeof a.apiKey === 'string') {
+        if (a.apiKey && !a.apiKey.startsWith('sk-ant-')) throw new Error('API kaliti noto\'g\'ri ko\'rinishda (sk-ant-… bilan boshlanadi).');
+        integrations.aiConfigured = a.apiKey.length > 0;
+      }
+      if (typeof a.knowledgePath === 'string') { integrations.knowledgePath = a.knowledgePath; integrations.knowledgeFiles = a.knowledgePath ? 1856 : 0; }
+      return { ...integrations };
+    },
+    'ai.reset': () => null,
+    'ai.ask': async (a) => {
+      await new Promise((r) => setTimeout(r, 700));
+      const q = String(a.message).toLowerCase();
+      if (q.includes('qarz')) {
+        return {
+          text: "**31.10.2026 holatiga** (manba: Debitor/kreditor qarzlar, 4010/4310/6010/6310):\n\n| Kontragent | Sof |\n|---|---|\n| Green Market | 48 600 000,00 |\n| Artamonov Trade | -31 250 000,00 |\n| Silk Road Logistics | -9 800 000,00 |\n\n- Bizga eng ko'p qarzdor: **Green Market** — 48,6 mln so'm.\n- Biz eng ko'p qarzmiz: **Artamonov Trade** — 31,25 mln so'm.\n\n_Sinov rejimi — namunaviy javob._",
+          toolCalls: [{ name: 'debts', input: '{"date":"2026-10-31"}', isError: false, error: null }],
+          stopReason: 'end_turn', inputTokens: 5200, outputTokens: 310,
+        };
+      }
+      return {
+        text: "Bilimlar bazasidan topildi (**Hujjatlar › Реализация товаров**):\n\n1. *Продажи → Реализация (акты, накладные)* → **Создать**.\n2. Kontragent, shartnoma va omborni tanlang, tovarlarni **Подбор** orqali qo'shing.\n3. **Провести** — provodkalar: `Дт 4010 Кт 9010` (tushum), `Дт 9110 Кт 2910` (tannarx), `Дт 9010 Кт 6410` (QQS).\n\n_Sinov rejimi — namunaviy javob._",
+        toolCalls: [{ name: 'search_knowledge', input: '{"query":"реализация провести"}', isError: false, error: null }],
+        stopReason: 'end_turn', inputTokens: 3100, outputTokens: 220,
+      };
+    },
+    'telegram.save': (a) => {
+      if (typeof a.token === 'string' && a.token) integrations.telegramConfigured = true;
+      integrations.telegramChatId = String(a.chatId ?? '');
+      return { ...integrations };
+    },
+    'telegram.test': () => ({ ok: true, message: 'Ulandi: @ishonch_bot. Sinov xabari yuborildi.' }),
+    'telegram.send': () => null,
     'state.get': () => structuredClone(state),
     'base.select': (a) => { state.selectedId = Number(a.id); return null; },
     'base.pin': (a) => {
@@ -109,7 +143,7 @@ export function createMock(): Bridge {
       await new Promise((r) => setTimeout(r, 30));
       const fn = methods[method];
       if (!fn) throw new Error(`Noma'lum buyruq: ${method}`);
-      return fn(args) as T;
+      return (await fn(args)) as T;
     },
     on(event, handler) {
       if (!handlers.has(event)) handlers.set(event, new Set());

@@ -1,6 +1,7 @@
 import { Bug, Copy, Download, FolderOpen, Info, Phone, RefreshCw, Send, Settings2 } from 'lucide-react';
 import type { AppInfo, HelpAction, UpdateStatus } from '../lib/types';
 import { Button, Card, PageHeader } from '../components/ui';
+import { IntegrationsCards } from '../components/IntegrationsCards';
 
 export function HelpPage({ app, update, onHelp, onCheckUpdate, onInstallUpdate }: {
   app: AppInfo;
@@ -38,6 +39,8 @@ export function HelpPage({ app, update, onHelp, onCheckUpdate, onInstallUpdate }
             <Button icon={Settings2} onClick={() => onHelp('updateSettings')}>Sozlamalar</Button>
           </div>
         </Card>
+
+        <IntegrationsCards />
 
         <Card className="p-5">
           <h2 className="font-semibold text-slate-900 dark:text-white">Xatolar jurnali</h2>

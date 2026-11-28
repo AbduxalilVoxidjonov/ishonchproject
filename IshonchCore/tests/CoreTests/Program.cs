@@ -180,6 +180,15 @@ Console.WriteLine("AI yordamchi (soxta Anthropic server)");
         "xatodan keyin yarim qolgan tarix olib tashlandi");
 }
 
+Console.WriteLine("CSV");
+{
+    var csv = Csv.FromTsv("Kontragent\tSof\r\nA;B \"X\"\t-1500,50\r\n=HYPERLINK(1)\t0\r\n");
+    var text = Encoding.UTF8.GetString(csv);
+    Check(csv[0] == 0xEF && csv[1] == 0xBB && csv[2] == 0xBF, "UTF-8 BOM (Excel kirillni to'g'ri ochadi)");
+    Check(text.Contains("Kontragent;Sof\r\n") && text.Contains("\"A;B \"\"X\"\"\";-1500,50"), "; va qo'shtirnoq to'g'ri, manfiy son o'zgarmaydi");
+    Check(text.Contains("'=HYPERLINK(1);0"), "formula zararsizlantiriladi");
+}
+
 Console.WriteLine("Telegram");
 {
     const string token = "123456789:AAFakeTokenForTests_abcdefghijklmnop";
@@ -294,7 +303,7 @@ sealed class FakeAnthropic : IDisposable
         probe.Start();
         var port = ((IPEndPoint)probe.LocalEndpoint).Port;
         probe.Stop();
-        Url = $"http://127.0.0.1:{port}";
+        Url = $"http://localhost:{port}"; // Windows da localhost uchun URL ACL (admin) shart emas
         listener.Prefixes.Add(Url + "/");
         listener.Start();
         _ = Task.Run(Loop);

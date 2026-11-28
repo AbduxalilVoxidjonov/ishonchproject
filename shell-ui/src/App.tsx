@@ -10,6 +10,7 @@ import { Toasts, type Toast, type Tone } from './components/Toasts';
 import { BasesPage } from './pages/BasesPage';
 import { HelpPage } from './pages/HelpPage';
 import { ReportsPage } from './pages/ReportsPage';
+import { AiPage } from './pages/AiPage';
 
 // Brauzer xotirasi faqat shu kompyuterdagi kichik qulayliklar uchun (mavzu, oxirgi bo'lim); bo'lmasa ham ishlaydi.
 const store = {
@@ -19,7 +20,7 @@ const store = {
 
 const openOneC = actions.find((a) => a.key === 'oneC')!;
 
-const isSection = (s: string | null): s is SectionId => s === 'bases' || s === 'reports' || s === 'help';
+const isSection = (s: string | null): s is SectionId => s === 'bases' || s === 'reports' || s === 'ai' || s === 'help';
 
 export default function App() {
   const [state, setState] = useState<ShellState | null>(null);
@@ -167,8 +168,9 @@ export default function App() {
             />
           )}
           {section === 'reports' && (
-            <ReportsPage selected={selected} onPickBase={() => setSection('bases')} onCopy={(t) => void copy(t)} />
+            <ReportsPage selected={selected} onPickBase={() => setSection('bases')} onCopy={(t) => void copy(t)} onNotify={toast} />
           )}
+          {section === 'ai' && <AiPage selected={selected} onOpenSettings={() => setSection('help')} />}
           {section === 'help' && (
             <HelpPage
               app={state.app}

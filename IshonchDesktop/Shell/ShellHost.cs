@@ -1,8 +1,13 @@
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using Anthropic;
+using Anthropic.Exceptions;
+using IshonchCore.Ai;
+using IshonchCore.Knowledge;
 using IshonchCore.OneC;
 using IshonchCore.Reports;
+using IshonchCore.Telegram;
 using IshonchDesktop.Models;
 using IshonchDesktop.UI;
 using IshonchDesktop.Update;
@@ -379,6 +384,137 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         return src is not null
             ? new OneCTestDto(true, $"Ulandi. Nashr qilingan obyektlar: {count}. Hisobotlar uchun: {src.Register}.", count)
             : new OneCTestDto(false, $"Ulandi ({count} ta obyekt), lekin {missing}", count);
+    }
+
+    // ---- maxfiy qiymatlar (DPAPI) ----------------------------------------------------------------
+
+    static string Protect(string plain, byte[] entropy) =>
+        Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(plain), entropy, DataProtectionScope.CurrentUser));
+
+    static string? Unprotect(string? enc, byte[] entropy)
+    {
+        if (enc is not { Length: > 0 }) return null;
+        try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(enc), entropy, DataProtectionScope.CurrentUser)); }
+        catch (Exception e) when (e is CryptographicException or FormatException) { return null; }
+    }
+
+    static readonly byte[] AiEntropy = "Ishonch.Ai.v1"u8.ToArray();
+    static readonly byte[] TgEntropy = "Ishonch.Telegram.v1"u8.ToArray();
+
+    // ---- integratsiyalar -------------------------------------------------------------------------
+
+    KnowledgeBase? knowledge;
+    string? knowledgeLoadedFrom;
+
+    public IntegrationsDto GetIntegrations() => new(
+        Unprotect(settings.AiKeyProtected, AiEntropy) is not null,
+        settings.KnowledgePath,
+        knowledgeLoadedFrom == settings.KnowledgePath ? knowledge?.FileCount ?? 0 : 0,
+        Unprotect(settings.TelegramTokenProtected, TgEntropy) is not null,
+        settings.TelegramChatId);
+
+    public async Task SaveAiAsync(string? apiKey, string? knowledgePath, CancellationToken ct)
+    {
+        if (apiKey is not null)
+        {
+            settings.AiKeyProtected = apiKey.Length == 0 ? null : Protect(apiKey.Trim(), AiEntropy);
+            chats.Clear(); // yangi kalit — yangi suhbatlar
+        }
+        if (knowledgePath is not null)
+        {
+            if (knowledgePath.Length > 0 && !Directory.Exists(knowledgePath))
+                throw new ShellException("Bilimlar bazasi papkasi topilmadi: " + knowledgePath);
+            settings.KnowledgePath = knowledgePath;
+            knowledge = null;
+            knowledgeLoadedFrom = null;
+            await KnowledgeAsync(ct);
+        }
+        settings.Save();
+    }
+
+    async Task<KnowledgeBase?> KnowledgeAsync(CancellationToken ct)
+    {
+        var path = settings.KnowledgePath;
+        if (path.Length == 0 || !Directory.Exists(path)) return null;
+        if (knowledgeLoadedFrom == path && knowledge is not null) return knowledge;
+        knowledge = await Task.Run(() => KnowledgeBase.Load(path, ct), ct);
+        knowledgeLoadedFrom = path;
+        Log.Write($"Bilimlar bazasi: {knowledge.FileCount} fayl, {knowledge.ChunkCount} bo'lak ({path})");
+        return knowledge;
+    }
+
+    // ---- AI yordamchi ----------------------------------------------------------------------------
+
+    /// <summary>Suhbatlar (sahifa bergan ID bo'yicha); baza o'zgarsa suhbat yangidan boshlanadi.</summary>
+    readonly Dictionary<string, (int? BaseId, Assistant Bot)> chats = new();
+
+    public async Task<AssistantReply> AskAsync(BaseEntry? b, string conversation, string message, CancellationToken ct)
+    {
+        var key = Unprotect(settings.AiKeyProtected, AiEntropy)
+            ?? throw new ShellException("AI kaliti kiritilmagan: Yordam va sozlamalar → AI yordamchi.");
+        if (!chats.TryGetValue(conversation, out var chat) || chat.BaseId != b?.Id)
+        {
+            ODataClient? oneC = null;
+            if (b is not null)
+            {
+                try { _ = Reports(b); oneC = clients[b.ProfileKey].Client; }
+                catch (ShellException) { /* 1C login kiritilmagan — AI faqat bilimlar bazasi bilan ishlaydi */ }
+            }
+            var tools = new OneCAssistantTools(oneC, await KnowledgeAsync(ct));
+            var ctx = new AssistantContext(b?.Firm ?? "(baza tanlanmagan)", b?.Inn ?? "", b?.Db ?? "", DateOnly.FromDateTime(DateTime.Now));
+            chat = (b?.Id, new Assistant(new AnthropicClient { ApiKey = key }, tools, ctx));
+            chats[conversation] = chat;
+        }
+        try
+        {
+            var reply = await chat.Bot.AskAsync(message, ct);
+            Log.Write($"AI: {reply.ToolCalls.Count} vosita, {reply.InputTokens}+{reply.OutputTokens} token, {reply.StopReason}");
+            return reply;
+        }
+        catch (AnthropicUnauthorizedException) { throw new ShellException("AI kaliti noto'g'ri yoki bekor qilingan (401)."); }
+        catch (AnthropicForbiddenException) { throw new ShellException("Bu kalit bilan AI dan foydalanishga ruxsat yo'q (403)."); }
+        catch (AnthropicPaymentRequiredException) { throw new ShellException("Anthropic hisobida mablag' yoki limit tugagan."); }
+        catch (AnthropicRateLimitException) { throw new ShellException("AI so'rovlar chegarasiga yetildi — bir daqiqadan keyin qayta urinib ko'ring."); }
+        catch (Anthropic5xxException) { throw new ShellException("AI xizmati hozir band yoki ishlamayapti — birozdan keyin urinib ko'ring."); }
+        catch (AnthropicIOException) { throw new ShellException("AI xizmatiga ulanib bo'lmadi — internetni tekshiring."); }
+        catch (AnthropicApiException e) { throw new ShellException("AI xatosi: " + e.Message); }
+    }
+
+    public void ResetChat(string conversation) => chats.Remove(conversation);
+
+    // ---- Telegram --------------------------------------------------------------------------------
+
+    public void SaveTelegram(string? token, string chatId)
+    {
+        if (token is not null) settings.TelegramTokenProtected = token.Length == 0 ? null : Protect(token, TgEntropy);
+        settings.TelegramChatId = chatId;
+        settings.Save();
+    }
+
+    TelegramClient Telegram() =>
+        new(Unprotect(settings.TelegramTokenProtected, TgEntropy) ?? throw new ShellException("Telegram bot tokeni kiritilmagan: Yordam va sozlamalar → Telegram."));
+
+    string ChatId() => settings.TelegramChatId is { Length: > 0 } c ? c : throw new ShellException("Telegram chat ID kiritilmagan.");
+
+    public async Task<TelegramTestDto> TestTelegramAsync(CancellationToken ct)
+    {
+        using var tg = Telegram();
+        var name = await tg.GetBotNameAsync(ct);
+        await tg.SendTextAsync(ChatId(), $"✅ Ishonch ulandi ({AppInfo.DisplayName} {AppInfo.Text}, {Environment.MachineName}).", ct);
+        return new TelegramTestDto(true, $"Ulandi: {name}. Sinov xabari yuborildi.");
+    }
+
+    public async Task SendTelegramAsync(string title, string text, string? tsv, CancellationToken ct)
+    {
+        using var tg = Telegram();
+        var chat = ChatId();
+        await tg.SendTextAsync(chat, title.Length > 0 ? title + "\n\n" + text : text, ct);
+        if (tsv is { Length: > 0 })
+        {
+            var name = (title.Length > 0 ? title : "hisobot") + $" {DateTime.Now:yyyy-MM-dd HHmm}.csv";
+            await tg.SendFileAsync(chat, name, Csv.FromTsv(tsv), title, ct);
+        }
+        Log.Write("Telegramga yuborildi: " + title);
     }
 
     public async Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, CancellationToken ct)

@@ -1,0 +1,99 @@
+import { useEffect, useState } from 'react';
+import { BookOpen, KeyRound, Loader2, Send, Sparkles } from 'lucide-react';
+import { bridge } from '../lib/bridge';
+import type { Integrations, TelegramTest } from '../lib/types';
+import { Button, Card, cx } from './ui';
+
+const inputCls =
+  'h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-900 outline-none focus:border-brand-400 focus:ring-4 focus:ring-brand-100 ' +
+  'dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:ring-brand-500/20';
+
+type Status = { tone: 'ok' | 'error'; text: string } | null;
+
+function StatusLine({ s }: { s: Status }) {
+  if (!s) return null;
+  return <p className={cx('mt-2 text-sm', s.tone === 'ok' ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400')}>{s.text}</p>;
+}
+
+/** «Yordam va sozlamalar» dagi AI va Telegram kartalari. Kalit/token kiritiladi, lekin hech qachon qaytib ko'rsatilmaydi. */
+export function IntegrationsCards() {
+  const [info, setInfo] = useState<Integrations | null>(null);
+  const [apiKey, setApiKey] = useState('');
+  const [path, setPath] = useState('');
+  const [token, setToken] = useState('');
+  const [chat, setChat] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [aiStatus, setAiStatus] = useState<Status>(null);
+  const [tgStatus, setTgStatus] = useState<Status>(null);
+
+  useEffect(() => {
+    bridge.call<Integrations>('settings.get').then((i) => { setInfo(i); setPath(i.knowledgePath); setChat(i.telegramChatId); }).catch(() => undefined);
+  }, []);
+
+  const run = async (what: string, f: () => Promise<void>, setStatus: (s: Status) => void) => {
+    setBusy(what);
+    setStatus(null);
+    try { await f(); } catch (e) { setStatus({ tone: 'error', text: e instanceof Error ? e.message : String(e) }); } finally { setBusy(null); }
+  };
+
+  const saveAi = () => run('ai', async () => {
+    const i = await bridge.call<Integrations>('ai.save', { ...(apiKey ? { apiKey } : {}), knowledgePath: path });
+    setInfo(i);
+    setApiKey('');
+    setAiStatus({ tone: 'ok', text: `Saqlandi.${i.knowledgeFiles ? ` Bilimlar bazasi: ${i.knowledgeFiles} fayl.` : ''}` });
+  }, setAiStatus);
+
+  const saveTg = (test: boolean) => run('tg', async () => {
+    const i = await bridge.call<Integrations>('telegram.save', { ...(token ? { token } : {}), chatId: chat });
+    setInfo(i);
+    setToken('');
+    if (test) {
+      const t = await bridge.call<TelegramTest>('telegram.test');
+      setTgStatus({ tone: t.ok ? 'ok' : 'error', text: t.message });
+    } else setTgStatus({ tone: 'ok', text: 'Saqlandi.' });
+  }, setTgStatus);
+
+  return (
+    <>
+      <Card className="p-5">
+        <h2 className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white"><Sparkles className="h-4 w-4 text-brand-600" /> AI yordamchi</h2>
+        <p className="mt-1 text-sm text-slate-500">Claude (Anthropic) API kaliti va bilimlar bazasi. Kalit shu Windows foydalanuvchisiga shifrlangan holda saqlanadi.</p>
+        <label className="mt-3 block text-sm">
+          <span className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-500"><KeyRound className="h-3 w-3" /> API kaliti {info?.aiConfigured && <span className="text-emerald-600">(saqlangan)</span>}</span>
+          <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} autoComplete="off" className={inputCls}
+            placeholder={info?.aiConfigured ? '•••••• (o\'zgartirish uchun yangisini kiriting)' : 'sk-ant-…'} />
+        </label>
+        <label className="mt-3 block text-sm">
+          <span className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-500"><BookOpen className="h-3 w-3" /> Bilimlar bazasi papkasi (Obsidian vault)</span>
+          <input value={path} onChange={(e) => setPath(e.target.value)} className={inputCls} placeholder="C:\Users\…\Obsidian\1c" />
+        </label>
+        <div className="mt-4 flex gap-2">
+          <Button variant="primary" icon={busy === 'ai' ? Loader2 : undefined} onClick={() => void saveAi()} disabled={busy !== null}>Saqlash</Button>
+          {info?.aiConfigured && <Button onClick={() => void run('ai', async () => { setInfo(await bridge.call<Integrations>('ai.save', { apiKey: '' })); setAiStatus({ tone: 'ok', text: 'Kalit o\'chirildi.' }); }, setAiStatus)}>Kalitni o'chirish</Button>}
+        </div>
+        <StatusLine s={aiStatus} />
+      </Card>
+
+      <Card className="p-5">
+        <h2 className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white"><Send className="h-4 w-4 text-sky-500" /> Telegram</h2>
+        <p className="mt-1 text-sm text-slate-500">Hisobotlarni Telegramga yuborish. Botni @BotFather da yarating, unga /start yozing yoki guruhga qo'shing.</p>
+        <label className="mt-3 block text-sm">
+          <span className="mb-1 block text-xs font-medium text-slate-500">Bot tokeni {info?.telegramConfigured && <span className="text-emerald-600">(saqlangan)</span>}</span>
+          <input type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" className={inputCls}
+            placeholder={info?.telegramConfigured ? '•••••• (o\'zgartirish uchun yangisini kiriting)' : '123456789:AA…'} />
+        </label>
+        <label className="mt-3 block text-sm">
+          <span className="mb-1 block text-xs font-medium text-slate-500">Chat ID (raqam yoki @kanal)</span>
+          <input value={chat} onChange={(e) => setChat(e.target.value)} className={inputCls} placeholder="-1001234567890" />
+        </label>
+        <div className="mt-4 flex gap-2">
+          <Button onClick={() => void saveTg(false)} disabled={busy !== null}>Saqlash</Button>
+          <Button variant="primary" icon={busy === 'tg' ? Loader2 : Send} onClick={() => void saveTg(true)} disabled={busy !== null || !chat.trim() || (!token && !info?.telegramConfigured)}>
+            Saqlash va sinov xabari
+          </Button>
+        </div>
+        <StatusLine s={tgStatus} />
+      </Card>
+    </>
+  );
+}
