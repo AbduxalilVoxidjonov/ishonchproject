@@ -44,6 +44,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- 1C OData, hisobotlar, bilimlar bazasi (Windows ga bog'liq emas) -->
+    <ProjectReference Include="..\IshonchCore\IshonchCore.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="ExcelDataReader" Version="3.7.0" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />

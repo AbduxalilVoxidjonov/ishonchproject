@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using IshonchCore.Reports;
 using IshonchDesktop.Models;
 using IshonchDesktop.Shell;
 
@@ -14,7 +15,7 @@ void Check(bool ok, string name)
 
 JsonElement Reply(string json, FakeActions a)
 {
-    var r = ShellProtocol.Handle(json, a);
+    var r = ShellProtocol.HandleAsync(json, a).GetAwaiter().GetResult();
     return r is null ? default : JsonDocument.Parse(r).RootElement.Clone();
 }
 
@@ -23,16 +24,16 @@ string Error(JsonElement r) => r.GetProperty("error").GetString() ?? "";
 
 var bases = new List<BaseEntry>
 {
-    new() { Id = 1, No = 1, Firm = "Farg`Ona Ishonch Savdo", Inn = "301000100", Accountant = "Abdullayev Sh.", Server = "tas-1cbuxapp-01", Db = "baza01" },
+    new() { Id = 1, No = 1, Firm = "Farg`Ona Ishonch Savdo", Inn = "301000100", Accountant = "Abdullayev Sh.", Server = "srv", Db = "b1" },
     new() { Id = 2, No = 2, Firm = "Oltin Zargar", Inn = "301000200", Accountant = "Karimova D.", Server = "tas-1cbuxapp-01", Db = "baza02" },
 };
 
 Console.WriteLine("So'rovlarni ajratish");
 {
     var a = new FakeActions(bases);
-    Check(ShellProtocol.Handle("not json", a) is null, "JSON emas — javob yo'q");
-    Check(ShellProtocol.Handle("""{"event":"x"}""", a) is null, "id/method yo'q — javob yo'q");
-    Check(ShellProtocol.Handle("""{"id":"1","method":"state.get"}""", a) is null, "id son emas — javob yo'q");
+    Check(ShellProtocol.HandleAsync("not json", a).Result is null, "JSON emas — javob yo'q");
+    Check(ShellProtocol.HandleAsync("""{"event":"x"}""", a).Result is null, "id/method yo'q — javob yo'q");
+    Check(ShellProtocol.HandleAsync("""{"id":"1","method":"state.get"}""", a).Result is null, "id son emas — javob yo'q");
     var strId = Reply("""{"id":1,"method":"base.select","args":{"id":"2"}}""", a);
     Check(!Ok(strId) && Error(strId).Contains("ko'rsatilmagan"), "baza id matn — xato, yiqilmaydi");
     var r = Reply("""{"id":5,"method":"nope"}""", a);
@@ -47,7 +48,7 @@ Console.WriteLine("Holat");
     var list = r.GetProperty("result").GetProperty("bases");
     Check(list.GetArrayLength() == 2, "2 ta baza");
     Check(list[1].GetProperty("pinOrder").GetInt32() == 0 && list[0].GetProperty("pinOrder").ValueKind == JsonValueKind.Null, "pinOrder: qadalgan 0, qolgani null");
-    Check(list[0].GetProperty("url").GetString() == "http://tas-1cbuxapp-01/baza01/", "url camelCase va to'g'ri");
+    Check(list[0].GetProperty("url").GetString() == "http://srv/b1/", "url camelCase va to'g'ri");
     Check(r.GetProperty("result").GetProperty("app").GetProperty("version").GetString() == "9.9.9", "app.version");
 }
 
@@ -88,9 +89,43 @@ Console.WriteLine("Amal ichidagi xato");
 {
     var a = new FakeActions(bases) { ThrowOnOpen = true };
     Exception? logged = null;
-    var r = JsonDocument.Parse(ShellProtocol.Handle("""{"id":9,"method":"base.open","args":{"id":1,"action":"oneC"}}""", a, e => logged = e)!).RootElement;
+    var r = JsonDocument.Parse((await ShellProtocol.HandleAsync("""{"id":9,"method":"base.open","args":{"id":1,"action":"oneC"}}""", a, e => logged = e))!).RootElement;
     Check(!r.GetProperty("ok").GetBoolean() && r.GetProperty("error").GetString()!.Contains("WebView2 ishga tushmadi"), "xato matni javobda");
     Check(logged is InvalidOperationException, "xato jurnalga uzatildi");
+}
+
+Console.WriteLine("1C ulanish");
+{
+    var a = new FakeActions(bases);
+    var info = Reply("""{"id":1,"method":"onec.get","args":{"id":1}}""", a);
+    Check(Ok(info) && info.GetProperty("result").GetProperty("oDataUrl").GetString() == "http://srv/b1/odata/standard.odata/", "onec.get: OData manzili");
+    Check(!info.GetRawText().Contains("sir123"), "onec.get javobida parol yo'q");
+    Check(!Ok(Reply("""{"id":2,"method":"onec.save","args":{"id":1,"user":"  ","password":"x"}}""", a)), "bo'sh login rad etiladi");
+    Check(Ok(Reply("""{"id":3,"method":"onec.save","args":{"id":1,"user":" Админ ","password":"sir123","remember":true}}""", a))
+          && a.Log.Last() == "save:1:Админ:sir123:True", "onec.save: login tozalanadi, parol uzatiladi");
+    Check(Ok(Reply("""{"id":4,"method":"onec.save","args":{"id":1,"user":"Админ"}}""", a)) && a.Log.Last() == "save:1:Админ:(o'zgarmaydi):False",
+        "parolsiz saqlash — parol o'zgarmaydi");
+    var test = Reply("""{"id":5,"method":"onec.test","args":{"id":1}}""", a);
+    Check(Ok(test) && test.GetProperty("result").GetProperty("ok").GetBoolean(), "onec.test (async)");
+}
+
+Console.WriteLine("Hisobotlar");
+{
+    var a = new FakeActions(bases);
+    var r = Reply("""{"id":1,"method":"report.run","args":{"id":2,"kind":"cash","from":"2026-10-01","to":"2026-10-31"}}""", a);
+    Check(Ok(r) && a.Log.Last() == "report:2:cash:01.10.2026 — 31.10.2026", "report.run: tur va davr uzatildi");
+    var res = r.GetProperty("result");
+    Check(res.GetProperty("columns")[1].GetProperty("kind").GetString() == "money", "ustun turi");
+    Check(res.GetProperty("rows")[0].GetProperty("close").GetDecimal() == -50.5m && res.GetProperty("rows")[0].GetProperty("_tone").GetString() == "warn",
+        "qator kalitlari o'zgarmaydi, summa son");
+    Check(!Ok(Reply("""{"id":2,"method":"report.run","args":{"id":2,"kind":"salary","from":"2026-10-01","to":"2026-10-31"}}""", a)), "noma'lum hisobot rad");
+    var badDate = Reply("""{"id":3,"method":"report.run","args":{"id":2,"kind":"cash","from":"01.10.2026","to":"2026-10-31"}}""", a);
+    Check(!Ok(badDate) && Error(badDate).Contains("Sana"), "sana formati tekshiriladi");
+    var reversed = Reply("""{"id":4,"method":"report.run","args":{"id":2,"kind":"cash","from":"2026-10-31","to":"2026-10-01"}}""", a);
+    Check(!Ok(reversed) && Error(reversed).Contains("Davr"), "teskari davr — tushunarli xato");
+    a.Fail = new ReportException("Bazada buxgalteriya registri nashr qilinmagan");
+    var fail = Reply("""{"id":5,"method":"report.run","args":{"id":2,"kind":"debts","from":"2026-10-01","to":"2026-10-31"}}""", a);
+    Check(!Ok(fail) && Error(fail) == "Bazada buxgalteriya registri nashr qilinmagan", "hisobot xatosi o'z matni bilan");
 }
 
 Console.WriteLine("Hodisa");
@@ -109,6 +144,7 @@ Console.WriteLine("TypeScript va C# ro'yxatlari bir xil");
         Check(Union(text, "BaseAction").SetEquals(ShellProtocol.BaseActions), "BaseAction = ShellProtocol.BaseActions");
         Check(Union(text, "AppTarget").SetEquals(ShellProtocol.AppTargets), "AppTarget = ShellProtocol.AppTargets");
         Check(Union(text, "HelpAction").SetEquals(ShellProtocol.HelpActions), "HelpAction = ShellProtocol.HelpActions");
+        Check(Union(text, "ReportKind").SetEquals(ShellProtocol.ReportKinds), "ReportKind = ShellProtocol.ReportKinds");
     }
 }
 
@@ -158,4 +194,28 @@ sealed class FakeActions(List<BaseEntry> bases) : IShellActions
     public void InstallUpdate() => Log.Add("install");
     public void Help(string action) => Log.Add($"help:{action}");
     public void Copy(string text) => Log.Add($"copy:{text}");
+
+    public Exception? Fail { get; set; }
+
+    public OneCInfoDto GetOneC(BaseEntry b) => new($"http://{b.Server}/{b.Db}/odata/standard.odata/", "Админ", true, true, true);
+
+    public void SaveOneC(BaseEntry b, string user, string? password, bool remember) =>
+        Log.Add($"save:{b.Id}:{user}:{password ?? "(o'zgarmaydi)"}:{remember}");
+
+    public async Task<OneCTestDto> TestOneCAsync(BaseEntry b, CancellationToken ct)
+    {
+        await Task.Yield();
+        return new OneCTestDto(true, "Ulandi", 42);
+    }
+
+    public async Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, CancellationToken ct)
+    {
+        await Task.Yield();
+        if (Fail is not null) throw Fail;
+        Log.Add($"report:{b.Id}:{kind}:{period}");
+        return new ReportTable("Kassa", period.ToString(),
+            [new("date", "Sana", ColumnKind.Date), new("close", "Kun oxiri", ColumnKind.Money)],
+            [new Dictionary<string, object?> { ["date"] = "2026-10-02", ["close"] = -50.5m, [ReportTable.ToneKey] = "warn" }],
+            null, []);
+    }
 }

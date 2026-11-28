@@ -9,6 +9,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { Toasts, type Toast, type Tone } from './components/Toasts';
 import { BasesPage } from './pages/BasesPage';
 import { HelpPage } from './pages/HelpPage';
+import { ReportsPage } from './pages/ReportsPage';
 
 // Brauzer xotirasi faqat shu kompyuterdagi kichik qulayliklar uchun (mavzu, oxirgi bo'lim); bo'lmasa ham ishlaydi.
 const store = {
@@ -18,7 +19,7 @@ const store = {
 
 const openOneC = actions.find((a) => a.key === 'oneC')!;
 
-const isSection = (s: string | null): s is SectionId => s === 'bases' || s === 'help';
+const isSection = (s: string | null): s is SectionId => s === 'bases' || s === 'reports' || s === 'help';
 
 export default function App() {
   const [state, setState] = useState<ShellState | null>(null);
@@ -164,6 +165,9 @@ export default function App() {
               onOpenFile={() => void call('bases.openFile')}
               onCopy={(t) => void copy(t)}
             />
+          )}
+          {section === 'reports' && (
+            <ReportsPage selected={selected} onPickBase={() => setSection('bases')} onCopy={(t) => void copy(t)} />
           )}
           {section === 'help' && (
             <HelpPage

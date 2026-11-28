@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
+using IshonchCore.Reports;
 using IshonchDesktop.Models;
 
 namespace IshonchDesktop.Shell;
@@ -19,7 +21,12 @@ public sealed record UpdateDto(bool Checking, string? Banner);
 
 public sealed record ShellStateDto(AppDto App, IReadOnlyList<BaseDto> Bases, int? SelectedId, UpdateDto Update);
 
-/// <summary>Interfeys so'raydigan ishlar. ShellHost ularni MainForm dagi mavjud Open… metodlariga uzatadi.</summary>
+/// <summary>Bazaning 1C (OData) ulanishi: parolning o'zi hech qachon sahifaga yuborilmaydi.</summary>
+public sealed record OneCInfoDto(string ODataUrl, string User, bool HasPassword, bool Remembered, bool CanRemember);
+
+public sealed record OneCTestDto(bool Ok, string Message, int Objects);
+
+/// <summary>Interfeys so'raydigan ishlar. ShellHost ularni MainForm dagi mavjud Open… metodlariga va IshonchCore ga uzatadi.</summary>
 public interface IShellActions
 {
     ShellStateDto GetState();
@@ -37,6 +44,13 @@ public interface IShellActions
     /// <summary>action — <see cref="ShellProtocol.HelpActions"/> dan biri (tekshirilgan).</summary>
     void Help(string action);
     void Copy(string text);
+
+    OneCInfoDto GetOneC(BaseEntry b);
+    /// <summary>password null — o'zgarmaydi (faqat login yoki «eslab qolish» o'zgaradi).</summary>
+    void SaveOneC(BaseEntry b, string user, string? password, bool remember);
+    Task<OneCTestDto> TestOneCAsync(BaseEntry b, CancellationToken ct);
+    /// <summary>kind — <see cref="ShellProtocol.ReportKinds"/> dan biri; davr tekshirilgan.</summary>
+    Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, CancellationToken ct);
 }
 
 public static class ShellProtocol
@@ -54,8 +68,14 @@ public static class ShellProtocol
     public static readonly IReadOnlySet<string> HelpActions = new HashSet<string>(StringComparer.Ordinal)
         { "copyPhone", "telegram", "problemLog", "dataFolder", "updateSettings", "about" };
 
-    /// <summary>Buferga nusxalanadigan matnning eng katta uzunligi (sahifa xato bilan katta matn yubormasin).</summary>
-    public const int MaxCopyLength = 10_000;
+    /// <summary>Hisobot turlari (IshonchCore.Reports.AccountingReports).</summary>
+    public static readonly IReadOnlySet<string> ReportKinds = new HashSet<string>(StringComparer.Ordinal)
+        { "trialBalance", "cash", "bank", "debts" };
+
+    /// <summary>Buferga nusxalanadigan matnning eng katta uzunligi (hisobot jadvali ham sig'sin).</summary>
+    public const int MaxCopyLength = 2_000_000;
+
+    public const int MaxLoginLength = 200;
 
     public static BaseDto ToDto(BaseEntry b, IReadOnlyList<string> pinnedKeys)
     {
@@ -77,7 +97,8 @@ public static class ShellProtocol
     /// Sahifadan kelgan bitta xabarni bajaradi va javob JSON ini qaytaradi. So'rov bo'lmasa (id yoki method yo'q) — null.
     /// Amal ichidagi xato javobga matn sifatida qaytadi, dasturni yiqitmaydi.
     /// </summary>
-    public static string? Handle(string messageJson, IShellActions actions, Action<Exception>? onError = null)
+    public static async Task<string?> HandleAsync(string messageJson, IShellActions actions, Action<Exception>? onError = null,
+        CancellationToken ct = default)
     {
         int id;
         string method;
@@ -100,11 +121,12 @@ public static class ShellProtocol
 
         try
         {
-            var result = Dispatch(method, args, actions);
+            var result = await DispatchAsync(method, args, actions, ct);
             return JsonSerializer.Serialize(new { id, ok = true, result }, Json);
         }
-        catch (ShellException e)
+        catch (Exception e) when (e is ShellException or ReportException or IshonchCore.OneC.OneCException)
         {
+            // Kutilgan xato (noto'g'ri so'rov, 1C javobi): foydalanuvchiga matn sifatida
             return JsonSerializer.Serialize(new { id, ok = false, error = e.Message }, Json);
         }
         catch (Exception e)
@@ -114,7 +136,7 @@ public static class ShellProtocol
         }
     }
 
-    static object? Dispatch(string method, JsonElement args, IShellActions a)
+    static async Task<object?> DispatchAsync(string method, JsonElement args, IShellActions a, CancellationToken ct)
     {
         switch (method)
         {
@@ -153,6 +175,32 @@ public static class ShellProtocol
                 if (text.Length > MaxCopyLength) throw new ShellException("Matn juda uzun.");
                 a.Copy(text);
                 return null;
+
+            case "onec.get":
+                return a.GetOneC(Base(args, a));
+            case "onec.save":
+            {
+                var b = Base(args, a);
+                var user = Str(args, "user").Trim();
+                if (user.Length == 0) throw new ShellException("1C foydalanuvchi nomini kiriting.");
+                if (user.Length > MaxLoginLength) throw new ShellException("Foydalanuvchi nomi juda uzun.");
+                var password = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("password", out var p) && p.ValueKind == JsonValueKind.String
+                    ? p.GetString()
+                    : null;
+                if (password is { Length: > MaxLoginLength }) throw new ShellException("Parol juda uzun.");
+                a.SaveOneC(b, user, password, Bool(args, "remember"));
+                return null;
+            }
+            case "onec.test":
+                return await a.TestOneCAsync(Base(args, a), ct);
+            case "report.run":
+            {
+                var b = Base(args, a);
+                var kind = OneOf(args, "kind", ReportKinds);
+                var period = new Period(Date(args, "from"), Date(args, "to"));
+                period.Validate();
+                return await a.RunReportAsync(b, kind, period, ct);
+            }
             default:
                 throw new ShellException($"Noma'lum buyruq: {method}");
         }
@@ -173,6 +221,11 @@ public static class ShellProtocol
 
     static bool Bool(JsonElement args, string name) =>
         args.ValueKind == JsonValueKind.Object && args.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.True;
+
+    static DateOnly Date(JsonElement args, string name) =>
+        DateOnly.TryParseExact(Str(args, name), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+            ? d
+            : throw new ShellException("Sana noto'g'ri (kutilgan: YYYY-MM-DD).");
 
     static string OneOf(JsonElement args, string name, IReadOnlySet<string> allowed)
     {

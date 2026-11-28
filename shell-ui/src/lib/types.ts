@@ -65,3 +65,39 @@ export interface ColumnFilter {
   column: FilterColumn;
   value: string;
 }
+
+/** Hisobot turlari (C#: ShellProtocol.ReportKinds → IshonchCore.Reports.AccountingReports). */
+export type ReportKind = 'trialBalance' | 'cash' | 'bank' | 'debts';
+
+export interface ReportColumn {
+  key: string;
+  title: string;
+  kind: 'text' | 'money' | 'date';
+}
+
+export type ReportRow = Record<string, string | number | null> & { _tone?: 'warn' };
+
+/** C#: IshonchCore.Reports.ReportTable */
+export interface ReportTable {
+  title: string;
+  subtitle: string;
+  columns: ReportColumn[];
+  rows: ReportRow[];
+  totals: ReportRow | null;
+  notes: string[];
+}
+
+/** C#: Shell.OneCInfoDto — parolning o'zi hech qachon kelmaydi. */
+export interface OneCInfo {
+  oDataUrl: string;
+  user: string;
+  hasPassword: boolean;
+  remembered: boolean;
+  canRemember: boolean;
+}
+
+export interface OneCTest {
+  ok: boolean;
+  message: string;
+  objects: number;
+}
