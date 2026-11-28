@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    1C COM ulanishi uchun alohida jarayon. .NET Framework 4.8 (Windows 10/11 da o'rnatilgan) — qo'shimcha runtime kerak emas.
+    Ishonch uni ikki marta yig'adi: x86 (32-bit 1C) va x64 (64-bit 1C), exe ichiga joylaydi va kerakligini ishga tushiradi.
+    1C COM (comcntr.dll) jarayon bitligiga mos bo'lishi shart; qotib qolsa Ishonch jarayonni o'chiradi.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>IshonchComWorker</AssemblyName>
+    <RootNamespace>Ishonch.ComWorker</RootNamespace>
+    <PlatformTarget Condition="'$(PlatformTarget)' == ''">x64</PlatformTarget>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Runtime.Serialization" />
+  </ItemGroup>
+
+</Project>

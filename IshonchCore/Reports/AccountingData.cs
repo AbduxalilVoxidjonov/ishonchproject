@@ -1,0 +1,196 @@
+using System.Globalization;
+using System.Text.Json;
+using IshonchCore.OneC;
+
+namespace IshonchCore.Reports;
+
+/// <summary>Bitta hisob bo'yicha davr qoldiqlari va aylanmasi.</summary>
+public sealed record AccountTurnover(string Code, string Name, decimal OpenDr, decimal OpenCr, decimal TurnDr, decimal TurnCr, decimal CloseDr, decimal CloseCr);
+
+/// <summary>Bir kunlik aylanma (kirim — Dt, chiqim — Kt).</summary>
+public sealed record DayTurnover(DateOnly Day, decimal In, decimal Out);
+
+/// <summary>Kontragent bo'yicha bitta hisobdagi qoldiq.</summary>
+public sealed record PartyBalance(string Party, string Account, decimal Dr, decimal Cr);
+
+/// <summary>
+/// Buxgalteriya ma'lumotlari manbai — 1C ga qanday ulanishdan qat'i nazar (OData yoki COM). Hisobot jadvallarini
+/// <see cref="AccountingReports"/> quradi, shuning uchun ikkala manbada natija bir xil ko'rinishda chiqadi.
+/// </summary>
+public interface IAccountingData
+{
+    /// <summary>"OData" yoki "COM" — hisobot izohida ko'rsatiladi.</summary>
+    string Name { get; }
+
+    /// <summary>Barcha hisoblar bo'yicha qoldiq va aylanma (ОСВ uchun).</summary>
+    Task<IReadOnlyList<AccountTurnover>> TurnoversAsync(Period period, CancellationToken ct);
+
+    /// <summary>Kodlari shu prefikslar bilan boshlanadigan hisoblar: davr boshidagi qoldiq (Dt − Kt) va kunlik aylanma.</summary>
+    Task<(decimal Opening, IReadOnlyList<DayTurnover> Days)> DailyAsync(Period period, IReadOnlyList<string> prefixes, CancellationToken ct);
+
+    /// <summary>Kodlari shu prefikslar bilan boshlanadigan hisoblar bo'yicha kontragentlar qoldig'i (kun oxiriga).</summary>
+    Task<IReadOnlyList<PartyBalance>> PartyBalancesAsync(DateOnly date, IReadOnlyList<string> prefixes, CancellationToken ct);
+}
+
+/// <summary>Bazadagi buxgalteriya registri va hisoblar rejasi (OData nomlari).</summary>
+public sealed record AccountingSource(string Register, string Chart);
+
+public sealed record Account(string Key, string Code, string Name);
+
+/// <summary>
+/// OData manbai: «Хозрасчетный» registrining virtual jadvallari (standart OData interfeysi).
+/// Registr/hisoblar rejasi nomlari bazadan topiladi; resurs ("Сумма") maydon nomi qo'shimchasi bo'yicha aniqlanadi.
+/// </summary>
+/// <remarks>
+/// Maydonlar: <c>Account_Key</c>, <c>ExtDimension1</c>, <c>ExtDimension1_Type</c>, <c>{Resurs}OpeningBalanceDr/Cr</c>,
+/// <c>{Resurs}TurnoverDr/Cr</c>, <c>{Resurs}ClosingBalanceDr/Cr</c>, <c>{Resurs}BalanceDr/Cr</c>.
+/// </remarks>
+public sealed class ODataAccountingData(ODataClient client) : IAccountingData
+{
+    AccountingSource? source;
+    Dictionary<string, Account>? accounts;
+
+    public string Name => "OData";
+
+    public async Task<AccountingSource> SourceAsync(CancellationToken ct = default)
+    {
+        if (source is not null) return source;
+        var sets = await client.GetEntitySetsAsync(ct);
+        static EntitySet? Pick(IEnumerable<EntitySet> list) =>
+            list.FirstOrDefault(e => e.ShortName.Contains("Хозрасчет", StringComparison.OrdinalIgnoreCase)) ?? list.FirstOrDefault();
+        var register = Pick(sets.Where(e => e.Kind == EntityKind.AccountingRegister && !e.IsNested))
+            ?? throw new ReportException("Bazada buxgalteriya registri OData orqali nashr qilinmagan (AccountingRegister_…). " +
+                                         "1C da «Standart OData interfeysi» tarkibiga Хозрасчетный registrini qo'shing.");
+        var chart = Pick(sets.Where(e => e.Kind == EntityKind.ChartOfAccounts && !e.IsNested))
+            ?? throw new ReportException("Hisoblar rejasi OData orqali nashr qilinmagan (ChartOfAccounts_…).");
+        return source = new AccountingSource(register.Name, chart.Name);
+    }
+
+    public async Task<IReadOnlyDictionary<string, Account>> AccountsAsync(CancellationToken ct = default)
+    {
+        if (accounts is not null) return accounts;
+        var src = await SourceAsync(ct);
+        var rows = await client.QueryAsync(src.Chart, top: 0, select: "Ref_Key,Code,Description", ct: ct);
+        return accounts = rows
+            .Select(r => new Account(r.Get("Ref_Key"), r.Get("Code"), r.Get("Description")))
+            .Where(a => a.Key.Length > 0)
+            .GroupBy(a => a.Key).ToDictionary(g => g.Key, g => g.First());
+    }
+
+    public async Task<IReadOnlyList<AccountTurnover>> TurnoversAsync(Period period, CancellationToken ct)
+    {
+        var src = await SourceAsync(ct);
+        var accs = await AccountsAsync(ct);
+        var rows = await client.QueryPathAsync(
+            $"{src.Register}/BalanceAndTurnovers(StartPeriod={Start(period.From)},EndPeriod={End(period.To)})", ct: ct);
+        var byAccount = new Dictionary<string, decimal[]>();
+        foreach (var r in rows)
+        {
+            var key = r.Get("Account_Key");
+            if (key.Length == 0) continue;
+            var v = byAccount.TryGetValue(key, out var x) ? x : byAccount[key] = new decimal[6];
+            v[0] += Money(r, "OpeningBalanceDr"); v[1] += Money(r, "OpeningBalanceCr");
+            v[2] += Money(r, "TurnoverDr");       v[3] += Money(r, "TurnoverCr");
+            v[4] += Money(r, "ClosingBalanceDr"); v[5] += Money(r, "ClosingBalanceCr");
+        }
+        return byAccount.Select(kv =>
+        {
+            var a = accs.TryGetValue(kv.Key, out var acc) ? acc : new Account(kv.Key, "?", "(hisob topilmadi)");
+            var v = kv.Value;
+            return new AccountTurnover(a.Code, a.Name, v[0], v[1], v[2], v[3], v[4], v[5]);
+        }).ToList();
+    }
+
+    public async Task<(decimal Opening, IReadOnlyList<DayTurnover> Days)> DailyAsync(Period period, IReadOnlyList<string> prefixes, CancellationToken ct)
+    {
+        var src = await SourceAsync(ct);
+        var keys = await KeysAsync(prefixes, ct);
+        // Davr boshidagi qoldiq — davriyliksiz so'rovdan (harakatsiz hisoblar ham kiradi)
+        var totals = await client.QueryPathAsync(
+            $"{src.Register}/BalanceAndTurnovers(StartPeriod={Start(period.From)},EndPeriod={End(period.To)})", ct: ct);
+        var opening = totals.Where(r => keys.Contains(r.Get("Account_Key")))
+            .Sum(r => Money(r, "OpeningBalanceDr") - Money(r, "OpeningBalanceCr"));
+        var rows = await client.QueryPathAsync(
+            $"{src.Register}/BalanceAndTurnovers(StartPeriod={Start(period.From)},EndPeriod={End(period.To)},Periodicity='Day')", ct: ct);
+        var days = new SortedDictionary<DateOnly, (decimal In, decimal Out)>();
+        foreach (var r in rows)
+        {
+            if (!keys.Contains(r.Get("Account_Key")) || !TryDate(r, "Period", out var day)) continue;
+            var (i, o) = days.GetValueOrDefault(day);
+            days[day] = (i + Money(r, "TurnoverDr"), o + Money(r, "TurnoverCr"));
+        }
+        return (opening, days.Select(d => new DayTurnover(d.Key, d.Value.In, d.Value.Out)).ToList());
+    }
+
+    public async Task<IReadOnlyList<PartyBalance>> PartyBalancesAsync(DateOnly date, IReadOnlyList<string> prefixes, CancellationToken ct)
+    {
+        var src = await SourceAsync(ct);
+        var accs = await AccountsAsync(ct);
+        var keys = await KeysAsync(prefixes, ct);
+        var rows = await client.QueryPathAsync($"{src.Register}/Balance(Period={End(date)})", ct: ct);
+        var relevant = rows.Where(r => keys.Contains(r.Get("Account_Key"))).ToList();
+        var names = await NamesAsync(relevant.Select(r => r.Get("ExtDimension1_Type")), ct);
+        return relevant.Select(r =>
+        {
+            var party = r.Get("ExtDimension1");
+            return new PartyBalance(party.Length == 0 ? "" : names.TryGetValue(party, out var n) ? n : party,
+                accs[r.Get("Account_Key")].Code, Money(r, "BalanceDr"), Money(r, "BalanceCr"));
+        }).ToList();
+    }
+
+    async Task<HashSet<string>> KeysAsync(IReadOnlyList<string> prefixes, CancellationToken ct)
+    {
+        var accs = await AccountsAsync(ct);
+        var keys = accs.Values.Where(a => prefixes.Any(p => a.Code.StartsWith(p, StringComparison.Ordinal))).Select(a => a.Key).ToHashSet();
+        return keys.Count > 0 ? keys : throw new ReportException($"Hisoblar rejasida {string.Join("/", prefixes)}… hisoblari topilmadi.");
+    }
+
+    /// <summary>Subkonto qiymatlarining nomlari (Ref_Key → Description) — subkonto turlari bo'yicha ma'lumotnomalardan.</summary>
+    async Task<Dictionary<string, string>> NamesAsync(IEnumerable<string> types, CancellationToken ct)
+    {
+        var result = new Dictionary<string, string>();
+        foreach (var type in types.Where(t => t.Length > 0).Distinct())
+        {
+            // "StandardODATA.Catalog_Контрагенты" → "Catalog_Контрагенты"
+            var set = type[(type.LastIndexOf('.') + 1)..];
+            if (!set.StartsWith("Catalog_", StringComparison.Ordinal)) continue;
+            try
+            {
+                foreach (var r in await client.QueryAsync(set, top: 0, select: "Ref_Key,Description", ct: ct))
+                    result[r.Get("Ref_Key")] = r.Get("Description");
+            }
+            catch (OneCException)
+            {
+                // ma'lumotnoma nashr qilinmagan bo'lsa — kalit ko'rsatiladi
+            }
+        }
+        return result;
+    }
+
+    static string Start(DateOnly d) => $"datetime'{d:yyyy-MM-dd}T00:00:00'";
+    static string End(DateOnly d) => $"datetime'{d:yyyy-MM-dd}T23:59:59'";
+
+    /// <summary>Resurs maydoni qo'shimchasi bo'yicha ("…TurnoverDr"): avval "Сумма…", bo'lmasa valyuta/miqdordan boshqa birinchisi.</summary>
+    internal static decimal Money(ODataRow r, string suffix)
+    {
+        JsonElement? pick = null;
+        foreach (var (name, v) in r.Fields)
+        {
+            if (!name.EndsWith(suffix, StringComparison.Ordinal)) continue;
+            var resource = name[..^suffix.Length];
+            if (resource is "Сумма" or "Amount") { pick = v; break; }
+            if (pick is null && !resource.Contains("Валют", StringComparison.Ordinal) && !resource.Contains("Количеств", StringComparison.Ordinal)
+                && !resource.Contains("Currency", StringComparison.Ordinal) && !resource.Contains("Quantity", StringComparison.Ordinal))
+                pick = v;
+        }
+        return pick is { ValueKind: JsonValueKind.Number } n && n.TryGetDecimal(out var d) ? d : 0m;
+    }
+
+    static bool TryDate(ODataRow r, string field, out DateOnly day)
+    {
+        day = default;
+        return r.Fields.TryGetValue(field, out var v) && v.ValueKind == JsonValueKind.String
+            && DateTime.TryParse(v.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt)
+            && (day = DateOnly.FromDateTime(dt)) != default;
+    }
+}
