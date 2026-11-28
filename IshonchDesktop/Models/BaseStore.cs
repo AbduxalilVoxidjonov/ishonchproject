@@ -190,6 +190,12 @@ public sealed class OneCPrefs
     public string User { get; set; } = "";
     /// <summary>DPAPI (CurrentUser) bilan shifrlangan parol, base64; null — eslab qolinmagan.</summary>
     public string? PasswordProtected { get; set; }
+    /// <summary>"auto" — avval COM, ishlamasa OData; "com" — faqat COM; "odata" — faqat OData.</summary>
+    public string Mode { get; set; } = "auto";
+    /// <summary>COM uchun 1C server klasteri nomi (bo'sh — baza manzilidagi server).</summary>
+    public string ComServer { get; set; } = "";
+    /// <summary>COM uchun serverdagi baza nomi (bo'sh — baza manzilidagi nom).</summary>
+    public string ComBase { get; set; } = "";
 }
 
 /// <summary>Bitta bazaning E-POS i: Communicator manzili va unga biriktirilgan fiskal modul.</summary>

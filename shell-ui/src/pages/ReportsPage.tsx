@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, ClipboardCopy, FileUp, Receipt, KeyRound, Loader2, Play, PlugZap, Save, Scale, Send, Wallet, Landmark, BookOpen,
+  AlertTriangle, CheckCircle2, ClipboardCopy, Cpu, FileUp, Receipt, ShieldCheck, KeyRound, Loader2, Play, PlugZap, Save, Scale, Send, Wallet, Landmark, BookOpen,
   type LucideIcon,
 } from 'lucide-react';
 import { bridge } from '../lib/bridge';
 import { formatCell, monthRange, toTsv } from '../lib/format';
-import type { BaseInfo, Integrations, OneCInfo, OneCTest, ReportKind, ReportTable } from '../lib/types';
+import type { BaseInfo, Integrations, OneCInfo, OneCMode, OneCTest, ReportKind, ReportTable } from '../lib/types';
 import { Button, Card, PageHeader, cx } from '../components/ui';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
@@ -54,7 +54,8 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
     try {
       const i = await bridge.call<OneCInfo>('onec.get', { id: selected.id });
       setInfo(i);
-      setShowConn(!i.user || !i.hasPassword);
+      // Login yo'q bo'lsa — karta o'zi ochiladi; saqlashdan keyin yopilmaydi (tekshiruv natijasi ko'rinib tursin)
+      if (!i.user || !i.hasPassword) setShowConn(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -102,7 +103,7 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
 
   return (
     <div className="mx-auto flex h-full max-w-6xl flex-col">
-      <PageHeader title="Hisobotlar" subtitle={`${selected.firm} · ${selected.db} — 1C dan to'g'ridan-to'g'ri (OData)`}>
+      <PageHeader title="Hisobotlar" subtitle={`${selected.firm} · ${selected.db} — 1C dan to'g'ridan-to'g'ri (COM yoki OData)`}>
         <Button icon={KeyRound} onClick={() => setShowConn((v) => !v)}>
           1C ulanish {ready ? <CheckCircle2 className="h-4 w-4 text-emerald-500" /> : <AlertTriangle className="h-4 w-4 text-amber-500" />}
         </Button>
@@ -240,6 +241,11 @@ function ConnectionCard({ base, info, onSaved }: { base: BaseInfo; info: OneCInf
   const [user, setUser] = useState(info.user);
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(info.remembered || !info.user);
+  const [mode, setMode] = useState<OneCMode>(info.mode);
+  const [comServer, setComServer] = useState(info.comServer);
+  const [comBase, setComBase] = useState(info.comBase);
+  const [comStatus, setComStatus] = useState(info.comStatus);
+  const needsRegistration = /o'TMAGAN/.test(comStatus);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>(null);
 
@@ -247,7 +253,7 @@ function ConnectionCard({ base, info, onSaved }: { base: BaseInfo; info: OneCInf
     setBusy(true);
     setStatus(null);
     try {
-      await bridge.call('onec.save', { id: base.id, user, password: password || undefined, remember });
+      await bridge.call('onec.save', { id: base.id, user, password: password || undefined, remember, mode, comServer, comBase });
       setPassword('');
       await onSaved();
       if (andTest) {
@@ -265,9 +271,52 @@ function ConnectionCard({ base, info, onSaved }: { base: BaseInfo; info: OneCInf
     <Card className="mb-4 p-4">
       <div className="mb-3 flex items-center gap-2">
         <PlugZap className="h-4 w-4 text-brand-600" />
-        <h2 className="font-semibold text-slate-900 dark:text-white">1C ulanish (OData)</h2>
+        <h2 className="font-semibold text-slate-900 dark:text-white">1C ulanish</h2>
         <span className="ml-2 truncate text-xs text-slate-400" title={info.oDataUrl}>{info.oDataUrl}</span>
       </div>
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <div className="flex rounded-lg border border-slate-200 p-0.5 text-sm dark:border-slate-700" role="radiogroup" aria-label="Ulanish usuli">
+          {([['auto', 'Avtomatik'], ['com', 'COM'], ['odata', 'OData']] as [OneCMode, string][]).map(([m, label]) => (
+            <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
+              className={cx('rounded-md px-3 py-1.5 font-medium', mode === m ? 'bg-brand-600 text-white' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800')}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <span className="text-xs text-slate-500">
+          {mode === 'auto' ? 'Avval COM (kompyuterdagi 1C orqali, tezroq), ishlamasa — OData.' : mode === 'com' ? 'Faqat kompyuterdagi 1C platformasi orqali.' : 'Faqat veb-server orqali (bazada OData yoqilgan bo\'lishi kerak).'}
+        </span>
+      </div>
+
+      {mode !== 'odata' && (
+        <div className="mb-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="text-sm">
+              <div className="mb-1.5 text-xs font-medium text-slate-500">1C server (klaster)</div>
+              <input value={comServer} onChange={(e) => setComServer(e.target.value)} className={cx(inputCls, 'w-56')} placeholder="tas-1cbuxapp-01" />
+            </label>
+            <label className="text-sm">
+              <div className="mb-1.5 text-xs font-medium text-slate-500">Serverdagi baza nomi</div>
+              <input value={comBase} onChange={(e) => setComBase(e.target.value)} className={cx(inputCls, 'w-48')} placeholder="baza01" />
+            </label>
+            {needsRegistration && (
+              <Button icon={ShieldCheck} disabled={busy} onClick={() => void (async () => {
+                setBusy(true);
+                setStatus(null);
+                try {
+                  const r = await bridge.call<OneCTest>('onec.registerCom');
+                  setComStatus(r.message);
+                  setStatus({ tone: r.ok ? 'ok' : 'error', text: r.message });
+                } catch (e) { setStatus({ tone: 'error', text: e instanceof Error ? e.message : String(e) }); } finally { setBusy(false); }
+              })()} title="comcntr.dll ni regsvr32 bilan ro'yxatdan o'tkazadi — Windows administrator ruxsatini so'raydi">
+                COM ni ro'yxatdan o'tkazish
+              </Button>
+            )}
+          </div>
+          <p className="mt-2 flex items-start gap-1.5 text-xs text-slate-500"><Cpu className="mt-0.5 h-3.5 w-3.5 shrink-0" />{comStatus}</p>
+        </div>
+      )}
+
       <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); void save(true); }}>
         <label className="text-sm">
           <div className="mb-1.5 text-xs font-medium text-slate-500">1C foydalanuvchi</div>
@@ -295,7 +344,8 @@ function ConnectionCard({ base, info, onSaved }: { base: BaseInfo; info: OneCInf
         </p>
       )}
       <p className="mt-2 text-xs text-slate-400">
-        Bazada «Standart OData interfeysi» nashr qilingan va tarkibiga Хозрасчетный registri, hisoblar rejasi va kontragentlar qo'shilgan bo'lishi kerak.
+        COM: kompyuterda 1C platformasi va ro'yxatdan o'tgan COM (comcntr.dll) kerak. OData: bazada «Standart OData interfeysi» nashr qilingan
+        bo'lishi kerak (bank importi va AI ning umumiy 1C so'rovi doim OData orqali).
       </p>
     </Card>
   );

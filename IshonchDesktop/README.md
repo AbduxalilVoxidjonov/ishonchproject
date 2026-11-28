@@ -29,6 +29,12 @@ Baza ro'yxati: `%APPDATA%\Ishonch\bases.json` (tahrirlash: «Ro'yxat faylini och
   (maydonlar shu turdagi oxirgi hujjatdan; takroriy to'lov yaratilmaydi; izohda «Ishonch: bank ko'chirmasidan»).
 - **Soliq cheklari** (Hisobotlar → «Soliq cheklari»): my.soliq.uz eksporti (Excel/CSV) → kunma-kun cheklar, naqd, karta, jami, QQS.
 - **Sotib bo'lmaydigan markirovkalar** endi yangi interfeysdagi sahifa (WinForms tabi olib tashlandi).
+- **1C ulanish — COM yoki OData** (Hisobotlar → «1C ulanish»): «Avtomatik» (avval COM, ishlamasa OData), «COM», «OData».
+  COM kompyuterdagi 1C platformasi (V83/V85/V82.COMConnector) orqali, 1C so'rov tili bilan — OData yoqish shart emas.
+  COM alohida jarayonda ishlaydi (`../IshonchComWorker`, .NET Framework 4.8, x86 va x64 exe ichiga joylangan; 1C bitligiga qarab
+  tanlanadi; qotsa o'chiriladi). comcntr.dll ro'yxatdan o'tmagan bo'lsa — «COM ni ro'yxatdan o'tkazish» (administrator ruxsati).
+  COM server/baza nomi sukut bo'yicha baza manzilidan (http://<server>/<baza>/) olinadi, kerak bo'lsa o'zgartiriladi.
+  Hisobotlar va AI hisobot vositalari COM dan; bank importi va AI ning umumiy 1C so'rovi — OData.
 - Interfeys React'da (`../shell-ui`), exe ichiga joylangan va WebView2 da ochiladi — internet kerak emas.
   1C tablari, markirovka/E-POS avtomatikasi, o'ng paneldagi bo'limlar va tablar o'zgarmagan.
 - Testlar: `dotnet run --project tests/ShellTests` (protokol), `cd ../shell-ui && npm test`.

@@ -103,9 +103,16 @@ Console.WriteLine("1C ulanish");
     Check(!info.GetRawText().Contains("sir123"), "onec.get javobida parol yo'q");
     Check(!Ok(Reply("""{"id":2,"method":"onec.save","args":{"id":1,"user":"  ","password":"x"}}""", a)), "bo'sh login rad etiladi");
     Check(Ok(Reply("""{"id":3,"method":"onec.save","args":{"id":1,"user":" Админ ","password":"sir123","remember":true}}""", a))
-          && a.Log.Last() == "save:1:Админ:sir123:True", "onec.save: login tozalanadi, parol uzatiladi");
-    Check(Ok(Reply("""{"id":4,"method":"onec.save","args":{"id":1,"user":"Админ"}}""", a)) && a.Log.Last() == "save:1:Админ:(o'zgarmaydi):False",
+          && a.Log.Last() == "save:1:Админ:sir123:True:auto::", "onec.save: login tozalanadi, parol uzatiladi, rejim sukut bo'yicha auto");
+    Check(Ok(Reply("""{"id":4,"method":"onec.save","args":{"id":1,"user":"Админ"}}""", a)) && a.Log.Last() == "save:1:Админ:(o'zgarmaydi):False:auto::",
         "parolsiz saqlash — parol o'zgarmaydi");
+    Check(Ok(Reply("""{"id":6,"method":"onec.save","args":{"id":1,"user":"Админ","mode":"com","comServer":" srv1c ","comBase":"buh"}}""", a))
+          && a.Log.Last() == "save:1:Админ:(o'zgarmaydi):False:com:srv1c:buh", "COM rejimi, server va baza nomi");
+    Check(!Ok(Reply("""{"id":7,"method":"onec.save","args":{"id":1,"user":"Админ","mode":"ftp"}}""", a)), "noma'lum rejim rad");
+    Check(!Ok(Reply("""{"id":8,"method":"onec.save","args":{"id":1,"user":"Админ","comServer":"a\nb"}}""", a)), "boshqaruv belgili nom rad");
+    Check(Ok(Reply("""{"id":9,"method":"onec.registerCom"}""", a)) && a.Log.Last() == "registerCom", "COM ni ro'yxatdan o'tkazish");
+    var info2 = Reply("""{"id":10,"method":"onec.get","args":{"id":1}}""", a).GetProperty("result");
+    Check(info2.GetProperty("mode").GetString() == "auto" && info2.GetProperty("comStatus").GetString()!.Contains("32-bit"), "onec.get: rejim va COM holati");
     var test = Reply("""{"id":5,"method":"onec.test","args":{"id":1}}""", a);
     Check(Ok(test) && test.GetProperty("result").GetProperty("ok").GetBoolean(), "onec.test (async)");
 }
@@ -197,6 +204,7 @@ Console.WriteLine("TypeScript va C# ro'yxatlari bir xil");
         Check(Union(text, "AppTarget").SetEquals(ShellProtocol.AppTargets), "AppTarget = ShellProtocol.AppTargets");
         Check(Union(text, "HelpAction").SetEquals(ShellProtocol.HelpActions), "HelpAction = ShellProtocol.HelpActions");
         Check(Union(text, "ReportKind").SetEquals(ShellProtocol.ReportKinds), "ReportKind = ShellProtocol.ReportKinds");
+        Check(Union(text, "OneCMode").SetEquals(ShellProtocol.OneCModes), "OneCMode = ShellProtocol.OneCModes");
     }
 }
 
@@ -249,10 +257,17 @@ sealed class FakeActions(List<BaseEntry> bases) : IShellActions
 
     public Exception? Fail { get; set; }
 
-    public OneCInfoDto GetOneC(BaseEntry b) => new($"http://{b.Server}/{b.Db}/odata/standard.odata/", "Админ", true, true, true);
+    public OneCInfoDto GetOneC(BaseEntry b) => new($"http://{b.Server}/{b.Db}/odata/standard.odata/", "Админ", true, true, true,
+        "auto", b.Server, b.Db, "1C 8.3.25 (32-bit) o'rnatilgan.");
 
-    public void SaveOneC(BaseEntry b, string user, string? password, bool remember) =>
-        Log.Add($"save:{b.Id}:{user}:{password ?? "(o'zgarmaydi)"}:{remember}");
+    public void SaveOneC(BaseEntry b, string user, string? password, bool remember, string mode, string comServer, string comBase) =>
+        Log.Add($"save:{b.Id}:{user}:{password ?? "(o'zgarmaydi)"}:{remember}:{mode}:{comServer}:{comBase}");
+
+    public Task<OneCTestDto> RegisterComAsync(CancellationToken ct)
+    {
+        Log.Add("registerCom");
+        return Task.FromResult(new OneCTestDto(true, "Ro'yxatdan o'tdi", 0));
+    }
 
     public async Task<OneCTestDto> TestOneCAsync(BaseEntry b, CancellationToken ct)
     {

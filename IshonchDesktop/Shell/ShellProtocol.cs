@@ -24,7 +24,8 @@ public sealed record UpdateDto(bool Checking, string? Banner);
 public sealed record ShellStateDto(AppDto App, IReadOnlyList<BaseDto> Bases, int? SelectedId, UpdateDto Update);
 
 /// <summary>Bazaning 1C (OData) ulanishi: parolning o'zi hech qachon sahifaga yuborilmaydi.</summary>
-public sealed record OneCInfoDto(string ODataUrl, string User, bool HasPassword, bool Remembered, bool CanRemember);
+public sealed record OneCInfoDto(string ODataUrl, string User, bool HasPassword, bool Remembered, bool CanRemember,
+    string Mode, string ComServer, string ComBase, string ComStatus);
 
 public sealed record OneCTestDto(bool Ok, string Message, int Objects);
 
@@ -59,7 +60,9 @@ public interface IShellActions
 
     OneCInfoDto GetOneC(BaseEntry b);
     /// <summary>password null — o'zgarmaydi (faqat login yoki «eslab qolish» o'zgaradi).</summary>
-    void SaveOneC(BaseEntry b, string user, string? password, bool remember);
+    void SaveOneC(BaseEntry b, string user, string? password, bool remember, string mode, string comServer, string comBase);
+    /// <summary>comcntr.dll ni ro'yxatdan o'tkazish (Windows administrator ruxsati bilan).</summary>
+    Task<OneCTestDto> RegisterComAsync(CancellationToken ct);
     Task<OneCTestDto> TestOneCAsync(BaseEntry b, CancellationToken ct);
     /// <summary>kind — <see cref="ShellProtocol.ReportKinds"/> dan biri; davr tekshirilgan.</summary>
     Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, CancellationToken ct);
@@ -101,6 +104,9 @@ public static class ShellProtocol
         { "copyPhone", "telegram", "problemLog", "dataFolder", "updateSettings", "about" };
 
     /// <summary>Hisobot turlari (IshonchCore.Reports.AccountingReports).</summary>
+    /// <summary>1C ulanish rejimlari.</summary>
+    public static readonly IReadOnlySet<string> OneCModes = new HashSet<string>(StringComparer.Ordinal) { "auto", "com", "odata" };
+
     public static readonly IReadOnlySet<string> ReportKinds = new HashSet<string>(StringComparer.Ordinal)
         { "trialBalance", "cash", "bank", "debts" };
 
@@ -160,7 +166,7 @@ public static class ShellProtocol
             var result = await DispatchAsync(method, args, actions, ct);
             return JsonSerializer.Serialize(new { id, ok = true, result }, Json);
         }
-        catch (Exception e) when (e is ShellException or ReportException or IshonchCore.OneC.OneCException or IshonchCore.Telegram.TelegramException)
+        catch (Exception e) when (e is ShellException or ReportException or IshonchCore.OneC.OneCException or IshonchCore.Telegram.TelegramException or IshonchCore.OneC.Com.ComNotAvailableException)
         {
             // Kutilgan xato (noto'g'ri so'rov, 1C javobi): foydalanuvchiga matn sifatida
             return JsonSerializer.Serialize(new { id, ok = false, error = e.Message }, Json);
@@ -224,11 +230,19 @@ public static class ShellProtocol
                     ? p.GetString()
                     : null;
                 if (password is { Length: > MaxLoginLength }) throw new ShellException("Parol juda uzun.");
-                a.SaveOneC(b, user, password, Bool(args, "remember"));
+                var mode = Opt(args, "mode") ?? "auto";
+                if (!OneCModes.Contains(mode)) throw new ShellException("Ulanish rejimi noto'g'ri.");
+                var comServer = Str(args, "comServer").Trim();
+                var comBase = Str(args, "comBase").Trim();
+                if (comServer.Length > MaxLoginLength || comBase.Length > MaxLoginLength || (comServer + comBase).Any(char.IsControl))
+                    throw new ShellException("COM server yoki baza nomi noto'g'ri.");
+                a.SaveOneC(b, user, password, Bool(args, "remember"), mode, comServer, comBase);
                 return null;
             }
             case "onec.test":
                 return await a.TestOneCAsync(Base(args, a), ct);
+            case "onec.registerCom":
+                return await a.RegisterComAsync(ct);
             case "report.run":
             {
                 var b = Base(args, a);

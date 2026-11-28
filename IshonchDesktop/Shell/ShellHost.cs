@@ -7,6 +7,7 @@ using IshonchCore.Ai;
 using IshonchCore.Import;
 using IshonchCore.Knowledge;
 using IshonchCore.OneC;
+using IshonchCore.OneC.Com;
 using IshonchCore.Reports;
 using IshonchCore.Telegram;
 using IshonchDesktop.Models;
@@ -328,8 +329,19 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
 
     /// <summary>«Eslab qolinmagan» parollar — faqat dastur yopilguncha xotirada.</summary>
     readonly Dictionary<string, string> sessionPasswords = new();
-    /// <summary>Har baza uchun bitta klient (login/parol o'zgarsa yangilanadi).</summary>
-    readonly Dictionary<string, (string Sig, ODataClient Client, AccountingReports Reports)> clients = new();
+    /// <summary>Bazaga ulanish: OData klienti (import/AI so'rovlari), hisobotlar manbai (COM yoki OData) va COM worker.</summary>
+    sealed class BaseConnection(string sig, ODataClient client, AccountingReports reports, ComWorkerRunner? runner, string mode) : IDisposable
+    {
+        public string Sig => sig;
+        public ODataClient Client => client;
+        public AccountingReports Reports => reports;
+        public ComWorkerRunner? Runner => runner;
+        public string Mode => mode;
+        public void Dispose() { runner?.Dispose(); client.Dispose(); }
+    }
+
+    /// <summary>Har baza uchun bitta ulanish (login/parol/rejim o'zgarsa yangilanadi).</summary>
+    readonly Dictionary<string, BaseConnection> clients = new();
 
     OneCPrefs? Prefs(BaseEntry b) => settings.OneCByBase.TryGetValue(b.ProfileKey, out var p) ? p : null;
 
@@ -347,13 +359,21 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         try { url = new OneCConnection(b.Url, "", "").ODataRoot.ToString(); }
         catch (OneCException e) { url = e.Message; }
         var p = Prefs(b);
-        return new OneCInfoDto(url, p?.User ?? "", Password(b) is not null, p?.PasswordProtected is not null, CanRemember: true);
+        string status;
+        try { status = ComPlatform.Status(); }
+        catch (Exception e) { status = "1C platformasini tekshirib bo'lmadi: " + e.Message; }
+        return new OneCInfoDto(url, p?.User ?? "", Password(b) is not null, p?.PasswordProtected is not null, CanRemember: true,
+            p?.Mode ?? "auto", p?.ComServer is { Length: > 0 } cs ? cs : b.Server, p?.ComBase is { Length: > 0 } cb ? cb : b.Db, status);
     }
 
-    public void SaveOneC(BaseEntry b, string user, string? password, bool remember)
+    public void SaveOneC(BaseEntry b, string user, string? password, bool remember, string mode, string comServer, string comBase)
     {
         var p = Prefs(b) ?? (settings.OneCByBase[b.ProfileKey] = new OneCPrefs());
         p.User = user;
+        p.Mode = mode;
+        // Baza manzilidagi bilan bir xil bo'lsa — saqlanmaydi (manzil o'zgarsa birga o'zgaradi)
+        p.ComServer = comServer == b.Server ? "" : comServer;
+        p.ComBase = comBase == b.Db ? "" : comBase;
         if (password is not null) sessionPasswords[b.ProfileKey] = password;
         var current = Password(b);
         p.PasswordProtected = remember && current is not null
@@ -365,36 +385,97 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
 
     void DropClient(BaseEntry b)
     {
-        if (clients.Remove(b.ProfileKey, out var c)) c.Client.Dispose();
+        if (clients.Remove(b.ProfileKey, out var c)) c.Dispose();
     }
 
-    AccountingReports Reports(BaseEntry b)
+    BaseConnection Connect(BaseEntry b)
     {
-        var user = Prefs(b)?.User ?? "";
+        var p = Prefs(b);
+        var user = p?.User ?? "";
         var password = Password(b);
         if (user.Length == 0 || password is null)
             throw new ShellException("Bu baza uchun 1C login va parol kiritilmagan (Hisobotlar → «1C ulanish»).");
-        var sig = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(b.Url + "\n" + user + "\n" + password)));
-        if (clients.TryGetValue(b.ProfileKey, out var c) && c.Sig == sig) return c.Reports;
+        var mode = p?.Mode is { Length: > 0 } m ? m : "auto";
+        var server = p?.ComServer is { Length: > 0 } cs ? cs : b.Server;
+        var db = p?.ComBase is { Length: > 0 } cb ? cb : b.Db;
+        var sig = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", b.Url, user, password, mode, server, db))));
+        if (clients.TryGetValue(b.ProfileKey, out var existing) && existing.Sig == sig) return existing;
         DropClient(b);
+
         var client = new ODataClient(new OneCConnection(b.Url, user, password), timeout: TimeSpan.FromMinutes(3));
-        var reports = new AccountingReports(client);
-        clients[b.ProfileKey] = (sig, client, reports);
-        return reports;
+        ComWorkerRunner? runner = null;
+        IAccountingData data;
+        if (mode == "odata") data = new ODataAccountingData(client);
+        else
+        {
+            IOneCQueryRunner queries;
+            if (ComPlatform.Choose64() is bool is64)
+                queries = runner = ComWorkerRunner.ForExe(ComPlatform.WorkerPath(is64), ComWorkerRunner.ConnectionString(server, db, user, password));
+            else
+                queries = new ComUnavailableRunner(ComPlatform.Status());
+            var com = new ComAccountingData(queries);
+            data = mode == "com" ? com : new FallbackAccountingData(com, () => new ODataAccountingData(client));
+        }
+        var c = new BaseConnection(sig, client, new AccountingReports(data), runner, mode);
+        clients[b.ProfileKey] = c;
+        return c;
     }
+
+    AccountingReports Reports(BaseEntry b) => Connect(b).Reports;
 
     public async Task<OneCTestDto> TestOneCAsync(BaseEntry b, CancellationToken ct)
     {
-        var reports = Reports(b);
-        AccountingSource? src = null;
-        string? missing = null;
-        try { src = await reports.SourceAsync(ct); }
-        catch (ReportException e) { missing = e.Message; }
-        // SourceAsync obyektlar ro'yxatini allaqachon olgan; sonini ko'rsatish uchun yana bir marta (kichik so'rov)
-        var count = (await clients[b.ProfileKey].Client.GetEntitySetsAsync(ct)).Count;
-        return src is not null
-            ? new OneCTestDto(true, $"Ulandi. Nashr qilingan obyektlar: {count}. Hisobotlar uchun: {src.Register}.", count)
-            : new OneCTestDto(false, $"Ulandi ({count} ta obyekt), lekin {missing}", count);
+        var c = Connect(b);
+        var lines = new List<string>();
+        bool? comOk = null, odataOk = null;
+        var objects = 0;
+
+        if (c.Mode != "odata")
+        {
+            if (c.Runner is null) { comOk = false; lines.Add("COM: " + ComPlatform.Status()); }
+            else
+            {
+                try
+                {
+                    var regs = await c.Runner.AccountingRegistersAsync(ct);
+                    var reg = regs.FirstOrDefault(r => r.Contains("Хозрасчет", StringComparison.OrdinalIgnoreCase)) ?? regs.FirstOrDefault() ?? "(registr yo'q)";
+                    comOk = true;
+                    lines.Add($"COM ulandi: {c.Runner.ConnectedWith}. Hisobotlar uchun: {reg}.");
+                }
+                catch (Exception e) when (e is ComNotAvailableException or OneCException)
+                {
+                    comOk = false;
+                    lines.Add("COM ishlamadi: " + e.Message);
+                }
+            }
+        }
+        if (c.Mode != "com")
+        {
+            try
+            {
+                var src = await new ODataAccountingData(c.Client).SourceAsync(ct);
+                objects = (await c.Client.GetEntitySetsAsync(ct)).Count;
+                odataOk = true;
+                lines.Add($"OData ulandi: {objects} ta obyekt. Hisobotlar uchun: {src.Register}.");
+            }
+            catch (Exception e) when (e is OneCException or ReportException)
+            {
+                odataOk = false;
+                lines.Add("OData: " + e.Message);
+            }
+        }
+        var ok = c.Mode switch { "com" => comOk == true, "odata" => odataOk == true, _ => comOk == true || odataOk == true };
+        if (c.Mode == "auto") lines.Add(comOk == true ? "Hisobotlar COM orqali olinadi." : odataOk == true ? "Hisobotlar OData orqali olinadi." : "");
+        return new OneCTestDto(ok, string.Join(" ", lines.Where(l => l.Length > 0)), objects);
+    }
+
+    public async Task<OneCTestDto> RegisterComAsync(CancellationToken ct)
+    {
+        var message = await ComPlatform.RegisterAsync();
+        // Yangi ro'yxat — eski (COM siz) ulanishlar qayta yaratilsin
+        foreach (var c in clients.Values) c.Dispose();
+        clients.Clear();
+        return new OneCTestDto(ComPlatform.Choose64() is not null, message, 0);
     }
 
     // ---- maxfiy qiymatlar (DPAPI) ----------------------------------------------------------------
@@ -466,12 +547,13 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         if (!chats.TryGetValue(conversation, out var chat) || chat.BaseId != b?.Id)
         {
             ODataClient? oneC = null;
+            AccountingReports? reportsForAi = null;
             if (b is not null)
             {
-                try { _ = Reports(b); oneC = clients[b.ProfileKey].Client; }
+                try { var conn = Connect(b); oneC = conn.Client; reportsForAi = conn.Reports; }
                 catch (ShellException) { /* 1C login kiritilmagan — AI faqat bilimlar bazasi bilan ishlaydi */ }
             }
-            var tools = new OneCAssistantTools(oneC, await KnowledgeAsync(ct));
+            var tools = new OneCAssistantTools(oneC, await KnowledgeAsync(ct), reportsForAi);
             var ctx = new AssistantContext(b?.Firm ?? "(baza tanlanmagan)", b?.Inn ?? "", b?.Db ?? "", DateOnly.FromDateTime(DateTime.Now));
             chat = (b?.Id, new Assistant(new AnthropicClient { ApiKey = key }, tools, ctx));
             chats[conversation] = chat;
@@ -531,8 +613,7 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
     public async Task<ReportTable> PreviewBankImportAsync(BaseEntry b, byte[] file, CancellationToken ct)
     {
         var statement = BankStatementParser.Parse(file);
-        _ = Reports(b); // 1C login tekshiriladi, klient yaratiladi
-        var table = await new BankImportPreview(clients[b.ProfileKey].Client).BuildAsync(statement, b.Inn, ct);
+        var table = await new BankImportPreview(Connect(b).Client).BuildAsync(statement, b.Inn, ct);
         Log.Write($"Bank importi (ko'rish) {b.Db}: {statement.Lines.Count} to'lov");
         return table;
     }
@@ -540,8 +621,7 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
     public async Task<ReportTable> CreateBankDocumentsAsync(BaseEntry b, byte[] file, IReadOnlyList<int> lines, CancellationToken ct)
     {
         var statement = BankStatementParser.Parse(file);
-        _ = Reports(b);
-        var results = await new BankDocumentWriter(clients[b.ProfileKey].Client).CreateDraftsAsync(statement, lines, b.Inn, ct);
+        var results = await new BankDocumentWriter(Connect(b).Client).CreateDraftsAsync(statement, lines, b.Inn, ct);
         foreach (var r in results)
             Log.Write($"1C ga yozish {b.Db} qator {r.Line}: {r.Status} {r.Number} {r.Message}");
         return BankDocumentWriter.ToTable(statement, results);

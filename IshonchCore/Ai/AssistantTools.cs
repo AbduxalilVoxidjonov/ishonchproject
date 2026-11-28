@@ -22,13 +22,14 @@ public interface IAssistantTools
 public sealed class ToolException(string message) : Exception(message);
 
 /// <summary>Tanlangan baza (1C OData) va bilimlar bazasi ustidagi vositalar.</summary>
-public sealed class OneCAssistantTools(ODataClient? client, KnowledgeBase? knowledge) : IAssistantTools
+/// <param name="reports">Hisobotlar manbai (COM yoki OData); berilmasa — <paramref name="client"/> dan OData.</param>
+public sealed class OneCAssistantTools(ODataClient? client, KnowledgeBase? knowledge, AccountingReports? reports = null) : IAssistantTools
 {
     /// <summary>Bitta vosita natijasining eng katta hajmi (belgi): katta jadval kontekstni to'ldirib yubormasin.</summary>
     public const int MaxResultChars = 40_000;
     public const int MaxQueryRows = 200;
 
-    readonly AccountingReports? reports = client is null ? null : new AccountingReports(client);
+    readonly AccountingReports? reports = reports ?? (client is null ? null : new AccountingReports(client));
 
     static readonly Dictionary<string, object> DateProp = new() { ["type"] = "string", ["description"] = "Sana, YYYY-MM-DD" };
 

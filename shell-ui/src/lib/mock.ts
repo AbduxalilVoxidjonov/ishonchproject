@@ -63,25 +63,35 @@ export function createMock(): Bridge {
     ...Array.from({ length: 3 }, (_, i) => ({ code: `0104600003355${i}21Xyz${i}`, firm: 'Oltin Zargar MChJ', inn: '301015938', db: 'baza03', warehouse: 'Do\'kon', name: 'Sigaret Pall Mall', product: '', reason: reasons[(i + 1) % 3], time: `2026-09-2${i} 09:15` })),
   ];
   const integrations = { aiConfigured: true, knowledgePath: 'C:\\Users\\buxgalter\\Obsidian\\1c', knowledgeFiles: 1856, telegramConfigured: true, telegramChatId: '-1001234567890' };
-  const creds = new Map<number, { user: string; password: string | null; remember: boolean }>([[1, { user: 'Абдуллаев Ш.', password: 'x', remember: true }]]);
+  const creds = new Map<number, { user: string; password: string | null; remember: boolean; mode: 'auto' | 'com' | 'odata'; comServer: string; comBase: string }>(
+    [[1, { user: 'Абдуллаев Ш.', password: 'x', remember: true, mode: 'auto', comServer: '', comBase: '' }]]);
+  let comRegistered = false;
+  const comStatus = () => `1C 8.3.25.1374 (32-bit) o'rnatilgan. ${comRegistered ? 'COM ro\'yxatdan o\'tgan (32-bit)' : 'COM ro\'yxatdan o\'TMAGAN — «COM ni ro\'yxatdan o\'tkazish» ni bosing'}.`;
 
   const methods: Record<string, (a: Record<string, unknown>) => unknown> = {
     'onec.get': (a) => {
       const b = state.bases.find((x) => x.id === Number(a.id))!;
       const c = creds.get(b.id);
-      return { oDataUrl: `${b.url}odata/standard.odata/`, user: c?.user ?? '', hasPassword: !!c?.password, remembered: !!c?.remember, canRemember: true };
+      return { oDataUrl: `${b.url}odata/standard.odata/`, user: c?.user ?? '', hasPassword: !!c?.password, remembered: !!c?.remember, canRemember: true,
+        mode: c?.mode ?? 'auto', comServer: c?.comServer || b.server, comBase: c?.comBase || b.db, comStatus: comStatus() };
     },
     'onec.save': (a) => {
       const id = Number(a.id);
       const old = creds.get(id);
-      creds.set(id, { user: String(a.user).trim(), password: (a.password as string | undefined) ?? old?.password ?? null, remember: !!a.remember });
+      creds.set(id, { user: String(a.user).trim(), password: (a.password as string | undefined) ?? old?.password ?? null, remember: !!a.remember,
+        mode: (a.mode as 'auto' | 'com' | 'odata') ?? 'auto', comServer: String(a.comServer ?? ''), comBase: String(a.comBase ?? '') });
       return null;
     },
     'onec.test': (a) => {
       const c = creds.get(Number(a.id));
       if (c?.password === 'xato') throw new Error('Login yoki parol noto\'g\'ri (401).');
-      return { ok: true, message: 'Ulandi. Nashr qilingan obyektlar: 412. Hisobotlar uchun: AccountingRegister_Хозрасчетный.', objects: 412 };
+      const m = c?.mode ?? 'auto';
+      const com = comRegistered ? 'COM ulandi: V83.COMConnector (32-bit). Hisobotlar uchun: Хозрасчетный.' : 'COM ishlamadi: comcntr.dll ro\'yxatdan o\'tmagan.';
+      const od = 'OData ulandi: 412 ta obyekt. Hisobotlar uchun: AccountingRegister_Хозрасчетный.';
+      const msg = m === 'com' ? com : m === 'odata' ? od : `${com} ${od} Hisobotlar ${comRegistered ? 'COM' : 'OData'} orqali olinadi.`;
+      return { ok: m !== 'com' || comRegistered, message: msg, objects: 412 };
     },
+    'onec.registerCom': () => { comRegistered = true; return { ok: true, message: 'Ro\'yxatdan o\'tdi: 1C 8.3.25.1374 (32-bit). ' + comStatus(), objects: 0 }; },
     'report.run': (a) => sampleReport(String(a.kind), String(a.from), String(a.to)),
     'settings.get': () => ({ ...integrations }),
     'ai.save': (a) => {
