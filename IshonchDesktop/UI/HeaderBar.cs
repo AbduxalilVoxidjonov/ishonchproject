@@ -10,7 +10,9 @@ public sealed class HeaderBar : Control
 
     Image? logo;
 
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public string Subtitle { get; set; } = "";
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public string Version { get; set; } = "";
 
     public HeaderBar()

@@ -12,6 +12,7 @@ public sealed class MainForm : Form
 {
     readonly BaseStore store = new();
     /// <summary>Haqiqiy chiqish (tray menyusidagi «Chiqish»): ✕ dagi kabi tray'ga yashirilmaydi.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool ExitRequested { get; set; }
     readonly Settings settings = Settings.Load();
     // Sahifalar shu yerda, sarlavhalarni (Chrome'dagidek tablar) BrowserTabStrip chizadi

@@ -44,9 +44,12 @@ public sealed class WebTab : UserControl
     public Task Ready => ready.Task;
 
     /// <summary>Birinchi sahifa yuklanishidan oldin chaqiriladi (skriptlarni ulash uchun).</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public Func<WebTab, Task>? BeforeNavigate { get; set; }
 
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public MarkingSession? Marking { get; set; }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public U4790Session? U4790 { get; set; }
 
     /// <summary>Sarlavha o'zgarganda tab nomini yangilash uchun.</summary>
