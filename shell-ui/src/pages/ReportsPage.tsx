@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, ClipboardCopy, FileUp, KeyRound, Loader2, Play, PlugZap, Save, Scale, Send, Wallet, Landmark, BookOpen,
+  AlertTriangle, CheckCircle2, ClipboardCopy, FileUp, Receipt, KeyRound, Loader2, Play, PlugZap, Save, Scale, Send, Wallet, Landmark, BookOpen,
   type LucideIcon,
 } from 'lucide-react';
 import { bridge } from '../lib/bridge';
@@ -9,14 +9,15 @@ import type { BaseInfo, Integrations, OneCInfo, OneCTest, ReportKind, ReportTabl
 import { Button, Card, PageHeader, cx } from '../components/ui';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
-type TabId = ReportKind | 'bankImport';
+type TabId = ReportKind | 'bankImport' | 'receipts';
 
-const kinds: { id: TabId; title: string; hint: string; icon: LucideIcon; singleDate?: boolean; file?: boolean }[] = [
+const kinds: { id: TabId; title: string; hint: string; icon: LucideIcon; singleDate?: boolean; file?: 'bank' | 'receipts' }[] = [
   { id: 'trialBalance', title: 'ОСВ', hint: 'Aylanma-saldo vedomosti — barcha hisoblar', icon: BookOpen },
   { id: 'cash', title: 'Kassa', hint: '50xx kunma-kun, manfiy kunlar', icon: Wallet },
   { id: 'bank', title: 'Bank', hint: '51xx/52xx kunma-kun', icon: Landmark },
   { id: 'debts', title: 'Qarzlar', hint: 'Debitor/kreditor kontragentlar bo\'yicha', icon: Scale, singleDate: true },
-  { id: 'bankImport', title: 'Bank importi', hint: 'Bank-klient fayli (1CClientBankExchange) — 1C bilan solishtirib ko\'rish', icon: FileUp, file: true },
+  { id: 'bankImport', title: 'Bank importi', hint: 'Bank-klient fayli (1CClientBankExchange) — 1C bilan solishtirib ko\'rish', icon: FileUp, file: 'bank' },
+  { id: 'receipts', title: 'Soliq cheklari', hint: 'my.soliq.uz cheklari (Excel/CSV) — kunma-kun yig\'indi', icon: Receipt, file: 'receipts' },
 ];
 
 const toBase64 = (buf: ArrayBuffer) => {
@@ -83,7 +84,10 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
       if (current.file) {
         if (!file) throw new Error('Faylni tanlang.');
         if (file.size > 20 * 1024 * 1024) throw new Error('Fayl juda katta (20 MB dan ortiq).');
-        setTable(await bridge.call<ReportTable>('import.bank', { id: selected.id, content: toBase64(await file.arrayBuffer()) }));
+        const content = toBase64(await file.arrayBuffer());
+        setTable(current.file === 'receipts'
+          ? await bridge.call<ReportTable>('import.receipts', { content, fileName: file.name })
+          : await bridge.call<ReportTable>('import.bank', { id: selected.id, content }));
         return;
       }
       const from = current.singleDate ? range.to : range.from;
@@ -117,7 +121,7 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
                   role="tab"
                   aria-selected={kind === k.id}
                   title={k.hint}
-                  onClick={() => { setKind(k.id); setTable(null); }}
+                  onClick={() => { setKind(k.id); setTable(null); setFile(null); }}
                   className={cx(
                     'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium',
                     kind === k.id ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',
@@ -131,8 +135,8 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
 
           {current.file ? (
             <label className="text-sm">
-              <div className="mb-1.5 text-xs font-medium text-slate-500">Bank-klient fayli (1C ga eksport)</div>
-              <input type="file" accept=".txt,.1c,.dat" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setTable(null); }}
+              <div className="mb-1.5 text-xs font-medium text-slate-500">{current.file === 'receipts' ? 'my.soliq.uz cheklari (Excel yoki CSV)' : 'Bank-klient fayli (1C ga eksport)'}</div>
+              <input key={current.id} type="file" accept={current.file === 'receipts' ? '.xlsx,.xls,.csv' : '.txt,.1c,.dat'} onChange={(e) => { setFile(e.target.files?.[0] ?? null); setTable(null); }}
                 className="block text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-brand-700 hover:file:bg-brand-100 dark:text-slate-300 dark:file:bg-brand-500/15 dark:file:text-brand-300" />
             </label>
           ) : (
@@ -153,12 +157,12 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
             </div>
             </>
           )}
-          <Button variant="primary" icon={running ? Loader2 : Play} onClick={() => void run()} disabled={running || !ready || (current.file ? !file : !range.to || (!current.singleDate && !range.from))}
+          <Button variant="primary" icon={running ? Loader2 : Play} onClick={() => void run()} disabled={running || (!ready && current.file !== 'receipts') || (current.file ? !file : !range.to || (!current.singleDate && !range.from))}
             className={cx('ml-auto', running && '[&>svg]:animate-spin')}>
             {running ? 'Olinmoqda…' : current.file ? 'Ko\'rib chiqish' : 'Shakllantirish'}
           </Button>
         </div>
-        {!ready && <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">Avval «1C ulanish» da shu baza uchun login va parolni kiriting.</p>}
+        {!ready && current.file !== 'receipts' && <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">Avval «1C ulanish» da shu baza uchun login va parolni kiriting.</p>}
       </Card>
 
       {error && (
@@ -167,7 +171,7 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
         </div>
       )}
 
-      {table && current.file && (() => {
+      {table && current.file === 'bank' && (() => {
         const ready = table.rows.filter((r) => r._ready === true && typeof r._line === 'number').map((r) => r._line as number);
         if (ready.length === 0) return null;
         return (

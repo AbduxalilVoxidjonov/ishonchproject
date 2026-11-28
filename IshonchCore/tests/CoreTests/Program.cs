@@ -249,6 +249,38 @@ Console.WriteLine("1C ga hujjat yozish (qoralama)");
     await Throws<ReportException>(() => new BankDocumentWriter(c).CreateDraftsAsync(st3, [5], "301000100"), "noto'g'ri qator raqami", "qayta yuklang");
 }
 
+Console.WriteLine("Soliq cheklari");
+{
+    // Har qatorda tovar (chek maydonlari takrorlanadi), o'zbekcha sarlavha, «;» ajratgich, ustunlar aralash tartibda
+    var csv = string.Join("\n",
+        "my.soliq.uz — cheklar ro'yxati",
+        "",
+        "Sana va vaqt;Chek raqami;Fiskal modul;Tovar nomi;MXIK;Soni;Narx;Tovar summasi;QQS;Naqd;Karta;Jami",
+        "03.10.2026 14:05:11;101;UZ170000001;Non;10601001001000000;2;5 000,00;10 000,00;1 071,43;10 000,00;0;30 000,00",
+        "03.10.2026 14:05:11;101;UZ170000001;Sut;10401001001000000;1;20 000,00;20 000,00;2 142,86;10 000,00;0;30 000,00",
+        "03.10.2026 18:40:00;102;UZ170000001;Shakar;17011001001000000;1;15000.50;15000.50;1607.20;0;15000.50;15000.50",
+        "04.10.2026 09:00:00;201;UZ170000002;Non;10601001001000000;1;5000;5000;535.71;5000;0;5000",
+        "Jami;;;;;;;;;;;50000,50");
+    var receipts = SoliqReceiptsParser.Parse(Encoding.UTF8.GetBytes(csv), "cheklar.csv");
+    Check(receipts.Count == 3, "3 ta chek (bir chekning 2 tovari birlashdi, sarlavha va jami qatorlari o'tkazildi)");
+    var r1 = receipts[0];
+    Check(r1.Number == "101" && r1.Items.Count == 2 && r1.Total == 30_000m && r1.Vat == 3_214.29m && r1.Cash == 10_000m,
+        "chek: raqam, tovarlar, jami, QQS (tovarlar bo'yicha)");
+    Check(receipts[1].Card == 15_000.50m && receipts[1].Items[0].Mxik == "17011001001000000", "nuqtali son va MXIK");
+    var t = SoliqReceiptsParser.DailySummary(receipts);
+    Check(t.Rows.Count == 2 && (string)t.Rows[0]["count"]! == "2" && (decimal)t.Rows[0]["total"]! == 45_000.50m, "kunma-kun: 03.10 da 2 chek, 45 000,50");
+    Check((string?)t.Rows[0].GetValueOrDefault(ReportTable.ToneKey) == "warn" && (string?)t.Rows[1].GetValueOrDefault(ReportTable.ToneKey) is null,
+        "naqd+karta ≠ jami bo'lgan kun ajratildi (03.10: 10 000 + 15 000,50 ≠ 45 000,50)");
+    Check(t.Notes[0].Contains("2 ta"), "fiskal modullar soni");
+    Check(SoliqReceiptsParser.Num("1,234,567.89") == 1234567.89m && SoliqReceiptsParser.Num("1 234 567,89") == 1234567.89m && SoliqReceiptsParser.Num("1.234.567,89") == 1234567.89m,
+        "son formatlari");
+    // Har qatorda bitta chek, ruscha sarlavha, Windows-1251
+    var ru = "Дата;Номер чека;Наличные;Пластик;Сумма чека;НДС\r\n05.10.2026;7;100,00;50,00;150,00;16,07\r\n";
+    var rc = SoliqReceiptsParser.Parse(Encoding.GetEncoding(1251).GetBytes(ru), "export.csv");
+    Check(rc.Count == 1 && rc[0].Total == 150m && rc[0].Items.Count == 0 && rc[0].Vat == 16.07m, "ruscha sarlavha, Windows-1251, tovarsiz chek");
+    await Throws<ReportException>(() => Task.FromResult(SoliqReceiptsParser.Parse(Encoding.UTF8.GetBytes("a;b\n1;2"), "x.csv")), "chek jadvali bo'lmasa — tushunarli xato", "Дата/Sana");
+}
+
 Console.WriteLine("CSV");
 {
     var csv = Csv.FromTsv("Kontragent\tSof\r\nA;B \"X\"\t-1500,50\r\n=HYPERLINK(1)\t0\r\n");

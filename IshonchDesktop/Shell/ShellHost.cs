@@ -537,6 +537,13 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         return BankDocumentWriter.ToTable(statement, results);
     }
 
+    public ReportTable PreviewReceipts(byte[] file, string fileName)
+    {
+        var receipts = SoliqReceiptsParser.Parse(file, fileName);
+        Log.Write($"Soliq cheklari (ko'rish): {receipts.Count} chek, {fileName}");
+        return SoliqReceiptsParser.DailySummary(receipts);
+    }
+
     public async Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, CancellationToken ct)
     {
         var r = Reports(b);

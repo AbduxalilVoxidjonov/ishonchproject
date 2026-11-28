@@ -74,6 +74,8 @@ public interface IShellActions
     Task<ReportTable> PreviewBankImportAsync(BaseEntry b, byte[] file, CancellationToken ct);
     /// <summary>Tanlangan to'lovlar uchun 1C da qoralama (o'tkazilmagan) hujjatlar — foydalanuvchi tasdiqlagandan keyin.</summary>
     Task<ReportTable> CreateBankDocumentsAsync(BaseEntry b, byte[] file, IReadOnlyList<int> lines, CancellationToken ct);
+    /// <summary>my.soliq.uz cheklari fayli → kunma-kun yig'indi (1C ga tegmaydi).</summary>
+    ReportTable PreviewReceipts(byte[] file, string fileName);
 }
 
 public static class ShellProtocol
@@ -284,6 +286,12 @@ public static class ShellProtocol
             }
             case "import.bank":
                 return await a.PreviewBankImportAsync(Base(args, a), File(args), ct);
+            case "import.receipts":
+            {
+                var name = Str(args, "fileName");
+                if (name.Length is 0 or > 200) throw new ShellException("Fayl nomi noto'g'ri.");
+                return a.PreviewReceipts(File(args), name);
+            }
             case "import.bankCreate":
             {
                 var b = Base(args, a);

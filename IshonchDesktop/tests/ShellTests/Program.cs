@@ -163,6 +163,9 @@ Console.WriteLine("Bank importi");
     Check(!Ok(Reply("""{"id":5,"method":"import.bankCreate","args":{"id":1,"content":"MUNDbGllbnRCYW5r","lines":[]}}""", a)), "bo'sh tanlov rad");
     Check(!Ok(Reply("""{"id":6,"method":"import.bankCreate","args":{"id":1,"content":"MUNDbGllbnRCYW5r","lines":[-1]}}""", a)), "manfiy qator rad");
     Check(!Ok(Reply("""{"id":7,"method":"import.bankCreate","args":{"id":1,"content":"MUNDbGllbnRCYW5r","lines":["1"]}}""", a)), "matnli qator rad");
+    Check(Ok(Reply("""{"id":8,"method":"import.receipts","args":{"content":"MUNDbGllbnRCYW5r","fileName":"cheklar.xlsx"}}""", a))
+          && a.Log.Last() == "receipts:cheklar.xlsx:12", "soliq cheklari: bazasiz, fayl nomi bilan");
+    Check(!Ok(Reply("""{"id":9,"method":"import.receipts","args":{"content":"MUNDbGllbnRCYW5r","fileName":""}}""", a)), "fayl nomisiz rad");
 }
 
 Console.WriteLine("Hodisa");
@@ -280,6 +283,12 @@ sealed class FakeActions(List<BaseEntry> bases) : IShellActions
     {
         Log.Add($"create:{b.Id}:{string.Join(",", lines)}");
         return Task.FromResult(new ReportTable("Natija", "", [], [], null, []));
+    }
+
+    public ReportTable PreviewReceipts(byte[] file, string fileName)
+    {
+        Log.Add($"receipts:{fileName}:{file.Length}");
+        return new ReportTable("Cheklar", "", [], [], null, []);
     }
 
     public async Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, CancellationToken ct)

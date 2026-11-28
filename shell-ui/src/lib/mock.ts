@@ -123,6 +123,17 @@ export function createMock(): Bridge {
         notes: ['Hujjatlar O\'TKAZILMAGAN (qoralama): 1C da ochib, shartnoma va QQS ni tekshirib, «Провести» qiling.', 'Sinov rejimi — 1C ga hech narsa yozilmadi.'],
       };
     },
+    'import.receipts': () => ({
+      title: 'Soliq cheklari — kunma-kun', subtitle: '03.10.2026 — 04.10.2026 · 3 ta chek',
+      columns: [{ key: 'date', title: 'Sana', kind: 'date' }, { key: 'count', title: 'Cheklar', kind: 'text' }, { key: 'cash', title: 'Naqd', kind: 'money' },
+        { key: 'card', title: 'Karta', kind: 'money' }, { key: 'total', title: 'Jami', kind: 'money' }, { key: 'vat', title: 'QQS', kind: 'money' }, { key: 'items', title: 'Tovar qatorlari', kind: 'text' }],
+      rows: [
+        { date: '2026-10-03', count: '2', cash: 30000, card: 15000.5, total: 45000.5, vat: 4821.49, items: '3' },
+        { date: '2026-10-04', count: '1', cash: 5000, card: 0, total: 5000, vat: 535.71, items: '1' },
+      ],
+      totals: { date: 'Jami', count: '3', cash: 35000, card: 15000.5, total: 50000.5, vat: 5357.2, items: '4' },
+      notes: ['Fiskal modullar: 2 ta.', 'Naqd + karta har kuni jamiga teng.', 'Bu oldindan ko\'rish: 1C ga yozilmadi.', 'Sinov rejimi — namunaviy ma\'lumot.'],
+    }),
     'import.bank': () => ({
       title: 'Bank ko\'chirmasi — import oldidan', subtitle: 'Hisob 20208000100000001001 · 01.10.2026 — 31.10.2026',
       columns: [{ key: 'date', title: 'Sana', kind: 'date' }, { key: 'number', title: '№', kind: 'text' }, { key: 'dir', title: 'Yo\'nalish', kind: 'text' },
