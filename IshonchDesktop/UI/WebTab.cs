@@ -426,6 +426,6 @@ sealed class AddressPill : Panel
         using var path = NavButton.Rounded(r, r.Height / 2);
         using var b = new SolidBrush(box.BackColor);
         g.FillPath(b, path);
-        if (box.Focused) { using var pen = new Pen(Color.FromArgb(37, 99, 235), 1.6f); g.DrawPath(pen, path); }
+        if (box.Focused) { using var pen = new Pen(PanelStyle.Accent, 1.6f); g.DrawPath(pen, path); }
     }
 }

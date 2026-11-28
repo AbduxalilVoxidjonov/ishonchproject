@@ -33,7 +33,7 @@ public sealed class BrowserTabStrip : Control
     public static readonly Color StripBack = Color.FromArgb(222, 228, 236);
     public static readonly Color ActiveBack = Color.FromArgb(248, 250, 252); // WebTab paneli bilan bir xil
     static readonly Color HoverBack = Color.FromArgb(236, 240, 245);
-    static readonly Color Text = Color.FromArgb(30, 41, 59);
+    static readonly Color TextColor = Color.FromArgb(30, 41, 59);
     static readonly Color MutedText = Color.FromArgb(71, 85, 105);
     static readonly Color Separator = Color.FromArgb(176, 186, 200);
 
@@ -130,7 +130,7 @@ public sealed class BrowserTabStrip : Control
             DrawIcon(g, i, icon, active);
             var right = Closable(i) ? CloseRect(r).Left - S(4) : r.Right - S(10);
             var textRect = new Rectangle(icon.Right + S(8), r.Top, Math.Max(0, right - icon.Right - S(8)), r.Height);
-            TextRenderer.DrawText(g, page.Text, Font, textRect, active ? Text : MutedText,
+            TextRenderer.DrawText(g, page.Text, Font, textRect, active ? TextColor : MutedText,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
 
             if (Closable(i) && (active || i == hover || r.Width > S(110)))
@@ -167,7 +167,7 @@ public sealed class BrowserTabStrip : Control
     void DrawIcon(Graphics g, int i, Rectangle r, bool active)
     {
         var key = tabs.TabPages[i].Tag as string ?? "";
-        var color = i == 0 ? Color.FromArgb(37, 99, 235)
+        var color = i == 0 ? PanelStyle.Accent
             : key.StartsWith("1c-") ? Color.FromArgb(220, 38, 38)
             : key.StartsWith("soliq") ? Color.FromArgb(22, 163, 74)
             : key == "crm" ? Color.FromArgb(124, 58, 237)

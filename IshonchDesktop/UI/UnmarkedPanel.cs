@@ -293,7 +293,7 @@ public sealed class UnmarkedPanel : UserControl
         IshonchDesktop.Models.Log.Write($"Markirovkasiz [{BaseTitle}]: {text}");
         if (IsDisposed || logBox.IsDisposed) return;
         if (InvokeRequired) { try { BeginInvoke(() => Log(text, level, details, report: false)); } catch { /* panel yopilgan */ } return; }
-        var color = level switch { "err" => Color.Firebrick, "warn" => Color.DarkOrange, "ok" => Color.SeaGreen, "head" => Color.RoyalBlue, _ => Color.Black };
+        var color = level switch { "err" => Color.Firebrick, "warn" => Color.DarkOrange, "ok" => Color.SeaGreen, "head" => PanelStyle.Accent, _ => Color.Black };
         logBox.SelectionStart = logBox.TextLength;
         logBox.SelectionColor = color;
         logBox.AppendText($"{DateTime.Now:HH:mm:ss}  {text}\n");
