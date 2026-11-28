@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Yangi interfeys protokoli testlari. WinForms/WebView2 siz — istalgan OS da ishlaydi (dotnet run, loyiha: IshonchDesktop/tests/ShellTests) -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\Shell\ShellProtocol.cs" Link="ShellProtocol.cs" />
+    <Compile Include="..\..\Models\BaseEntry.cs" Link="BaseEntry.cs" />
+  </ItemGroup>
+
+</Project>

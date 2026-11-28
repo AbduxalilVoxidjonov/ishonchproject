@@ -1,0 +1,161 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using IshonchDesktop.Models;
+using IshonchDesktop.Shell;
+
+// Yangi interfeys (shell-ui) ↔ C# protokoli: so'rovlarni ajratish, tekshirish, xatolar va TS/C# ro'yxatlari mosligi.
+
+var failures = 0;
+void Check(bool ok, string name)
+{
+    Console.WriteLine((ok ? "  OK   " : "  XATO ") + name);
+    if (!ok) failures++;
+}
+
+JsonElement Reply(string json, FakeActions a)
+{
+    var r = ShellProtocol.Handle(json, a);
+    return r is null ? default : JsonDocument.Parse(r).RootElement.Clone();
+}
+
+bool Ok(JsonElement r) => r.ValueKind == JsonValueKind.Object && r.GetProperty("ok").GetBoolean();
+string Error(JsonElement r) => r.GetProperty("error").GetString() ?? "";
+
+var bases = new List<BaseEntry>
+{
+    new() { Id = 1, No = 1, Firm = "Farg`Ona Ishonch Savdo", Inn = "301000100", Accountant = "Abdullayev Sh.", Server = "tas-1cbuxapp-01", Db = "baza01" },
+    new() { Id = 2, No = 2, Firm = "Oltin Zargar", Inn = "301000200", Accountant = "Karimova D.", Server = "tas-1cbuxapp-01", Db = "baza02" },
+};
+
+Console.WriteLine("So'rovlarni ajratish");
+{
+    var a = new FakeActions(bases);
+    Check(ShellProtocol.Handle("not json", a) is null, "JSON emas — javob yo'q");
+    Check(ShellProtocol.Handle("""{"event":"x"}""", a) is null, "id/method yo'q — javob yo'q");
+    Check(ShellProtocol.Handle("""{"id":"1","method":"state.get"}""", a) is null, "id son emas — javob yo'q");
+    var strId = Reply("""{"id":1,"method":"base.select","args":{"id":"2"}}""", a);
+    Check(!Ok(strId) && Error(strId).Contains("ko'rsatilmagan"), "baza id matn — xato, yiqilmaydi");
+    var r = Reply("""{"id":5,"method":"nope"}""", a);
+    Check(!Ok(r) && r.GetProperty("id").GetInt32() == 5 && Error(r).Contains("nope"), "noma'lum buyruq — xato, id saqlanadi");
+}
+
+Console.WriteLine("Holat");
+{
+    var a = new FakeActions(bases) { Pinned = ["1c-tas-1cbuxapp-01-baza02"] };
+    var r = Reply("""{"id":1,"method":"state.get","args":{}}""", a);
+    Check(Ok(r), "state.get ok");
+    var list = r.GetProperty("result").GetProperty("bases");
+    Check(list.GetArrayLength() == 2, "2 ta baza");
+    Check(list[1].GetProperty("pinOrder").GetInt32() == 0 && list[0].GetProperty("pinOrder").ValueKind == JsonValueKind.Null, "pinOrder: qadalgan 0, qolgani null");
+    Check(list[0].GetProperty("url").GetString() == "http://tas-1cbuxapp-01/baza01/", "url camelCase va to'g'ri");
+    Check(r.GetProperty("result").GetProperty("app").GetProperty("version").GetString() == "9.9.9", "app.version");
+}
+
+Console.WriteLine("Baza amallari");
+{
+    var a = new FakeActions(bases);
+    Check(Ok(Reply("""{"id":1,"method":"base.open","args":{"id":2,"action":"marking"}}""", a)), "base.open marking");
+    Check(a.Log.Last() == "open:2:marking", "to'g'ri baza va amal uzatildi");
+
+    var bad = Reply("""{"id":2,"method":"base.open","args":{"id":2,"action":"rm -rf"}}""", a);
+    Check(!Ok(bad) && Error(bad).Contains("Noma'lum amal"), "ro'yxatda yo'q amal rad etiladi");
+    Check(a.Log.Count == 1, "rad etilgan amal bajarilmadi");
+
+    var missing = Reply("""{"id":3,"method":"base.open","args":{"id":77,"action":"oneC"}}""", a);
+    Check(!Ok(missing) && Error(missing).Contains("topilmadi"), "yo'q baza — xato");
+    var noId = Reply("""{"id":4,"method":"base.select","args":{}}""", a);
+    Check(!Ok(noId) && Error(noId).Contains("ko'rsatilmagan"), "baza id siz — xato");
+
+    Check(Ok(Reply("""{"id":5,"method":"base.pin","args":{"id":1,"pinned":true}}""", a)) && a.Log.Last() == "pin:1:True", "base.pin true");
+    Check(Ok(Reply("""{"id":6,"method":"base.pin","args":{"id":1}}""", a)) && a.Log.Last() == "pin:1:False", "base.pin pinned yo'q — false");
+    Check(Ok(Reply("""{"id":7,"method":"base.select","args":{"id":2}}""", a)) && a.Log.Last() == "select:2", "base.select");
+}
+
+Console.WriteLine("Ilova, yordam, bufer");
+{
+    var a = new FakeActions(bases);
+    Check(Ok(Reply("""{"id":1,"method":"app.open","args":{"target":"elektr"}}""", a)) && a.Log.Last() == "app:elektr", "app.open elektr");
+    Check(!Ok(Reply("""{"id":2,"method":"app.open","args":{"target":"marking"}}""", a)), "app.open bazali amal bilan — rad");
+    Check(Ok(Reply("""{"id":3,"method":"help.run","args":{"action":"telegram"}}""", a)) && a.Log.Last() == "help:telegram", "help.run");
+    Check(!Ok(Reply("""{"id":4,"method":"help.run","args":{"action":"format c:"}}""", a)), "noma'lum yordam amali — rad");
+    Check(!Ok(Reply("""{"id":5,"method":"clipboard.copy","args":{"text":""}}""", a)), "bo'sh matn nusxalanmaydi");
+    var big = JsonSerializer.Serialize(new { id = 6, method = "clipboard.copy", args = new { text = new string('x', ShellProtocol.MaxCopyLength + 1) } });
+    Check(!Ok(Reply(big, a)), "juda uzun matn nusxalanmaydi");
+    Check(Ok(Reply("""{"id":7,"method":"clipboard.copy","args":{"text":"301000100"}}""", a)) && a.Log.Last() == "copy:301000100", "INN nusxalanadi");
+}
+
+Console.WriteLine("Amal ichidagi xato");
+{
+    var a = new FakeActions(bases) { ThrowOnOpen = true };
+    Exception? logged = null;
+    var r = JsonDocument.Parse(ShellProtocol.Handle("""{"id":9,"method":"base.open","args":{"id":1,"action":"oneC"}}""", a, e => logged = e)!).RootElement;
+    Check(!r.GetProperty("ok").GetBoolean() && r.GetProperty("error").GetString()!.Contains("WebView2 ishga tushmadi"), "xato matni javobda");
+    Check(logged is InvalidOperationException, "xato jurnalga uzatildi");
+}
+
+Console.WriteLine("Hodisa");
+{
+    var ev = JsonDocument.Parse(ShellProtocol.Event("update.status", new UpdateDto(true, null))).RootElement;
+    Check(ev.GetProperty("event").GetString() == "update.status" && ev.GetProperty("data").GetProperty("checking").GetBoolean(), "event JSON camelCase");
+}
+
+Console.WriteLine("TypeScript va C# ro'yxatlari bir xil");
+{
+    var ts = FindTypesTs();
+    if (ts is null) Check(false, "shell-ui/src/lib/types.ts topilmadi");
+    else
+    {
+        var text = File.ReadAllText(ts);
+        Check(Union(text, "BaseAction").SetEquals(ShellProtocol.BaseActions), "BaseAction = ShellProtocol.BaseActions");
+        Check(Union(text, "AppTarget").SetEquals(ShellProtocol.AppTargets), "AppTarget = ShellProtocol.AppTargets");
+        Check(Union(text, "HelpAction").SetEquals(ShellProtocol.HelpActions), "HelpAction = ShellProtocol.HelpActions");
+    }
+}
+
+Console.WriteLine(failures == 0 ? "\nHammasi o'tdi." : $"\n{failures} ta tekshiruv o'tmadi.");
+return failures == 0 ? 0 : 1;
+
+static HashSet<string> Union(string ts, string name)
+{
+    var m = Regex.Match(ts, @"export type " + name + @"\s*=([^;]+);");
+    return m.Success ? Regex.Matches(m.Groups[1].Value, "'([^']+)'").Select(x => x.Groups[1].Value).ToHashSet() : [];
+}
+
+static string? FindTypesTs()
+{
+    for (var d = new DirectoryInfo(AppContext.BaseDirectory); d is not null; d = d.Parent)
+    {
+        var p = Path.Combine(d.FullName, "shell-ui", "src", "lib", "types.ts");
+        if (File.Exists(p)) return p;
+    }
+    return null;
+}
+
+sealed class FakeActions(List<BaseEntry> bases) : IShellActions
+{
+    public List<string> Pinned { get; init; } = [];
+    public bool ThrowOnOpen { get; init; }
+    public List<string> Log { get; } = [];
+
+    public ShellStateDto GetState() => new(
+        new AppDto("Ishonch-Abduxalil", "9.9.9", "+998", "tg", "/tmp"),
+        bases.Select(b => ShellProtocol.ToDto(b, Pinned)).ToList(), null, new UpdateDto(false, null));
+
+    public BaseEntry? FindBase(int id) => bases.FirstOrDefault(b => b.Id == id);
+    public void SelectBase(BaseEntry b) => Log.Add($"select:{b.Id}");
+    public void SetPinned(BaseEntry b, bool pinned) => Log.Add($"pin:{b.Id}:{pinned}");
+
+    public void OpenForBase(BaseEntry b, string action)
+    {
+        if (ThrowOnOpen) throw new InvalidOperationException("WebView2 ishga tushmadi");
+        Log.Add($"open:{b.Id}:{action}");
+    }
+
+    public void OpenApp(string target) => Log.Add($"app:{target}");
+    public void ReloadBases() => Log.Add("reload");
+    public void OpenBasesFile() => Log.Add("file");
+    public void CheckUpdates() => Log.Add("check");
+    public void InstallUpdate() => Log.Add("install");
+    public void Help(string action) => Log.Add($"help:{action}");
+    public void Copy(string text) => Log.Add($"copy:{text}");
+}

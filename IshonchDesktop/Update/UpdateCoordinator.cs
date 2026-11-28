@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using IshonchDesktop.Models;
-using IshonchDesktop.UI;
 
 namespace IshonchDesktop.Update;
 
@@ -13,7 +12,7 @@ public sealed class UpdateCoordinator
 {
     readonly Form owner;
     readonly Settings settings;
-    readonly HomeControl home;
+    readonly IUpdateView home;
     readonly UpdateChecker checker;
     readonly bool allowLocal;
     UpdateInfo? available;
@@ -22,7 +21,7 @@ public sealed class UpdateCoordinator
     /// <summary>Yangilanish o'rnatildi: shu exe ni ishga tushirib, joriy oynani yopish kerak.</summary>
     public string? PendingRestart { get; private set; }
 
-    public UpdateCoordinator(Form owner, Settings settings, HomeControl home)
+    public UpdateCoordinator(Form owner, Settings settings, IUpdateView home)
     {
         this.owner = owner;
         this.settings = settings;
