@@ -122,6 +122,15 @@ public sealed class Settings
 
     public Dictionary<string, MarkedPrefs> MarkedByBase { get; set; } = new();
 
+    /// <summary>Claude API kaliti (AI yordamchi) — DPAPI bilan shifrlangan, base64.</summary>
+    public string? AiKeyProtected { get; set; }
+    /// <summary>Bilimlar bazasi (Obsidian vault yoki .md papka) — AI «qanday qilinadi» savollari uchun.</summary>
+    public string KnowledgePath { get; set; } = "";
+    /// <summary>Telegram bot tokeni — DPAPI bilan shifrlangan, base64.</summary>
+    public string? TelegramTokenProtected { get; set; }
+    /// <summary>Hisobot va xabarlar yuboriladigan chat (raqam yoki @kanal).</summary>
+    public string TelegramChatId { get; set; } = "";
+
     /// <summary>1C OData ulanishi (hisobotlar uchun) — har baza (ProfileKey) uchun login va DPAPI bilan shifrlangan parol.</summary>
     public Dictionary<string, OneCPrefs> OneCByBase { get; set; } = new();
 

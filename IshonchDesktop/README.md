@@ -18,6 +18,11 @@ Baza ro'yxati: `%APPDATA%\Ishonch\bases.json` (tahrirlash: «Ro'yxat faylini och
   1C dan OData orqali to'g'ridan-to'g'ri, faqat o'qish; «Excel uchun nusxalash». Har baza uchun 1C login va parol
   (Windows foydalanuvchisiga DPAPI bilan shifrlangan). Bazada «Standart OData interfeysi» nashr qilingan bo'lishi kerak.
   Mantiq `../IshonchCore` da (Windows ga bog'liq emas, `tests/CoreTests`). Haqiqiy bazada hali tekshirilmagan.
+- **AI yordamchi** (chap menyu): Claude (claude-opus-5-5) tanlangan baza bo'yicha savollarga javob beradi — ОСВ, kassa/bank,
+  qarzlar, 1C obyektlaridan o'qish (≤200 qator) va bilimlar bazasi (Obsidian vault). **Faqat o'qiydi**, 1C ga yozmaydi.
+  API kaliti va bilimlar papkasi — Yordam va sozlamalar → AI yordamchi (kalit DPAPI bilan shifrlanadi).
+- **Telegram**: hisobotni bir tugma bilan yuborish (jami va izohlar — xabar, jadval — CSV fayl). Bot tokeni va chat ID —
+  Yordam va sozlamalar → Telegram, «Saqlash va sinov xabari».
 - Interfeys React'da (`../shell-ui`), exe ichiga joylangan va WebView2 da ochiladi — internet kerak emas.
   1C tablari, markirovka/E-POS avtomatikasi, o'ng paneldagi bo'limlar va tablar o'zgarmagan.
 - Testlar: `dotnet run --project tests/ShellTests` (protokol), `cd ../shell-ui && npm test`.

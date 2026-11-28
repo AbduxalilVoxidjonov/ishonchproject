@@ -101,3 +101,34 @@ export interface OneCTest {
   message: string;
   objects: number;
 }
+
+/** C#: Shell.IntegrationsDto — kalit va tokenning o'zi hech qachon kelmaydi. */
+export interface Integrations {
+  aiConfigured: boolean;
+  knowledgePath: string;
+  knowledgeFiles: number;
+  telegramConfigured: boolean;
+  telegramChatId: string;
+}
+
+/** C#: IshonchCore.Ai.AssistantToolCall */
+export interface AssistantToolCall {
+  name: string;
+  input: string;
+  isError: boolean;
+  error: string | null;
+}
+
+/** C#: IshonchCore.Ai.AssistantReply */
+export interface AssistantReply {
+  text: string;
+  toolCalls: AssistantToolCall[];
+  stopReason: string;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface TelegramTest {
+  ok: boolean;
+  message: string;
+}

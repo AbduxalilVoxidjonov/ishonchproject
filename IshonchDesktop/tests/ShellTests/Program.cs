@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using IshonchCore.Ai;
 using IshonchCore.Reports;
 using IshonchDesktop.Models;
 using IshonchDesktop.Shell;
@@ -128,6 +129,29 @@ Console.WriteLine("Hisobotlar");
     Check(!Ok(fail) && Error(fail) == "Bazada buxgalteriya registri nashr qilinmagan", "hisobot xatosi o'z matni bilan");
 }
 
+Console.WriteLine("AI va Telegram");
+{
+    var a = new FakeActions(bases);
+    var bad = Reply("""{"id":1,"method":"ai.save","args":{"apiKey":"abc def"}}""", a);
+    Check(!Ok(bad) && Error(bad).Contains("sk-ant-"), "noto'g'ri API kalit rad etiladi");
+    var saved = Reply("""{"id":2,"method":"ai.save","args":{"apiKey":"sk-ant-test123","knowledgePath":" /v "}}""", a);
+    Check(Ok(saved) && a.Log.Last() == "ai:sk-ant-test123:/v" && !saved.GetRawText().Contains("sk-ant-test123"), "kalit saqlanadi, javobda kalit yo'q");
+    Check(Ok(Reply("""{"id":3,"method":"ai.save","args":{"knowledgePath":"/v2"}}""", a)) && a.Log.Last() == "ai:(o'zgarmaydi):/v2", "faqat papka — kalit o'zgarmaydi");
+    var ask = Reply("""{"id":4,"method":"ai.ask","args":{"id":1,"conversation":"c-1","message":" Qarzlar? "}}""", a);
+    Check(Ok(ask) && a.Log.Last() == "ask:1:c-1:Qarzlar?" && ask.GetProperty("result").GetProperty("toolCalls")[0].GetProperty("name").GetString() == "debts",
+        "ai.ask: baza, suhbat, savol; javobda vositalar");
+    Check(Ok(Reply("""{"id":5,"method":"ai.ask","args":{"conversation":"c-2","message":"Реализация qanday?"}}""", a)) && a.Log.Last() == "ask:-:c-2:Реализация qanday?",
+        "bazasiz savol ham mumkin");
+    Check(!Ok(Reply("""{"id":6,"method":"ai.ask","args":{"conversation":"../x","message":"a"}}""", a)), "suhbat ID tekshiriladi");
+    Check(!Ok(Reply("""{"id":7,"method":"ai.ask","args":{"conversation":"c-1","message":"   "}}""", a)), "bo'sh savol rad");
+    var tgBad = Reply("""{"id":8,"method":"telegram.save","args":{"token":"123","chatId":"-100"}}""", a);
+    Check(!Ok(tgBad) && Error(tgBad).Contains("token"), "noto'g'ri bot tokeni rad");
+    Check(Ok(Reply("""{"id":9,"method":"telegram.save","args":{"token":"123456789:AAFakeTokenForTests_abcdefghijklmnop","chatId":" -100123 "}}""", a))
+          && a.Log.Last() == "tg:set:-100123", "telegram.save");
+    Check(!Ok(Reply("""{"id":10,"method":"telegram.send","args":{"title":"T","text":""}}""", a)), "bo'sh xabar yuborilmaydi");
+    Check(Ok(Reply("""{"id":11,"method":"telegram.send","args":{"title":"ОСВ","text":"Jami","tsv":"a\tb"}}""", a)) && a.Log.Last() == "send:ОСВ:Jami:True", "telegram.send jadval bilan");
+}
+
 Console.WriteLine("Hodisa");
 {
     var ev = JsonDocument.Parse(ShellProtocol.Event("update.status", new UpdateDto(true, null))).RootElement;
@@ -206,6 +230,31 @@ sealed class FakeActions(List<BaseEntry> bases) : IShellActions
     {
         await Task.Yield();
         return new OneCTestDto(true, "Ulandi", 42);
+    }
+
+    public IntegrationsDto GetIntegrations() => new(true, "/v", 12, true, "-100123");
+
+    public Task SaveAiAsync(string? apiKey, string? knowledgePath, CancellationToken ct)
+    {
+        Log.Add($"ai:{apiKey ?? "(o'zgarmaydi)"}:{knowledgePath}");
+        return Task.CompletedTask;
+    }
+
+    public async Task<AssistantReply> AskAsync(BaseEntry? b, string conversation, string message, CancellationToken ct)
+    {
+        await Task.Yield();
+        Log.Add($"ask:{b?.Id.ToString() ?? "-"}:{conversation}:{message}");
+        return new AssistantReply("Javob", [new AssistantToolCall("debts", "{}", false, null)], "end_turn", 10, 5);
+    }
+
+    public void ResetChat(string conversation) => Log.Add("reset:" + conversation);
+    public void SaveTelegram(string? token, string chatId) => Log.Add($"tg:{(token is null ? "keep" : "set")}:{chatId}");
+    public Task<TelegramTestDto> TestTelegramAsync(CancellationToken ct) => Task.FromResult(new TelegramTestDto(true, "ok"));
+
+    public Task SendTelegramAsync(string title, string text, string? tsv, CancellationToken ct)
+    {
+        Log.Add($"send:{title}:{text}:{tsv is not null}");
+        return Task.CompletedTask;
     }
 
     public async Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, CancellationToken ct)

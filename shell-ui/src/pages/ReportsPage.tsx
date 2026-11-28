@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, ClipboardCopy, KeyRound, Loader2, Play, PlugZap, Save, Scale, Wallet, Landmark, BookOpen,
+  AlertTriangle, CheckCircle2, ClipboardCopy, KeyRound, Loader2, Play, PlugZap, Save, Scale, Send, Wallet, Landmark, BookOpen,
   type LucideIcon,
 } from 'lucide-react';
 import { bridge } from '../lib/bridge';
 import { formatCell, monthRange, toTsv } from '../lib/format';
-import type { BaseInfo, OneCInfo, OneCTest, ReportKind, ReportTable } from '../lib/types';
+import type { BaseInfo, Integrations, OneCInfo, OneCTest, ReportKind, ReportTable } from '../lib/types';
 import { Button, Card, PageHeader, cx } from '../components/ui';
 
 const kinds: { id: ReportKind; title: string; hint: string; icon: LucideIcon; singleDate?: boolean }[] = [
@@ -17,11 +17,14 @@ const kinds: { id: ReportKind; title: string; hint: string; icon: LucideIcon; si
 
 type Status = { tone: 'ok' | 'error' | 'info'; text: string } | null;
 
-export function ReportsPage({ selected, onPickBase, onCopy }: {
+export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
   selected: BaseInfo | null;
   onPickBase: () => void;
   onCopy: (text: string) => void;
+  onNotify: (text: string, tone: 'success' | 'error') => void;
 }) {
+  const [telegram, setTelegram] = useState(false);
+  useEffect(() => { bridge.call<Integrations>('settings.get').then((i) => setTelegram(i.telegramConfigured && !!i.telegramChatId)).catch(() => undefined); }, []);
   const [kind, setKind] = useState<ReportKind>('trialBalance');
   const [range, setRange] = useState(() => monthRange(-1));
   const [table, setTable] = useState<ReportTable | null>(null);
@@ -134,7 +137,18 @@ export function ReportsPage({ selected, onPickBase, onCopy }: {
         </div>
       )}
 
-      {table && <ReportView table={table} onCopy={() => onCopy(toTsv(table))} />}
+      {table && (
+        <ReportView
+          table={table}
+          onCopy={() => onCopy(toTsv(table))}
+          onTelegram={telegram ? async () => {
+            try {
+              await bridge.call('telegram.send', { title: `${table.title} — ${selected.firm}`, text: telegramSummary(table), tsv: toTsv(table) });
+              onNotify('Telegramga yuborildi', 'success');
+            } catch (e) { onNotify(e instanceof Error ? e.message : String(e), 'error'); }
+          } : undefined}
+        />
+      )}
       {!table && !error && !running && ready && (
         <div className="grid flex-1 place-items-center text-sm text-slate-400">Hisobot va davrni tanlab, «Shakllantirish» ni bosing.</div>
       )}
@@ -211,7 +225,20 @@ function ConnectionCard({ base, info, onSaved }: { base: BaseInfo; info: OneCInf
   );
 }
 
-function ReportView({ table, onCopy }: { table: ReportTable; onCopy: () => void }) {
+/** Telegram xabari: sarlavha osti, jami va izohlar (jadvalning o'zi CSV fayl bo'lib boradi). */
+function telegramSummary(t: ReportTable): string {
+  const lines = [t.subtitle, `${t.rows.length} qator`];
+  if (t.totals) {
+    for (const c of t.columns) {
+      const v = t.totals[c.key];
+      if (c.kind === 'money' && typeof v === 'number') lines.push(`${c.title}: ${formatCell(c, v) || '0,00'}`);
+    }
+  }
+  return [...lines, '', ...t.notes.map((n) => '• ' + n)].join('\n');
+}
+
+function ReportView({ table, onCopy, onTelegram }: { table: ReportTable; onCopy: () => void; onTelegram?: () => Promise<void> }) {
+  const [sending, setSending] = useState(false);
   const numeric = (k: string) => table.columns.find((c) => c.key === k)?.kind === 'money';
   return (
     <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -221,6 +248,12 @@ function ReportView({ table, onCopy }: { table: ReportTable; onCopy: () => void 
           <p className="text-xs text-slate-500">{table.subtitle} · {table.rows.length} qator</p>
         </div>
         <Button icon={ClipboardCopy} onClick={onCopy} className="ml-auto" title="Jadvalni nusxalab, Excel'ga qo'yish (Ctrl+V)">Excel uchun nusxalash</Button>
+        {onTelegram && (
+          <Button icon={sending ? Loader2 : Send} disabled={sending} title="Jami va izohlar xabar, jadval CSV fayl bo'lib boradi"
+            onClick={() => { setSending(true); void onTelegram().finally(() => setSending(false)); }}>
+            Telegramga
+          </Button>
+        )}
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         <table className="w-full border-collapse text-sm">
