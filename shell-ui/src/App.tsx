@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import { bridge, getState } from './lib/bridge';
-import { actions, sections, type ActionDef, type SectionId } from './lib/actions';
+import { actions, type ActionDef, type SectionId } from './lib/actions';
 import type { BaseInfo, ColumnFilter, HelpAction, ShellState, UpdateStatus } from './lib/types';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { CommandPalette } from './components/CommandPalette';
 import { Toasts, type Toast, type Tone } from './components/Toasts';
 import { BasesPage } from './pages/BasesPage';
-import { ModulePage } from './pages/ModulePage';
 import { HelpPage } from './pages/HelpPage';
 
 // Brauzer xotirasi faqat shu kompyuterdagi kichik qulayliklar uchun (mavzu, oxirgi bo'lim); bo'lmasa ham ishlaydi.
@@ -19,8 +18,7 @@ const store = {
 
 const openOneC = actions.find((a) => a.key === 'oneC')!;
 
-const isSection = (s: string | null): s is SectionId =>
-  s === 'help' || sections.some((x) => x.id === s);
+const isSection = (s: string | null): s is SectionId => s === 'bases' || s === 'help';
 
 export default function App() {
   const [state, setState] = useState<ShellState | null>(null);
@@ -130,13 +128,12 @@ export default function App() {
     return <div className="grid h-full place-items-center"><Loader2 className="h-6 w-6 animate-spin text-brand-500" /></div>;
   }
 
-  const sectionDef = sections.find((s) => s.id === section);
-
   return (
     <div className="flex h-full">
       <Sidebar
         section={section}
         onSection={setSection}
+        onTool={(a) => void run(a)}
         version={state.app.version}
         dark={dark}
         onToggleTheme={() => setDark((d) => !d)}
@@ -176,9 +173,6 @@ export default function App() {
               onCheckUpdate={() => void call('update.check')}
               onInstallUpdate={() => void call('update.install')}
             />
-          )}
-          {sectionDef && section !== 'bases' && (
-            <ModulePage section={sectionDef} selected={selected} onRun={(a) => void run(a)} onPickBase={() => setSection('bases')} />
           )}
         </main>
       </div>
