@@ -1,0 +1,161 @@
+using System.Globalization;
+using System.Text;
+using IshonchCore.OneC;
+using IshonchCore.Reports;
+
+namespace IshonchCore.Import;
+
+/// <summary>Ko'chirmadagi bitta to'lov.</summary>
+public sealed record BankLine(
+    string Number, DateOnly? Date, decimal Amount,
+    string PayerAccount, string PayerInn, string PayerName,
+    string ReceiverAccount, string ReceiverInn, string ReceiverName,
+    string Purpose);
+
+public sealed record BankStatement(string Account, DateOnly? From, DateOnly? To, IReadOnlyList<BankLine> Lines, string Encoding);
+
+/// <summary>
+/// 1C «Клиент банка» almashinuv fayli (<c>1CClientBankExchange</c>) — banklar 1C uchun beradigan standart matn format:
+/// <c>Ключ=Значение</c> qatorlar, <c>СекцияДокумент=…</c> … <c>КонецДокумента</c>. Kodlash: Windows-1251 yoki DOS (866), ba'zan UTF-8.
+/// </summary>
+public static class BankStatementParser
+{
+    public const int MaxFileBytes = 20 * 1024 * 1024;
+
+    public static BankStatement Parse(byte[] content)
+    {
+        if (content.Length == 0) throw new ReportException("Fayl bo'sh.");
+        if (content.Length > MaxFileBytes) throw new ReportException("Fayl juda katta (20 MB dan ortiq).");
+        var (text, enc) = Decode(content);
+        if (!text.TrimStart('﻿', ' ', '\r', '\n').StartsWith("1CClientBankExchange", StringComparison.Ordinal))
+            throw new ReportException("Bu 1C «Клиент банка» fayli emas (1CClientBankExchange bilan boshlanishi kerak). Bank-klientdan «1C ga eksport» qiling.");
+
+        string account = "";
+        DateOnly? from = null, to = null;
+        var lines = new List<BankLine>();
+        Dictionary<string, string>? doc = null;
+
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+            if (line.StartsWith("СекцияДокумент", StringComparison.Ordinal)) { doc = new(StringComparer.Ordinal); continue; }
+            if (line.StartsWith("КонецДокумента", StringComparison.Ordinal))
+            {
+                if (doc is not null) lines.Add(ToLine(doc));
+                doc = null;
+                continue;
+            }
+            var eq = line.IndexOf('=');
+            if (eq <= 0) continue;
+            var key = line[..eq].Trim();
+            var value = line[(eq + 1)..].Trim();
+            if (doc is not null) { doc[key] = value; continue; }
+            switch (key)
+            {
+                case "РасчСчет": account = value; break;
+                case "ДатаНачала": from = ParseDate(value); break;
+                case "ДатаКонца": to = ParseDate(value); break;
+            }
+        }
+        if (lines.Count == 0) throw new ReportException("Faylda to'lov hujjatlari (СекцияДокумент) topilmadi.");
+        return new BankStatement(account, from, to, lines, enc);
+    }
+
+    static BankLine ToLine(Dictionary<string, string> d)
+    {
+        string G(params string[] keys) { foreach (var k in keys) if (d.TryGetValue(k, out var v) && v.Length > 0) return v; return ""; }
+        var amount = decimal.TryParse(G("Сумма").Replace(" ", "").Replace(',', '.'), NumberStyles.Number, CultureInfo.InvariantCulture, out var a) ? a : 0m;
+        return new BankLine(
+            G("Номер"), ParseDate(G("Дата")), amount,
+            G("ПлательщикСчет", "ПлательщикРасчСчет"), G("ПлательщикИНН"), G("Плательщик1", "Плательщик"),
+            G("ПолучательСчет", "ПолучательРасчСчет"), G("ПолучательИНН"), G("Получатель1", "Получатель"),
+            G("НазначениеПлатежа"));
+    }
+
+    static DateOnly? ParseDate(string s) =>
+        DateOnly.TryParseExact(s.Trim(), ["dd.MM.yyyy", "dd.MM.yy", "yyyy-MM-dd"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
+
+    static (string Text, string Encoding) Decode(byte[] bytes)
+    {
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+            return (Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3), "UTF-8");
+        try
+        {
+            var utf8 = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes);
+            return (utf8, "UTF-8");
+        }
+        catch (DecoderFallbackException)
+        {
+            // Windows-1251 (odatiy) yoki DOS-866 — sarlavhadagi «Кодировка=» bo'yicha
+        }
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var win = Encoding.GetEncoding(1251).GetString(bytes);
+        if (win.Contains("Кодировка=DOS", StringComparison.OrdinalIgnoreCase))
+            return (Encoding.GetEncoding(866).GetString(bytes), "DOS-866");
+        return (win, "Windows-1251");
+    }
+}
+
+/// <summary>Ko'chirmani 1C bilan solishtirib, import oldidan ko'rib chiqish jadvali (1C ga hech narsa yozilmaydi).</summary>
+public sealed class BankImportPreview(ODataClient client)
+{
+    /// <summary>Kontragentlar ma'lumotnomasi: INN → (nom, kalit). INN maydoni nomi konfiguratsiyaga qarab topiladi.</summary>
+    public async Task<Dictionary<string, string>> PartiesByInnAsync(CancellationToken ct = default)
+    {
+        IReadOnlyList<ODataRow> rows;
+        try { rows = await client.QueryAsync("Catalog_Контрагенты", top: 0, select: "Ref_Key,Description,ИНН", ct: ct); }
+        catch (OneCException e) when (e.StatusCode is 400 or 404 or 500)
+        {
+            // «ИНН» maydoni boshqacha nomlangan bo'lishi mumkin — hammasini olib qidiramiz
+            rows = await client.QueryAsync("Catalog_Контрагенты", top: 0, ct: ct);
+        }
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var r in rows)
+        {
+            var innField = r.Fields.Keys.FirstOrDefault(k => k is "ИНН" or "INN" or "ИНН_" || k.StartsWith("ИНН", StringComparison.Ordinal));
+            var inn = innField is null ? "" : r.Get(innField).Trim();
+            if (inn.Length > 0) map.TryAdd(inn, r.Get("Description"));
+        }
+        return map;
+    }
+
+    public async Task<ReportTable> BuildAsync(BankStatement st, string ourInn, CancellationToken ct = default)
+    {
+        var parties = await PartiesByInnAsync(ct);
+        var rows = new List<IReadOnlyDictionary<string, object?>>();
+        int incoming = 0, outgoing = 0, missing = 0;
+        decimal sumIn = 0, sumOut = 0;
+        foreach (var l in st.Lines)
+        {
+            var isIn = st.Account.Length > 0 ? l.ReceiverAccount == st.Account : ourInn.Length > 0 && l.ReceiverInn == ourInn;
+            var (inn, name) = isIn ? (l.PayerInn, l.PayerName) : (l.ReceiverInn, l.ReceiverName);
+            var found = inn.Length > 0 && parties.TryGetValue(inn, out var oneCName) ? oneCName : null;
+            if (found is null) missing++;
+            if (isIn) { incoming++; sumIn += l.Amount; } else { outgoing++; sumOut += l.Amount; }
+            var row = new Dictionary<string, object?>
+            {
+                ["date"] = l.Date?.ToString("yyyy-MM-dd") ?? "", ["number"] = l.Number, ["dir"] = isIn ? "Kirim" : "Chiqim",
+                ["in"] = isIn ? l.Amount : 0m, ["out"] = isIn ? 0m : l.Amount,
+                ["party"] = found ?? name, ["inn"] = inn, ["match"] = found is null ? "Yo'q — yangi kontragent" : "Topildi",
+                ["purpose"] = l.Purpose,
+            };
+            if (found is null) row[ReportTable.ToneKey] = "warn";
+            rows.Add(row);
+        }
+        var notes = new List<string>
+        {
+            $"{st.Lines.Count} ta to'lov: {incoming} kirim, {outgoing} chiqim. Kodlash: {st.Encoding}.",
+            missing > 0 ? $"{missing} ta to'lovning kontragenti 1C da INN bo'yicha topilmadi (sariq qatorlar)." : "Barcha kontragentlar 1C da topildi.",
+            "Bu oldindan ko'rish: 1C ga hech narsa yozilmadi. Hujjatlarni yaratish keyingi bosqichda (tasdiqlash bilan).",
+        };
+        if (st.Account.Length == 0) notes.Add("Faylda hisob raqami (РасчСчет) yo'q — yo'nalish firma INN i bo'yicha aniqlandi.");
+        return new ReportTable("Bank ko'chirmasi — import oldidan", $"Hisob {st.Account} · {st.From:dd.MM.yyyy} — {st.To:dd.MM.yyyy}",
+        [
+            new("date", "Sana", ColumnKind.Date), new("number", "№"), new("dir", "Yo'nalish"),
+            new("in", "Kirim", ColumnKind.Money), new("out", "Chiqim", ColumnKind.Money),
+            new("party", "Kontragent"), new("inn", "INN"), new("match", "1C da"), new("purpose", "To'lov maqsadi"),
+        ], rows,
+        new Dictionary<string, object?> { ["date"] = "Jami", ["number"] = "", ["dir"] = "", ["in"] = sumIn, ["out"] = sumOut, ["party"] = "", ["inn"] = "", ["match"] = "", ["purpose"] = "" },
+        notes);
+    }
+}

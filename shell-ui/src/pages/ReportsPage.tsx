@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, ClipboardCopy, KeyRound, Loader2, Play, PlugZap, Save, Scale, Send, Wallet, Landmark, BookOpen,
+  AlertTriangle, CheckCircle2, ClipboardCopy, FileUp, KeyRound, Loader2, Play, PlugZap, Save, Scale, Send, Wallet, Landmark, BookOpen,
   type LucideIcon,
 } from 'lucide-react';
 import { bridge } from '../lib/bridge';
@@ -8,12 +8,22 @@ import { formatCell, monthRange, toTsv } from '../lib/format';
 import type { BaseInfo, Integrations, OneCInfo, OneCTest, ReportKind, ReportTable } from '../lib/types';
 import { Button, Card, PageHeader, cx } from '../components/ui';
 
-const kinds: { id: ReportKind; title: string; hint: string; icon: LucideIcon; singleDate?: boolean }[] = [
+type TabId = ReportKind | 'bankImport';
+
+const kinds: { id: TabId; title: string; hint: string; icon: LucideIcon; singleDate?: boolean; file?: boolean }[] = [
   { id: 'trialBalance', title: 'ОСВ', hint: 'Aylanma-saldo vedomosti — barcha hisoblar', icon: BookOpen },
   { id: 'cash', title: 'Kassa', hint: '50xx kunma-kun, manfiy kunlar', icon: Wallet },
   { id: 'bank', title: 'Bank', hint: '51xx/52xx kunma-kun', icon: Landmark },
   { id: 'debts', title: 'Qarzlar', hint: 'Debitor/kreditor kontragentlar bo\'yicha', icon: Scale, singleDate: true },
+  { id: 'bankImport', title: 'Bank importi', hint: 'Bank-klient fayli (1CClientBankExchange) — 1C bilan solishtirib ko\'rish', icon: FileUp, file: true },
 ];
+
+const toBase64 = (buf: ArrayBuffer) => {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+};
 
 type Status = { tone: 'ok' | 'error' | 'info'; text: string } | null;
 
@@ -25,7 +35,8 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
 }) {
   const [telegram, setTelegram] = useState(false);
   useEffect(() => { bridge.call<Integrations>('settings.get').then((i) => setTelegram(i.telegramConfigured && !!i.telegramChatId)).catch(() => undefined); }, []);
-  const [kind, setKind] = useState<ReportKind>('trialBalance');
+  const [kind, setKind] = useState<TabId>('trialBalance');
+  const [file, setFile] = useState<File | null>(null);
   const [range, setRange] = useState(() => monthRange(-1));
   const [table, setTable] = useState<ReportTable | null>(null);
   const [running, setRunning] = useState(false);
@@ -66,6 +77,12 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
     setRunning(true);
     setError(null);
     try {
+      if (current.file) {
+        if (!file) throw new Error('Faylni tanlang.');
+        if (file.size > 20 * 1024 * 1024) throw new Error('Fayl juda katta (20 MB dan ortiq).');
+        setTable(await bridge.call<ReportTable>('import.bank', { id: selected.id, content: toBase64(await file.arrayBuffer()) }));
+        return;
+      }
       const from = current.singleDate ? range.to : range.from;
       setTable(await bridge.call<ReportTable>('report.run', { id: selected.id, kind, from, to: range.to }));
     } catch (e) {
@@ -109,23 +126,33 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
             </div>
           </div>
 
-          {!current.singleDate && (
+          {current.file ? (
             <label className="text-sm">
-              <div className="mb-1.5 text-xs font-medium text-slate-500">Dan</div>
-              <input type="date" value={range.from} onChange={(e) => setRange((r) => ({ ...r, from: e.target.value }))} className={inputCls} />
+              <div className="mb-1.5 text-xs font-medium text-slate-500">Bank-klient fayli (1C ga eksport)</div>
+              <input type="file" accept=".txt,.1c,.dat" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setTable(null); }}
+                className="block text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-brand-700 hover:file:bg-brand-100 dark:text-slate-300 dark:file:bg-brand-500/15 dark:file:text-brand-300" />
             </label>
+          ) : (
+            <>
+          {!current.singleDate && (
+              <label className="text-sm">
+                <div className="mb-1.5 text-xs font-medium text-slate-500">Dan</div>
+                <input type="date" value={range.from} onChange={(e) => setRange((r) => ({ ...r, from: e.target.value }))} className={inputCls} />
+              </label>
+            )}
+            <label className="text-sm">
+              <div className="mb-1.5 text-xs font-medium text-slate-500">{current.singleDate ? 'Sana holatiga' : 'Gacha'}</div>
+              <input type="date" value={range.to} onChange={(e) => setRange((r) => ({ ...r, to: e.target.value }))} className={inputCls} />
+            </label>
+            <div className="flex gap-1">
+              <Button variant="ghost" onClick={() => setRange(monthRange(0))}>Joriy oy</Button>
+              <Button variant="ghost" onClick={() => setRange(monthRange(-1))}>O'tgan oy</Button>
+            </div>
+            </>
           )}
-          <label className="text-sm">
-            <div className="mb-1.5 text-xs font-medium text-slate-500">{current.singleDate ? 'Sana holatiga' : 'Gacha'}</div>
-            <input type="date" value={range.to} onChange={(e) => setRange((r) => ({ ...r, to: e.target.value }))} className={inputCls} />
-          </label>
-          <div className="flex gap-1">
-            <Button variant="ghost" onClick={() => setRange(monthRange(0))}>Joriy oy</Button>
-            <Button variant="ghost" onClick={() => setRange(monthRange(-1))}>O'tgan oy</Button>
-          </div>
-          <Button variant="primary" icon={running ? Loader2 : Play} onClick={() => void run()} disabled={running || !ready || !range.to || (!current.singleDate && !range.from)}
+          <Button variant="primary" icon={running ? Loader2 : Play} onClick={() => void run()} disabled={running || !ready || (current.file ? !file : !range.to || (!current.singleDate && !range.from))}
             className={cx('ml-auto', running && '[&>svg]:animate-spin')}>
-            {running ? 'Olinmoqda…' : 'Shakllantirish'}
+            {running ? 'Olinmoqda…' : current.file ? 'Ko\'rib chiqish' : 'Shakllantirish'}
           </Button>
         </div>
         {!ready && <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">Avval «1C ulanish» da shu baza uchun login va parolni kiriting.</p>}

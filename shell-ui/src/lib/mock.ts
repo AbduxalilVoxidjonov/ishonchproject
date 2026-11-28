@@ -111,6 +111,19 @@ export function createMock(): Bridge {
     },
     'telegram.test': () => ({ ok: true, message: 'Ulandi: @ishonch_bot. Sinov xabari yuborildi.' }),
     'telegram.send': () => null,
+    'import.bank': () => ({
+      title: 'Bank ko\'chirmasi — import oldidan', subtitle: 'Hisob 20208000100000001001 · 01.10.2026 — 31.10.2026',
+      columns: [{ key: 'date', title: 'Sana', kind: 'date' }, { key: 'number', title: '№', kind: 'text' }, { key: 'dir', title: 'Yo\'nalish', kind: 'text' },
+        { key: 'in', title: 'Kirim', kind: 'money' }, { key: 'out', title: 'Chiqim', kind: 'money' }, { key: 'party', title: 'Kontragent', kind: 'text' },
+        { key: 'inn', title: 'INN', kind: 'text' }, { key: 'match', title: '1C da', kind: 'text' }, { key: 'purpose', title: 'To\'lov maqsadi', kind: 'text' }],
+      rows: [
+        { date: '2026-10-03', number: '15', dir: 'Kirim', in: 1500000, out: 0, party: 'Green Market', inn: '302222222', match: 'Topildi', purpose: 'Оплата по договору №7' },
+        { date: '2026-10-05', number: '16', dir: 'Chiqim', in: 0, out: 250000.5, party: 'Янги Хамкор', inn: '309999999', match: 'Yo\'q — yangi kontragent', purpose: 'Ижара тўлови', _tone: 'warn' },
+      ],
+      totals: { date: 'Jami', number: '', dir: '', in: 1500000, out: 250000.5, party: '', inn: '', match: '', purpose: '' },
+      notes: ['2 ta to\'lov: 1 kirim, 1 chiqim. Kodlash: Windows-1251.', '1 ta to\'lovning kontragenti 1C da INN bo\'yicha topilmadi (sariq qatorlar).',
+        'Bu oldindan ko\'rish: 1C ga hech narsa yozilmadi. Hujjatlarni yaratish keyingi bosqichda (tasdiqlash bilan).', 'Sinov rejimi — namunaviy ma\'lumot.'],
+    }),
     'state.get': () => structuredClone(state),
     'base.select': (a) => { state.selectedId = Number(a.id); return null; },
     'base.pin': (a) => {

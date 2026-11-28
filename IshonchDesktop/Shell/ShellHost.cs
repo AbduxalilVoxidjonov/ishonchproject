@@ -4,6 +4,7 @@ using System.Text;
 using Anthropic;
 using Anthropic.Exceptions;
 using IshonchCore.Ai;
+using IshonchCore.Import;
 using IshonchCore.Knowledge;
 using IshonchCore.OneC;
 using IshonchCore.Reports;
@@ -515,6 +516,15 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
             await tg.SendFileAsync(chat, name, Csv.FromTsv(tsv), title, ct);
         }
         Log.Write("Telegramga yuborildi: " + title);
+    }
+
+    public async Task<ReportTable> PreviewBankImportAsync(BaseEntry b, byte[] file, CancellationToken ct)
+    {
+        var statement = BankStatementParser.Parse(file);
+        _ = Reports(b); // 1C login tekshiriladi, klient yaratiladi
+        var table = await new BankImportPreview(clients[b.ProfileKey].Client).BuildAsync(statement, b.Inn, ct);
+        Log.Write($"Bank importi (ko'rish) {b.Db}: {statement.Lines.Count} to'lov");
+        return table;
     }
 
     public async Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, CancellationToken ct)
