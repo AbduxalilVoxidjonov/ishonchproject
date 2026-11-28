@@ -72,6 +72,8 @@ public interface IShellActions
     Task SendTelegramAsync(string title, string text, string? tsv, CancellationToken ct);
     /// <summary>Bank ko'chirmasi (1CClientBankExchange) → import oldidan ko'rib chiqish jadvali. 1C ga yozmaydi.</summary>
     Task<ReportTable> PreviewBankImportAsync(BaseEntry b, byte[] file, CancellationToken ct);
+    /// <summary>Tanlangan to'lovlar uchun 1C da qoralama (o'tkazilmagan) hujjatlar — foydalanuvchi tasdiqlagandan keyin.</summary>
+    Task<ReportTable> CreateBankDocumentsAsync(BaseEntry b, byte[] file, IReadOnlyList<int> lines, CancellationToken ct);
 }
 
 public static class ShellProtocol
@@ -281,14 +283,22 @@ public static class ShellProtocol
                 return null;
             }
             case "import.bank":
+                return await a.PreviewBankImportAsync(Base(args, a), File(args), ct);
+            case "import.bankCreate":
             {
                 var b = Base(args, a);
-                byte[] file;
-                try { file = Convert.FromBase64String(Str(args, "content")); }
-                catch (FormatException) { throw new ShellException("Fayl o'qilmadi."); }
-                if (file.Length == 0) throw new ShellException("Fayl bo'sh.");
-                if (file.Length > IshonchCore.Import.BankStatementParser.MaxFileBytes) throw new ShellException("Fayl juda katta (20 MB dan ortiq).");
-                return await a.PreviewBankImportAsync(b, file, ct);
+                var file = File(args);
+                if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("lines", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                    throw new ShellException("To'lovlar tanlanmagan.");
+                var lines = new List<int>();
+                foreach (var el in arr.EnumerateArray())
+                {
+                    if (el.ValueKind != JsonValueKind.Number || !el.TryGetInt32(out var n) || n < 0) throw new ShellException("To'lov raqami noto'g'ri.");
+                    lines.Add(n);
+                }
+                if (lines.Count == 0) throw new ShellException("To'lovlar tanlanmagan.");
+                if (lines.Count > IshonchCore.Import.BankDocumentWriter.MaxLines) throw new ShellException("Bir martada ko'pi bilan 500 ta hujjat.");
+                return await a.CreateBankDocumentsAsync(b, file, lines.Distinct().ToList(), ct);
             }
             default:
                 throw new ShellException($"Noma'lum buyruq: {method}");
@@ -307,6 +317,16 @@ public static class ShellProtocol
         args.ValueKind == JsonValueKind.Object && args.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String
             ? el.GetString() ?? ""
             : "";
+
+    static byte[] File(JsonElement args)
+    {
+        byte[] file;
+        try { file = Convert.FromBase64String(Str(args, "content")); }
+        catch (FormatException) { throw new ShellException("Fayl o'qilmadi."); }
+        if (file.Length == 0) throw new ShellException("Fayl bo'sh.");
+        if (file.Length > IshonchCore.Import.BankStatementParser.MaxFileBytes) throw new ShellException("Fayl juda katta (20 MB dan ortiq).");
+        return file;
+    }
 
     /// <summary>Maydon yo'q yoki null — null; aks holda matn ("" ham bo'lishi mumkin).</summary>
     static string? Opt(JsonElement args, string name) =>

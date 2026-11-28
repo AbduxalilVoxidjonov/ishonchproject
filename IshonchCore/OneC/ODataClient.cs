@@ -143,6 +143,40 @@ public sealed class ODataClient : IDisposable
         return rows;
     }
 
+    /// <summary>
+    /// Yangi obyekt yaratadi (POST). 1C hujjatni O'TKAZMASDAN (qoralama) yozadi. Javob — yaratilgan yozuv.
+    /// </summary>
+    public async Task<ODataRow> CreateAsync(string entitySet, System.Text.Json.Nodes.JsonObject body, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(entitySet) || entitySet.Contains('/') || entitySet.Contains('('))
+            throw new ArgumentException("Obyekt nomi noto'g'ri.", nameof(entitySet));
+        using var content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        HttpResponseMessage resp;
+        try
+        {
+            resp = await _http.PostAsync(EscapePath(entitySet) + "?$format=json", content, ct);
+        }
+        catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            throw new OneCException("1C serveri javob bermadi (vaqt tugadi).", ex);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new OneCException($"Serverga ulanib bo'lmadi: {ex.Message}", ex);
+        }
+        using (resp)
+        {
+            var text = await resp.Content.ReadAsStringAsync(ct);
+            if (!resp.IsSuccessStatusCode)
+                throw new OneCException(DescribeError(resp.StatusCode, text)) { StatusCode = (int)resp.StatusCode };
+            using var doc = JsonDocument.Parse(text);
+            var dict = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+            foreach (var p in doc.RootElement.EnumerateObject())
+                if (!p.Name.Contains('@') && !p.Name.StartsWith("odata.", StringComparison.Ordinal)) dict[p.Name] = p.Value.Clone();
+            return new ODataRow(dict);
+        }
+    }
+
     private async Task<JsonDocument> GetJsonAsync(string relative, CancellationToken ct)
     {
         HttpResponseMessage resp;

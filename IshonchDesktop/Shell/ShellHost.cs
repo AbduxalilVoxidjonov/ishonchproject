@@ -527,6 +527,16 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         return table;
     }
 
+    public async Task<ReportTable> CreateBankDocumentsAsync(BaseEntry b, byte[] file, IReadOnlyList<int> lines, CancellationToken ct)
+    {
+        var statement = BankStatementParser.Parse(file);
+        _ = Reports(b);
+        var results = await new BankDocumentWriter(clients[b.ProfileKey].Client).CreateDraftsAsync(statement, lines, b.Inn, ct);
+        foreach (var r in results)
+            Log.Write($"1C ga yozish {b.Db} qator {r.Line}: {r.Status} {r.Number} {r.Message}");
+        return BankDocumentWriter.ToTable(statement, results);
+    }
+
     public async Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, CancellationToken ct)
     {
         var r = Reports(b);

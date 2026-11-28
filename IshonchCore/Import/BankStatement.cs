@@ -99,8 +99,11 @@ public static class BankStatementParser
 /// <summary>Ko'chirmani 1C bilan solishtirib, import oldidan ko'rib chiqish jadvali (1C ga hech narsa yozilmaydi).</summary>
 public sealed class BankImportPreview(ODataClient client)
 {
-    /// <summary>Kontragentlar ma'lumotnomasi: INN → (nom, kalit). INN maydoni nomi konfiguratsiyaga qarab topiladi.</summary>
-    public async Task<Dictionary<string, string>> PartiesByInnAsync(CancellationToken ct = default)
+    /// <summary>Kontragentlar ma'lumotnomasi: INN → (nom, Ref_Key). INN maydoni nomi konfiguratsiyaga qarab topiladi.</summary>
+    public async Task<Dictionary<string, (string Name, string Key)>> PartiesByInnAsync(CancellationToken ct = default) =>
+        await PartiesByInn(client, ct);
+
+    internal static async Task<Dictionary<string, (string Name, string Key)>> PartiesByInn(ODataClient client, CancellationToken ct)
     {
         IReadOnlyList<ODataRow> rows;
         try { rows = await client.QueryAsync("Catalog_Контрагенты", top: 0, select: "Ref_Key,Description,ИНН", ct: ct); }
@@ -109,15 +112,20 @@ public sealed class BankImportPreview(ODataClient client)
             // «ИНН» maydoni boshqacha nomlangan bo'lishi mumkin — hammasini olib qidiramiz
             rows = await client.QueryAsync("Catalog_Контрагенты", top: 0, ct: ct);
         }
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        var map = new Dictionary<string, (string Name, string Key)>(StringComparer.Ordinal);
         foreach (var r in rows)
         {
-            var innField = r.Fields.Keys.FirstOrDefault(k => k is "ИНН" or "INN" or "ИНН_" || k.StartsWith("ИНН", StringComparison.Ordinal));
+            if (r.Fields.TryGetValue("DeletionMark", out var del) && del.ValueKind == System.Text.Json.JsonValueKind.True) continue;
+            var innField = r.Fields.Keys.FirstOrDefault(k => k is "ИНН" or "INN" || k.StartsWith("ИНН", StringComparison.Ordinal));
             var inn = innField is null ? "" : r.Get(innField).Trim();
-            if (inn.Length > 0) map.TryAdd(inn, r.Get("Description"));
+            if (inn.Length > 0) map.TryAdd(inn, (r.Get("Description"), r.Get("Ref_Key")));
         }
         return map;
     }
+
+    /// <summary>Kirim: pul bizning hisobga tushgan (yoki hisob raqami yo'q bo'lsa — qabul qiluvchi INN biz).</summary>
+    internal static bool IsIncoming(BankStatement st, BankLine l, string ourInn) =>
+        st.Account.Length > 0 ? l.ReceiverAccount == st.Account : ourInn.Length > 0 && l.ReceiverInn == ourInn;
 
     public async Task<ReportTable> BuildAsync(BankStatement st, string ourInn, CancellationToken ct = default)
     {
@@ -125,11 +133,12 @@ public sealed class BankImportPreview(ODataClient client)
         var rows = new List<IReadOnlyDictionary<string, object?>>();
         int incoming = 0, outgoing = 0, missing = 0;
         decimal sumIn = 0, sumOut = 0;
-        foreach (var l in st.Lines)
+        for (var index = 0; index < st.Lines.Count; index++)
         {
-            var isIn = st.Account.Length > 0 ? l.ReceiverAccount == st.Account : ourInn.Length > 0 && l.ReceiverInn == ourInn;
+            var l = st.Lines[index];
+            var isIn = IsIncoming(st, l, ourInn);
             var (inn, name) = isIn ? (l.PayerInn, l.PayerName) : (l.ReceiverInn, l.ReceiverName);
-            var found = inn.Length > 0 && parties.TryGetValue(inn, out var oneCName) ? oneCName : null;
+            var found = inn.Length > 0 && parties.TryGetValue(inn, out var p) ? p.Name : null;
             if (found is null) missing++;
             if (isIn) { incoming++; sumIn += l.Amount; } else { outgoing++; sumOut += l.Amount; }
             var row = new Dictionary<string, object?>
@@ -138,6 +147,8 @@ public sealed class BankImportPreview(ODataClient client)
                 ["in"] = isIn ? l.Amount : 0m, ["out"] = isIn ? 0m : l.Amount,
                 ["party"] = found ?? name, ["inn"] = inn, ["match"] = found is null ? "Yo'q — yangi kontragent" : "Topildi",
                 ["purpose"] = l.Purpose,
+                ["_line"] = index,
+                ["_ready"] = found is not null,
             };
             if (found is null) row[ReportTable.ToneKey] = "warn";
             rows.Add(row);
@@ -146,7 +157,7 @@ public sealed class BankImportPreview(ODataClient client)
         {
             $"{st.Lines.Count} ta to'lov: {incoming} kirim, {outgoing} chiqim. Kodlash: {st.Encoding}.",
             missing > 0 ? $"{missing} ta to'lovning kontragenti 1C da INN bo'yicha topilmadi (sariq qatorlar)." : "Barcha kontragentlar 1C da topildi.",
-            "Bu oldindan ko'rish: 1C ga hech narsa yozilmadi. Hujjatlarni yaratish keyingi bosqichda (tasdiqlash bilan).",
+            "Bu oldindan ko'rish: 1C ga hali hech narsa yozilmadi. «1C da qoralama yaratish» — kontragenti topilganlar uchun o'tkazilmagan hujjatlar.",
         };
         if (st.Account.Length == 0) notes.Add("Faylda hisob raqami (РасчСчет) yo'q — yo'nalish firma INN i bo'yicha aniqlandi.");
         return new ReportTable("Bank ko'chirmasi — import oldidan", $"Hisob {st.Account} · {st.From:dd.MM.yyyy} — {st.To:dd.MM.yyyy}",

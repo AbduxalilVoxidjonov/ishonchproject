@@ -158,6 +158,11 @@ Console.WriteLine("Bank importi");
     Check(Ok(Reply("""{"id":1,"method":"import.bank","args":{"id":1,"content":"MUNDbGllbnRCYW5r"}}""", a)) && a.Log.Last() == "bank:1:12", "fayl base64 dan o'qiladi");
     Check(!Ok(Reply("""{"id":2,"method":"import.bank","args":{"id":1,"content":"%%%"}}""", a)), "buzilgan base64 rad");
     Check(!Ok(Reply("""{"id":3,"method":"import.bank","args":{"id":1,"content":""}}""", a)), "bo'sh fayl rad");
+    Check(Ok(Reply("""{"id":4,"method":"import.bankCreate","args":{"id":1,"content":"MUNDbGllbnRCYW5r","lines":[2,0,2]}}""", a))
+          && a.Log.Last() == "create:1:2,0", "qoralama yaratish: tanlangan qatorlar (takrorsiz)");
+    Check(!Ok(Reply("""{"id":5,"method":"import.bankCreate","args":{"id":1,"content":"MUNDbGllbnRCYW5r","lines":[]}}""", a)), "bo'sh tanlov rad");
+    Check(!Ok(Reply("""{"id":6,"method":"import.bankCreate","args":{"id":1,"content":"MUNDbGllbnRCYW5r","lines":[-1]}}""", a)), "manfiy qator rad");
+    Check(!Ok(Reply("""{"id":7,"method":"import.bankCreate","args":{"id":1,"content":"MUNDbGllbnRCYW5r","lines":["1"]}}""", a)), "matnli qator rad");
 }
 
 Console.WriteLine("Hodisa");
@@ -269,6 +274,12 @@ sealed class FakeActions(List<BaseEntry> bases) : IShellActions
     {
         Log.Add($"bank:{b.Id}:{file.Length}");
         return Task.FromResult(new ReportTable("Bank", "", [], [], null, []));
+    }
+
+    public Task<ReportTable> CreateBankDocumentsAsync(BaseEntry b, byte[] file, IReadOnlyList<int> lines, CancellationToken ct)
+    {
+        Log.Add($"create:{b.Id}:{string.Join(",", lines)}");
+        return Task.FromResult(new ReportTable("Natija", "", [], [], null, []));
     }
 
     public async Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, CancellationToken ct)

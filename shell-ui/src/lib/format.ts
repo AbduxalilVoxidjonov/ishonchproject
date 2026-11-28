@@ -12,7 +12,7 @@ export const formatDate = (iso: string) => {
 };
 
 export function formatCell(col: ReportColumn, v: ReportRow[string]): string {
-  if (v === null || v === undefined || v === '') return '';
+  if (v === null || v === undefined || v === '' || typeof v === 'boolean') return '';
   if (col.kind === 'money' && typeof v === 'number') return v === 0 ? '' : formatMoney(v);
   if (col.kind === 'date' && typeof v === 'string') return formatDate(v);
   return String(v);
@@ -21,7 +21,7 @@ export function formatCell(col: ReportColumn, v: ReportRow[string]): string {
 /** Excel'ga qo'yish uchun TSV: sonlar bo'shliqsiz, vergul bilan («1234567,89»), sanalar dd.MM.yyyy. */
 export function toTsv(t: ReportTable): string {
   const cell = (c: ReportColumn, v: ReportRow[string]) => {
-    if (v === null || v === undefined) return '';
+    if (v === null || v === undefined || typeof v === 'boolean') return '';
     if (c.kind === 'money' && typeof v === 'number') return v.toFixed(2).replace('.', ',');
     if (c.kind === 'date' && typeof v === 'string') return formatDate(v);
     return String(v).replace(/[\t\r\n]+/g, ' ');
