@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Testlar uchun soxta 1C COM worker: haqiqiy worker bilan BIR XIL protokol kodi (WorkerProtocol.cs), COM o'rniga tayyor javoblar. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\..\IshonchComWorker\WorkerProtocol.cs" Link="WorkerProtocol.cs" />
+  </ItemGroup>
+
+</Project>

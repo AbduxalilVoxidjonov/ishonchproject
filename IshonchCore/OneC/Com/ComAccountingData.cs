@@ -1,0 +1,151 @@
+using System.Globalization;
+using IshonchCore.Reports;
+
+namespace IshonchCore.OneC.Com;
+
+/// <summary>So'rov parametri: Type — "date" (yyyy-MM-ddTHH:mm:ss), "string" yoki "number".</summary>
+public sealed record QueryParam(string Name, string Type, string Value);
+
+/// <summary>1C so'rov natijasi: qiymatlar — string, decimal, DateTime, bool yoki null (havolalar 1C da matnga aylantiriladi).</summary>
+public sealed record QueryTable(IReadOnlyList<string> Columns, IReadOnlyList<IReadOnlyList<object?>> Rows)
+{
+    public int Index(string column)
+    {
+        for (var i = 0; i < Columns.Count; i++)
+            if (string.Equals(Columns[i], column, StringComparison.OrdinalIgnoreCase)) return i;
+        throw new ReportException($"1C so'rov natijasida «{column}» ustuni yo'q.");
+    }
+}
+
+/// <summary>1C so'rov tilida so'rov bajaruvchi (COM ulanishi). Haqiqiysi — <see cref="ComWorkerRunner"/>.</summary>
+public interface IOneCQueryRunner : IDisposable
+{
+    /// <summary>Konfiguratsiyadagi buxgalteriya registrlari nomlari (Metadata.AccountingRegisters).</summary>
+    Task<IReadOnlyList<string>> AccountingRegistersAsync(CancellationToken ct);
+    Task<QueryTable> QueryAsync(string text, IReadOnlyList<QueryParam> parameters, CancellationToken ct);
+}
+
+/// <summary>
+/// COM manbai: 1C so'rov tili bilan «Хозрасчетный» registrining virtual jadvallari (ОстаткиИОбороты, Обороты, Остатки).
+/// Faqat oddiy qiymatlar (kod, nom, summa, sana, ПРЕДСТАВЛЕНИЕ) tanlanadi — havolalar worker dan o'tmaydi.
+/// </summary>
+public sealed class ComAccountingData(IOneCQueryRunner runner) : IAccountingData
+{
+    string? register;
+
+    public string Name => "COM";
+
+    public async Task<string> RegisterAsync(CancellationToken ct)
+    {
+        if (register is not null) return register;
+        var list = await runner.AccountingRegistersAsync(ct);
+        register = list.FirstOrDefault(n => n.Contains("Хозрасчет", StringComparison.OrdinalIgnoreCase)) ?? list.FirstOrDefault()
+            ?? throw new ReportException("Konfiguratsiyada buxgalteriya registri topilmadi.");
+        if (!IsIdentifier(register)) throw new ReportException("Registr nomi kutilmagan: " + register);
+        return register;
+    }
+
+    /// <summary>1C identifikatori: harf/raqam/_ (so'rov matniga qo'yishdan oldin tekshiriladi).</summary>
+    static bool IsIdentifier(string s) => s.Length > 0 && !char.IsDigit(s[0]) && s.All(c => char.IsLetterOrDigit(c) || c == '_');
+
+    static QueryParam Date(string name, DateTime d) => new(name, "date", d.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture));
+
+    static (string Condition, List<QueryParam> Params) AccountCondition(IReadOnlyList<string> prefixes)
+    {
+        if (prefixes.Count == 0 || prefixes.Any(p => p.Length == 0 || !p.All(char.IsAsciiLetterOrDigit)))
+            throw new ReportException("Hisob prefiksi noto'g'ri.");
+        var ps = prefixes.Select((p, i) => new QueryParam("Маска" + i, "string", p + "%")).ToList();
+        return ("(" + string.Join(" ИЛИ ", ps.Select(p => $"Счет.Код ПОДОБНО &{p.Name}")) + ")", ps);
+    }
+
+    internal static string TurnoversQuery(string reg) => $"""
+        ВЫБРАТЬ
+            ЕСТЬNULL(Т.Счет.Код, "") КАК Код,
+            ЕСТЬNULL(Т.Счет.Наименование, "") КАК Наименование,
+            СУММА(Т.СуммаНачальныйОстатокДт) КАК НачДт,
+            СУММА(Т.СуммаНачальныйОстатокКт) КАК НачКт,
+            СУММА(Т.СуммаОборотДт) КАК ОбДт,
+            СУММА(Т.СуммаОборотКт) КАК ОбКт,
+            СУММА(Т.СуммаКонечныйОстатокДт) КАК КонДт,
+            СУММА(Т.СуммаКонечныйОстатокКт) КАК КонКт
+        ИЗ
+            РегистрБухгалтерии.{reg}.ОстаткиИОбороты(&Начало, &Конец, , , , , ) КАК Т
+        СГРУППИРОВАТЬ ПО
+            Т.Счет.Код,
+            Т.Счет.Наименование
+        """;
+
+    public async Task<IReadOnlyList<AccountTurnover>> TurnoversAsync(Period period, CancellationToken ct)
+    {
+        var reg = await RegisterAsync(ct);
+        var t = await runner.QueryAsync(TurnoversQuery(reg), [Date("Начало", Start(period.From)), Date("Конец", End(period.To))], ct);
+        int code = t.Index("Код"), name = t.Index("Наименование"), od = t.Index("НачДт"), oc = t.Index("НачКт"),
+            td = t.Index("ОбДт"), tc = t.Index("ОбКт"), cd = t.Index("КонДт"), cc = t.Index("КонКт");
+        return t.Rows.Select(r => new AccountTurnover(Str(r[code]), Str(r[name]), Dec(r[od]), Dec(r[oc]), Dec(r[td]), Dec(r[tc]), Dec(r[cd]), Dec(r[cc]))).ToList();
+    }
+
+    public async Task<(decimal Opening, IReadOnlyList<DayTurnover> Days)> DailyAsync(Period period, IReadOnlyList<string> prefixes, CancellationToken ct)
+    {
+        var reg = await RegisterAsync(ct);
+        var (cond, ps) = AccountCondition(prefixes);
+        var opening = await runner.QueryAsync($"""
+            ВЫБРАТЬ
+                ЕСТЬNULL(СУММА(Т.СуммаОстатокДт - Т.СуммаОстатокКт), 0) КАК Сальдо
+            ИЗ
+                РегистрБухгалтерии.{reg}.Остатки(&Начало, {cond}, , ) КАК Т
+            """, [Date("Начало", Start(period.From)), .. ps], ct);
+        var days = await runner.QueryAsync($"""
+            ВЫБРАТЬ
+                Т.Период КАК Период,
+                СУММА(Т.СуммаОборотДт) КАК Приход,
+                СУММА(Т.СуммаОборотКт) КАК Расход
+            ИЗ
+                РегистрБухгалтерии.{reg}.Обороты(&Начало, &Конец, День, {cond}, , , , ) КАК Т
+            СГРУППИРОВАТЬ ПО
+                Т.Период
+            УПОРЯДОЧИТЬ ПО
+                Период
+            """, [Date("Начало", Start(period.From)), Date("Конец", End(period.To)), .. ps], ct);
+        var open = opening.Rows.Count > 0 ? Dec(opening.Rows[0][opening.Index("Сальдо")]) : 0m;
+        int p = days.Index("Период"), i = days.Index("Приход"), o = days.Index("Расход");
+        var list = days.Rows.Where(r => r[p] is DateTime).Select(r => new DayTurnover(DateOnly.FromDateTime((DateTime)r[p]!), Dec(r[i]), Dec(r[o]))).ToList();
+        return (open, list);
+    }
+
+    public async Task<IReadOnlyList<PartyBalance>> PartyBalancesAsync(DateOnly date, IReadOnlyList<string> prefixes, CancellationToken ct)
+    {
+        var reg = await RegisterAsync(ct);
+        var (cond, ps) = AccountCondition(prefixes);
+        // Остатки(&Момент) — momentdan OLDINGI qoldiq: kun oxirini qo'shish uchun keyingi kun boshi beriladi
+        var t = await runner.QueryAsync($"""
+            ВЫБРАТЬ
+                ПРЕДСТАВЛЕНИЕ(Т.Субконто1) КАК Контрагент,
+                Т.Счет.Код КАК Счет,
+                СУММА(Т.СуммаОстатокДт) КАК Дт,
+                СУММА(Т.СуммаОстатокКт) КАК Кт
+            ИЗ
+                РегистрБухгалтерии.{reg}.Остатки(&Момент, {cond}, , ) КАК Т
+            СГРУППИРОВАТЬ ПО
+                Т.Субконто1,
+                Т.Счет.Код
+            """, [Date("Момент", Start(date.AddDays(1))), .. ps], ct);
+        int party = t.Index("Контрагент"), acc = t.Index("Счет"), dr = t.Index("Дт"), cr = t.Index("Кт");
+        return t.Rows.Select(r => new PartyBalance(Str(r[party]), Str(r[acc]), Dec(r[dr]), Dec(r[cr]))).ToList();
+    }
+
+    static DateTime Start(DateOnly d) => d.ToDateTime(TimeOnly.MinValue);
+    static DateTime End(DateOnly d) => d.ToDateTime(new TimeOnly(23, 59, 59));
+
+    static string Str(object? v) => v switch { null => "", string s => s.Trim(), _ => Convert.ToString(v, CultureInfo.InvariantCulture) ?? "" };
+
+    static decimal Dec(object? v) => v switch
+    {
+        null => 0m,
+        decimal d => d,
+        double d => (decimal)d,
+        int i => i,
+        long l => l,
+        string s when decimal.TryParse(s, NumberStyles.Number, CultureInfo.InvariantCulture, out var d) => d,
+        _ => 0m,
+    };
+}

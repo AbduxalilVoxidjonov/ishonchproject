@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Net;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Anthropic;
@@ -6,6 +8,7 @@ using IshonchCore.Ai;
 using IshonchCore.Import;
 using IshonchCore.Knowledge;
 using IshonchCore.OneC;
+using IshonchCore.OneC.Com;
 using IshonchCore.Reports;
 using IshonchCore.Telegram;
 
@@ -68,7 +71,7 @@ Console.WriteLine("ОСВ");
         "bir hisobning subkonto qatorlari yig'iladi (4010)");
     Check((decimal)t.Totals!["openDr"]! == 1400m && (decimal)t.Totals["openCr"]! == 1400m
           && (decimal)t.Totals["turnDr"]! == 1700m && (decimal)t.Totals["closeCr"]! == 1750m, "jami");
-    Check(t.Notes.Single().Contains("Balans to'g'ri"), "balans tekshiruvi");
+    Check(t.Notes[0].Contains("Balans to'g'ri") && t.Notes.Last() == "Manba: OData.", "balans tekshiruvi va manba");
     Check((decimal)k4010["turnCr"]! == 500m, "Сумма resursi tanlanadi, ВалютнаяСумма emas (200 + 300, 999 emas)");
 }
 
@@ -91,6 +94,73 @@ Console.WriteLine("Qarzlar");
     Check((string)t.Rows[1]["party"]! == "Ishonch Savdo" && (decimal)t.Rows[1]["net"]! == 600m && (string)t.Rows[1]["accounts"]! == "4010, 6010",
         "bir kontragentning bir nechta hisobi birlashadi");
     Check((decimal)t.Totals!["dr"]! == 1000m && (decimal)t.Totals["cr"]! == 1400m, "jami Dt/Kt");
+}
+
+Console.WriteLine("COM manbai (1C so'rov tili)");
+{
+    var runner = new FakeRunner();
+    var rep = new AccountingReports(new ComAccountingData(runner));
+    var t = await rep.TrialBalanceAsync(oct);
+    var q = runner.Queries[0];
+    Check(q.Text.Contains("РегистрБухгалтерии.Хозрасчетный.ОстаткиИОбороты(&Начало, &Конец") && q.Params.Any(p => p.Name == "Начало" && p.Value == "2026-10-01T00:00:00")
+          && q.Params.Any(p => p.Name == "Конец" && p.Value == "2026-10-31T23:59:59"), "ОСВ: registr metadata dan, davr parametrlari");
+    Check(string.Join(",", t.Rows.Select(x => x["code"])) == "4010,5010,6010" && (decimal)t.Totals!["openDr"]! == (decimal)t.Totals["openCr"]!,
+        "ОСВ: kod tartibi, nol qatorsiz, Dt = Kt");
+    Check(t.Notes.Last() == "Manba: COM.", "izohda manba COM");
+
+    var cash = await rep.DailyCashAsync(oct, bank: false);
+    var dq = runner.Queries.Last();
+    Check(dq.Text.Contains("Обороты(&Начало, &Конец, День, (Счет.Код ПОДОБНО &Маска0)") && dq.Params.Any(p => p.Name == "Маска0" && p.Value == "50%"),
+        "kassa: hisob maskasi parametr orqali (matnga qo'shilmaydi)");
+    Check(cash.Rows.Count == 2 && (decimal)cash.Rows[0]["open"]! == 100m && (decimal)cash.Rows[1]["close"]! == -50m
+          && (string?)cash.Rows[1].GetValueOrDefault(ReportTable.ToneKey) == "warn", "kassa: davr boshidan qoldiq, manfiy kun");
+
+    var debts = await rep.DebtsAsync(new DateOnly(2026, 10, 31));
+    var bq = runner.Queries.Last();
+    Check(bq.Params.Any(p => p.Name == "Момент" && p.Value == "2026-11-01T00:00:00") && bq.Params.Count(p => p.Name.StartsWith("Маска")) == 4,
+        "qarzlar: keyingi kun boshi (31-kun to'liq kiradi), 4 hisob maskasi");
+    Check((string)debts.Rows[0]["party"]! == "Artamonov Trade" && (decimal)debts.Rows[1]["net"]! == 600m && (string)debts.Rows[1]["accounts"]! == "4010, 6010",
+        "qarzlar: kontragent nomi ПРЕДСТАВЛЕНИЕ dan, hisoblar birlashadi");
+    Check(runner.RegisterCalls == 1, "registr nomi bir marta so'raladi");
+
+    var bad = new AccountingReports(new ComAccountingData(new FakeRunner { Registers = ["Хоз; ВЫБРАТЬ"] }));
+    await Throws<ReportException>(() => bad.TrialBalanceAsync(oct), "kutilmagan registr nomi so'rovga qo'yilmaydi", "kutilmagan");
+}
+
+Console.WriteLine("COM worker protokoli (soxta worker, haqiqiy protokol kodi)");
+{
+    var fakeDll = typeof(FakeRunner).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().First(m => m.Key == "FakeComWorker").Value!;
+    ComWorkerRunner Runner(string mode, TimeSpan? timeout = null) => new(() =>
+    {
+        var psi = new ProcessStartInfo("dotnet") { ArgumentList = { fakeDll } };
+        psi.Environment["FAKE_MODE"] = mode;
+        return psi;
+    }, ComWorkerRunner.ConnectionString("tas-1cbuxapp-01", "baza01", "Админ", "p\"q"), timeout);
+
+    Check(ComWorkerRunner.ConnectionString("srv", "b", "Ali \"A\"", "1") == "Srvr=\"srv\";Ref=\"b\";Usr=\"Ali \"\"A\"\"\";Pwd=\"1\";", "ulanish satri: qo'shtirnoq ikkilanadi");
+
+    using (var r = Runner("ok"))
+    {
+        var regs = await r.AccountingRegistersAsync(CancellationToken.None);
+        Check(regs.SequenceEqual(["Хозрасчетный"]) && r.ConnectedWith == "V83.COMConnector (fake)", "ulanish (kirill login) va registrlar");
+        var t = await r.QueryAsync("ВЫБРАТЬ 1", [new QueryParam("Начало", "date", "2026-10-01T00:00:00")], CancellationToken.None);
+        var row = t.Rows[0];
+        Check(t.Columns[0] == "Код" && (string)row[0]! == "4010" && (decimal)row[1]! == 1234.5m && (DateTime)row[2]! == new DateTime(2026, 10, 1)
+              && (bool)row[3]! && row[4] is null, "qiymat turlari: matn, son, sana, mantiqiy, bo'sh");
+        Check((string)row[5]! == "Ishonch Savdo" && (DateTime)row[6]! == new DateTime(2026, 10, 1), "havola → 1C taqdimoti; sana parametri yetib boradi");
+    }
+    using (var r = Runner("notregistered"))
+        await Throws<ComNotAvailableException>(() => r.AccountingRegistersAsync(CancellationToken.None), "komponent ro'yxatdan o'tmagan → OData ga o'tish mumkin", "comcntr");
+    using (var r = Runner("loginfail"))
+        await Throws<OneCException>(() => r.AccountingRegistersAsync(CancellationToken.None), "1C xatosi matni bilan", "Идентификация");
+    using (var r = Runner("hang", TimeSpan.FromSeconds(2)))
+    {
+        var sw = Stopwatch.StartNew();
+        await Throws<OneCException>(() => r.QueryAsync("ВЫБРАТЬ 1", [new QueryParam("x", "string", "")], CancellationToken.None), "qotib qolsa — vaqt tugaydi", "javob bermadi");
+        Check(sw.Elapsed < TimeSpan.FromSeconds(10), "kutish chegaralangan");
+        var regs = await r.AccountingRegistersAsync(CancellationToken.None);
+        Check(regs.Count == 1, "o'chirilgan jarayon o'rniga yangisi ishga tushadi");
+    }
 }
 
 Console.WriteLine("Xatolar");
@@ -476,4 +546,42 @@ sealed class FakeTelegram : HttpMessageHandler
         var result = method == "getMe" ? """{"id":1,"is_bot":true,"first_name":"Ishonch","username":"ishonch_test_bot"}""" : """{"message_id":7}""";
         return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($$"""{"ok":true,"result":{{result}}}""") };
     }
+}
+
+/// <summary>Soxta 1C so'rov bajaruvchi (COM o'rnida): so'rov matniga qarab tayyor jadval qaytaradi.</summary>
+sealed class FakeRunner : IOneCQueryRunner
+{
+    public List<string> Registers { get; init; } = ["Хозрасчетный"];
+    public List<(string Text, IReadOnlyList<QueryParam> Params)> Queries { get; } = [];
+    public int RegisterCalls;
+
+    public Task<IReadOnlyList<string>> AccountingRegistersAsync(CancellationToken ct)
+    {
+        RegisterCalls++;
+        return Task.FromResult<IReadOnlyList<string>>(Registers);
+    }
+
+    public Task<QueryTable> QueryAsync(string text, IReadOnlyList<QueryParam> parameters, CancellationToken ct)
+    {
+        Queries.Add((text, parameters));
+        static IReadOnlyList<object?> R(params object?[] v) => v;
+        QueryTable t;
+        if (text.Contains("ОстаткиИОбороты"))
+            t = new(["Код", "Наименование", "НачДт", "НачКт", "ОбДт", "ОбКт", "КонДт", "КонКт"],
+            [
+                R("5010", "Kassa", 100m, 0m, 500m, 550m, 50m, 0m),
+                R("4010", "Xaridorlar", 300m, 0m, 1200m, 500m, 1000m, 0m),
+                R("6010", "Yetkazib beruvchilar", 0m, 400m, 0m, 650m, 0m, 1050m),
+                R("9999", "Harakatsiz", 0m, 0m, 0m, 0m, 0m, 0m),
+            ]);
+        else if (text.Contains("КАК Сальдо")) t = new(["Сальдо"], [R(100m)]);
+        else if (text.Contains(".Обороты(")) t = new(["Период", "Приход", "Расход"],
+            [R(new DateTime(2026, 10, 1), 500m, 0m), R(new DateTime(2026, 10, 2), 0m, 650m)]);
+        else if (text.Contains(".Остатки(&Момент")) t = new(["Контрагент", "Счет", "Дт", "Кт"],
+            [R("Ishonch Savdo", "4010", 1000m, 0m), R("Ishonch Savdo", "6010", 0m, 400m), R("Artamonov Trade", "6010", 0m, 1000m)]);
+        else throw new InvalidOperationException("kutilmagan so'rov: " + text);
+        return Task.FromResult(t);
+    }
+
+    public void Dispose() { }
 }

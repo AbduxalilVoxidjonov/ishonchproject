@@ -10,6 +10,15 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\IshonchCore.csproj" />
+    <!-- Soxta COM worker avval yig'ilsin; yo'li testga atribut orqali beriladi -->
+    <ProjectReference Include="..\FakeComWorker\FakeComWorker.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>FakeComWorker</_Parameter1>
+      <_Parameter2>$(MSBuildThisFileDirectory)..\FakeComWorker\bin\$(Configuration)\net10.0\FakeComWorker.dll</_Parameter2>
+    </AssemblyAttribute>
   </ItemGroup>
 
 </Project>
