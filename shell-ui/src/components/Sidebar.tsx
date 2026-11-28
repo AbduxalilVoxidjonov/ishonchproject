@@ -1,29 +1,28 @@
-import { LifeBuoy, Moon, Sun } from 'lucide-react';
-import { sections, type SectionId } from '../lib/actions';
+import { ArrowUpRight, LifeBuoy, Moon, Sun, Users, type LucideIcon } from 'lucide-react';
+import { tools, type ActionDef, type SectionId } from '../lib/actions';
 import { cx } from './ui';
 
 export function Sidebar({
-  section, onSection, version, dark, onToggleTheme, updateAvailable,
+  section, onSection, onTool, version, dark, onToggleTheme, updateAvailable,
 }: {
   section: SectionId;
   onSection: (s: SectionId) => void;
+  onTool: (a: ActionDef) => void;
   version: string;
   dark: boolean;
   onToggleTheme: () => void;
   updateAvailable: boolean;
 }) {
-  const item = (id: SectionId, title: string, Icon: typeof LifeBuoy, badge?: boolean) => (
+  const base = 'group relative flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors';
+  const idle = 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white';
+
+  const page = (id: SectionId, title: string, Icon: LucideIcon, badge?: boolean) => (
     <button
       key={id}
       onClick={() => onSection(id)}
       title={title}
       aria-current={section === id ? 'page' : undefined}
-      className={cx(
-        'group relative flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors',
-        section === id
-          ? 'bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
-          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white',
-      )}
+      className={cx(base, section === id ? 'bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300' : idle)}
     >
       {section === id && <span className="absolute left-0 top-1.5 h-[calc(100%-12px)] w-1 rounded-r bg-brand-600" />}
       <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden />
@@ -44,12 +43,25 @@ export function Sidebar({
         </div>
       </div>
 
-      <nav className="flex flex-1 flex-col gap-1" aria-label="Bo'limlar">
-        {sections.map((s) => item(s.id, s.title, s.icon))}
+      <nav className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto" aria-label="Bo'limlar">
+        {page('bases', 'Bazalar', Users)}
+
+        <div className="mb-1 mt-5 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 max-lg:hidden">Vositalar</div>
+        <div className="my-2 border-t border-slate-200 dark:border-slate-800 lg:hidden" />
+        {tools.map((t) => {
+          const Icon = t.icon;
+          return (
+            <button key={t.key} onClick={() => onTool(t)} title={`${t.title} — ${t.description}`} className={cx(base, idle)}>
+              <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden />
+              <span className="truncate max-lg:hidden">{t.short ?? t.title}</span>
+              <ArrowUpRight className="absolute right-2 h-3.5 w-3.5 opacity-0 transition-opacity group-hover:opacity-60 max-lg:hidden" aria-hidden />
+            </button>
+          );
+        })}
       </nav>
 
       <div className="flex flex-col gap-1 border-t border-slate-200 pt-3 dark:border-slate-800">
-        {item('help', 'Yordam va sozlamalar', LifeBuoy, updateAvailable)}
+        {page('help', 'Yordam va sozlamalar', LifeBuoy, updateAvailable)}
         <div className="mt-2 flex items-center justify-between px-2 max-lg:flex-col max-lg:gap-2">
           <span className="text-xs text-slate-400 max-lg:hidden">v{version}</span>
           <button

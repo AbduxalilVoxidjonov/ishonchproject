@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Copy, FileText, Filter, RefreshCw, Search, Star, X } from 'lucide-react';
-import { actions, type ActionDef } from '../lib/actions';
+import { actions, baseActionsIn, groups, type ActionDef } from '../lib/actions';
 import { columnNames, columnValue, filterBases, initials } from '../lib/bases';
 import type { BaseInfo, ColumnFilter, FilterColumn } from '../lib/types';
 import { ActionRow } from '../components/ActionCard';
@@ -14,9 +14,6 @@ const columns: { key: FilterColumn; className: string }[] = [
   { key: 'accountant', className: 'w-48 max-2xl:hidden' },
   { key: 'db', className: 'w-28' },
 ];
-
-const sideActions = ['oneC', 'soliq', 'marking', 'unmarked', 'markCheck', 'debtor', 'doverennost', 'u4790']
-  .map((k) => actions.find((a) => a.key === k)!);
 
 interface Menu { x: number; y: number; base: BaseInfo; column: FilterColumn; value: string }
 
@@ -167,7 +164,8 @@ export function BasesPage({
                       aria-selected={isSel}
                       onDoubleClick={() => onRun(openOneC, b)}
                       className={cx(
-                        'cursor-default border-b border-slate-100 dark:border-slate-800/70',
+                        // scroll-mt: tanlangan qatorga aylantirilganda u yopishqoq sarlavha ostida qolmasin
+                        'cursor-default scroll-mt-11 border-b border-slate-100 dark:border-slate-800/70',
                         isSel
                           ? 'bg-brand-50 dark:bg-brand-500/15'
                           : pinned ? 'bg-amber-50/60 hover:bg-amber-50 dark:bg-amber-500/5 dark:hover:bg-amber-500/10'
@@ -262,9 +260,18 @@ export function BasesPage({
           )}
         </Card>
 
-        <Card className="flex min-h-0 flex-col gap-1 overflow-auto p-2">
-          {sideActions.map((a) => (
-            <ActionRow key={a.key} action={a} disabled={a.run.kind === 'base' && !selected} onRun={(x) => onRun(x)} />
+        <Card className="flex min-h-0 flex-col overflow-auto p-2">
+          {groups.map((g, i) => (
+            <section key={g.id} className={i > 0 ? 'mt-2 border-t border-slate-100 pt-2 dark:border-slate-800' : ''}>
+              {g.id !== 'main' && (
+                <h3 className="px-3 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">{g.title}</h3>
+              )}
+              <div className="flex flex-col gap-0.5">
+                {baseActionsIn(g.id).map((a) => (
+                  <ActionRow key={a.key} action={a} disabled={a.run.kind === 'base' && !selected} onRun={(x) => onRun(x)} />
+                ))}
+              </div>
+            </section>
           ))}
         </Card>
       </div>
