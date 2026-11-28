@@ -351,7 +351,7 @@ public sealed class CommunicatorTab : UserControl
         foreach (var l in lines)
         {
             var problem = l.Problem();
-            var i = grid.Rows.Add(l.Name, l.Source.Quantity.ToString("0.###"), l.Source.Codes.Count, null, l.ClassCode, l.PackageCode,
+            var i = grid.Rows.Add(l.Name, l.Source.Quantity.ToString("0.###"), l.Source.Codes.Count, null!, l.ClassCode, l.PackageCode,
                 l.NetPrice.ToString("N2"), l.NetSum.ToString("N2"), l.VatPercent + "%", l.VatSum.ToString("N2"), l.Total.ToString("N2"), problem ?? "tayyor");
             var marks = (DataGridViewComboBoxCell)grid.Rows[i].Cells[ColMarks];
             marks.Items.Clear();

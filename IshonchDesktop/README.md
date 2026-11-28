@@ -11,6 +11,9 @@ Baza ro'yxati: `%APPDATA%\Ishonch\bases.json` (tahrirlash: «Ro'yxat faylini och
 - **Bosh sahifa yangilandi**: chap menyu (Bazalar, Savdo va markirovka, Hisob-kitob, Soliq, Ilovalar, Yordam va sozlamalar),
   bazalar jadvali (qidiruv, Ctrl+bosish filtri, ★ qadash, o'ng tugma menyusi — avvalgidek), tanlangan firma kartasi va amallar,
   **Ctrl+K** — baza yoki amalni tez topish, yorug'/qorong'i rejim, tor oynada menyu belgilarga qisqaradi.
+- Amallar bitta joyda: tanlangan bazaga oidlari — o'ng panelda (Asosiy, Savdo va markirovka, Hisob-kitob),
+  bazaga bog'liq bo'lmaganlari — chap menyuning «Vositalar» qismida (bosilsa o'z tabi ochiladi).
+- 1C tabi yonidagi panellar, tab qatori va manzil qatori yangi interfeys ranglariga o'tkazildi (`UI/PanelStyle.cs`).
 - Interfeys React'da (`../shell-ui`), exe ichiga joylangan va WebView2 da ochiladi — internet kerak emas.
   1C tablari, markirovka/E-POS avtomatikasi, o'ng paneldagi bo'limlar va tablar o'zgarmagan.
 - Testlar: `dotnet run --project tests/ShellTests` (protokol), `cd ../shell-ui && npm test`.
