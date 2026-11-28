@@ -13,4 +13,8 @@
     <InternalsVisibleTo Include="CoreTests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="Anthropic" Version="13.14.0" />
+  </ItemGroup>
+
 </Project>

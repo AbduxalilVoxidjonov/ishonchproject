@@ -1,8 +1,12 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
+using Anthropic;
+using IshonchCore.Ai;
 using IshonchCore.Knowledge;
 using IshonchCore.OneC;
 using IshonchCore.Reports;
+using IshonchCore.Telegram;
 
 // IshonchCore: 1C OData klienti, buxgalteriya hisobotlari (soxta server bilan) va bilimlar bazasi qidiruvi.
 // Haqiqiy 1C serveri ishlatilmaydi.
@@ -107,6 +111,98 @@ Console.WriteLine("Bilimlar bazasi");
     Check(kb.Search("kassadan").Single().Chunk.RelativePath == "Bo'limlar/Kassa.md", "qidiruv: qo'shimchali so'z");
 }
 
+Console.WriteLine("AI yordamchi (soxta Anthropic server)");
+{
+    using var api = new FakeAnthropic();
+    var client = new AnthropicClient { ApiKey = "test-key", BaseUrl = api.Url, MaxRetries = 0 };
+    using var oneC = new ODataClient(new OneCConnection("http://srv/b", "Админ", "123"), new Fake1C());
+    var ctx = new AssistantContext("Farg`Ona Ishonch Savdo", "301000100", "baza01", new DateOnly(2026, 11, 29));
+    var bot = new Assistant(client, new OneCAssistantTools(oneC, knowledge: null), ctx);
+
+    api.Replies.Enqueue("""
+        {"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","stop_reason":"tool_use","stop_sequence":null,
+         "usage":{"input_tokens":120,"output_tokens":30},
+         "content":[{"type":"thinking","thinking":"","signature":"sig-1"},
+                    {"type":"tool_use","id":"tu_1","name":"debts","input":{"date":"2026-10-31"}},
+                    {"type":"tool_use","id":"tu_2","name":"search_knowledge","input":{"query":"qarz"}}]}
+        """);
+    api.Replies.Enqueue("""
+        {"id":"msg_2","type":"message","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","stop_sequence":null,
+         "usage":{"input_tokens":400,"output_tokens":50},
+         "content":[{"type":"text","text":"31.10.2026 holatiga eng katta qarz: Artamonov Trade — 1 000,00 (biz qarzmiz)."}]}
+        """);
+    var reply = await bot.AskAsync("Oktyabr oxiriga kimga qarzmiz?");
+    Check(reply.Text.Contains("Artamonov"), "yakuniy javob matni");
+    Check(reply.ToolCalls.Count == 2 && !reply.ToolCalls[0].IsError && reply.ToolCalls[1].IsError, "2 ta vosita: debts ok, bilimlar bazasi yo'q — xato");
+    Check(reply.InputTokens == 520 && reply.OutputTokens == 80, "tokenlar yig'iladi");
+
+    var first = JsonDocument.Parse(api.Bodies[0]).RootElement;
+    Check(first.GetProperty("model").GetString() == "claude-opus-5-5", "model: claude-opus-5-5");
+    Check(first.GetProperty("tools").GetArrayLength() == 6 && first.GetProperty("output_config").GetProperty("effort").GetString() == "medium", "6 vosita, effort medium");
+    Check(first.GetProperty("fallbacks").ValueKind != JsonValueKind.Undefined && api.Betas[0].Contains("server-side-fallback-2026-07-01"), "fallbacks + beta sarlavha");
+    Check(first.GetProperty("system").ToString().Contains("Farg`Ona Ishonch Savdo") && first.GetProperty("system").ToString().Contains("2026-11-29"), "tizim ko'rsatmasida firma va sana");
+
+    var second = JsonDocument.Parse(api.Bodies[1]).RootElement.GetProperty("messages");
+    Check(second.GetArrayLength() == 3, "2-so'rov: user, assistant, user(tool_result)");
+    var echo = second[1].GetProperty("content");
+    Check(echo[0].GetProperty("type").GetString() == "thinking" && echo[0].GetProperty("signature").GetString() == "sig-1", "thinking imzosi bilan qaytarildi");
+    var results = second[2].GetProperty("content");
+    Check(results.GetArrayLength() == 2 && results[0].GetProperty("tool_use_id").GetString() == "tu_1"
+          && results[1].GetProperty("tool_use_id").GetString() == "tu_2", "ikkala natija bitta xabarda, id lar mos");
+    Check(results[0].GetProperty("content").ToString().Contains("Artamonov Trade"), "debts natijasi 1C dan (kontragent nomi bilan)");
+    Check(results[1].GetProperty("is_error").GetBoolean(), "xato natija is_error bilan");
+
+    // Zaxira model: fallback bloki o'z joyida, undan oldingi tool_use bajarilmaydi
+    api.Replies.Enqueue("""
+        {"id":"msg_3","type":"message","role":"assistant","model":"claude-opus-4-8","stop_reason":"end_turn","stop_sequence":null,
+         "usage":{"input_tokens":10,"output_tokens":5},
+         "content":[{"type":"tool_use","id":"tu_x","name":"debts","input":{"date":"2026-10-31"}},
+                    {"type":"fallback","from":{"model":"claude-opus-5-5"},"to":{"model":"claude-opus-4-8"}},
+                    {"type":"text","text":"Javob zaxira modeldan."}]}
+        """);
+    var fb = await bot.AskAsync("Yana bir savol");
+    Check(fb.Text == "Javob zaxira modeldan." && fb.ToolCalls.Count == 0, "fallback: oldingi tool_use bajarilmadi");
+    api.Replies.Enqueue("""{"id":"msg_4","type":"message","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1},"content":[{"type":"text","text":"ok"}]}""");
+    await bot.AskAsync("Uchinchi");
+    var msgs = JsonDocument.Parse(api.Bodies[^1]).RootElement.GetProperty("messages");
+    var fbEcho = msgs[msgs.GetArrayLength() - 2].GetProperty("content");
+    Check(fbEcho.GetArrayLength() == 2 && fbEcho[0].GetProperty("type").GetString() == "fallback" && fbEcho[1].GetProperty("type").GetString() == "text",
+        "fallback bloki o'z joyida qaytarildi, oldingi tool_use tashlandi");
+
+    // Server xatosi: tarix tiklanadi
+    var before = msgs.GetArrayLength();
+    api.FailNext = true;
+    var threw = false;
+    try { await bot.AskAsync("Xato bo'ladigan savol"); } catch (Exception) { threw = true; }
+    api.Replies.Enqueue("""{"id":"msg_5","type":"message","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1},"content":[{"type":"text","text":"ok"}]}""");
+    await bot.AskAsync("Keyingisi");
+    Check(threw && JsonDocument.Parse(api.Bodies[^1]).RootElement.GetProperty("messages").GetArrayLength() == before + 2,
+        "xatodan keyin yarim qolgan tarix olib tashlandi");
+}
+
+Console.WriteLine("Telegram");
+{
+    const string token = "123456789:AAFakeTokenForTests_abcdefghijklmnop";
+    Check(TelegramClient.IsValidToken(token) && !TelegramClient.IsValidToken("123:short") && !TelegramClient.IsValidToken("abc:AAFakeTokenForTests_abcdefghijklmnop"), "token ko'rinishi tekshiriladi");
+    var tg = new FakeTelegram();
+    using var bot = new TelegramClient(token, tg);
+    Check(await bot.GetBotNameAsync() == "@ishonch_test_bot", "getMe → bot nomi");
+    await bot.SendTextAsync("-1001234567890", "Salom");
+    Check(tg.Calls.Last() == "sendMessage" && tg.LastForm.Contains("chat_id=-1001234567890") && tg.LastForm.Contains("text=Salom"), "sendMessage");
+    var longText = string.Join("\n", Enumerable.Range(1, 900).Select(i => $"Qator {i}: 1 234 567,89"));
+    var before = tg.Calls.Count;
+    await bot.SendTextAsync("123", longText);
+    Check(tg.Calls.Count - before == TelegramClient.Split(longText).Count() && TelegramClient.Split(longText).All(p => p.Length <= TelegramClient.MaxMessageLength)
+          && TelegramClient.Split(longText).Count() > 1, "uzun matn qatorlar bo'yicha bo'linadi (≤ 4096)");
+    await bot.SendFileAsync("@ishonch_kanal", "ОСВ / oktyabr.csv", Encoding.UTF8.GetBytes("a;b\n1;2"), "ОСВ");
+    Check(tg.Calls.Last() == "sendDocument" && tg.LastForm.Contains("filename=") && tg.LastForm.Contains("_ oktyabr.csv"), "sendDocument, fayl nomidagi / tozalanadi");
+    await Throws<TelegramException>(() => bot.SendTextAsync("salom chat", "x"), "noto'g'ri chat ID", "Chat ID");
+    tg.Fail = (403, "Forbidden: bot was blocked by the user");
+    await Throws<TelegramException>(() => bot.SendTextAsync("123", "x"), "403 — tushunarli xabar", "/start");
+    tg.Fail = (401, "Unauthorized");
+    try { await bot.SendTextAsync("123", "x"); } catch (TelegramException e) { Check(!e.Message.Contains("AAFake"), "xato matnida token yo'q"); }
+}
+
 Console.WriteLine(failures == 0 ? "\nHammasi o'tdi." : $"\n{failures} ta tekshiruv o'tmadi.");
 return failures == 0 ? 0 : 1;
 
@@ -179,5 +275,69 @@ sealed class Fake1C : HttpMessageHandler
         return Task.FromResult(body is null
             ? new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("""{"odata.error":{"message":{"value":"Не найден сегмент"}}}""") }
             : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+    }
+}
+
+/// <summary>Soxta Anthropic Messages API (lokal HttpListener): navbatdagi javoblarni qaytaradi, so'rovlarni yozib oladi.</summary>
+sealed class FakeAnthropic : IDisposable
+{
+    readonly HttpListener listener = new();
+    public string Url { get; }
+    public Queue<string> Replies { get; } = new();
+    public List<string> Bodies { get; } = [];
+    public List<string> Betas { get; } = [];
+    public bool FailNext;
+
+    public FakeAnthropic()
+    {
+        var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        Url = $"http://127.0.0.1:{port}";
+        listener.Prefixes.Add(Url + "/");
+        listener.Start();
+        _ = Task.Run(Loop);
+    }
+
+    async Task Loop()
+    {
+        while (listener.IsListening)
+        {
+            HttpListenerContext c;
+            try { c = await listener.GetContextAsync(); } catch { return; }
+            using var reader = new StreamReader(c.Request.InputStream, Encoding.UTF8);
+            Bodies.Add(await reader.ReadToEndAsync());
+            Betas.Add(c.Request.Headers["anthropic-beta"] ?? "");
+            string body;
+            if (FailNext) { FailNext = false; c.Response.StatusCode = 500; body = """{"type":"error","error":{"type":"api_error","message":"boom"}}"""; }
+            else if (Replies.TryDequeue(out var r)) { body = r; c.Response.StatusCode = 200; }
+            else { body = """{"type":"error","error":{"type":"not_found_error","message":"no reply"}}"""; c.Response.StatusCode = 404; }
+            var bytes = Encoding.UTF8.GetBytes(body);
+            c.Response.ContentType = "application/json";
+            await c.Response.OutputStream.WriteAsync(bytes);
+            c.Response.Close();
+        }
+    }
+
+    public void Dispose() { listener.Stop(); listener.Close(); }
+}
+
+/// <summary>Soxta Telegram Bot API.</summary>
+sealed class FakeTelegram : HttpMessageHandler
+{
+    public List<string> Calls { get; } = [];
+    public string LastForm = "";
+    public (int Code, string Desc)? Fail;
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+    {
+        var method = req.RequestUri!.AbsolutePath.Split('/')[^1];
+        Calls.Add(method);
+        LastForm = Uri.UnescapeDataString((await req.Content!.ReadAsStringAsync(ct)).Replace('+', ' '));
+        if (Fail is { } f)
+            return new HttpResponseMessage((HttpStatusCode)f.Code) { Content = new StringContent($$"""{"ok":false,"error_code":{{f.Code}},"description":"{{f.Desc}}"}""") };
+        var result = method == "getMe" ? """{"id":1,"is_bot":true,"first_name":"Ishonch","username":"ishonch_test_bot"}""" : """{"message_id":7}""";
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($$"""{"ok":true,"result":{{result}}}""") };
     }
 }
