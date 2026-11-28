@@ -1,0 +1,67 @@
+// C# tomonidagi Shell/ShellProtocol.cs bilan bir xil bo'lishi shart (JSON, camelCase).
+
+export interface BaseInfo {
+  id: number;
+  no: number | null;
+  firm: string;
+  inn: string;
+  accountant: string;
+  db: string;
+  server: string;
+  sector: string;
+  url: string;
+  /** Qadalgan tartibdagi o'rni (0 — eng tepada), qadalmagan bo'lsa null. */
+  pinOrder: number | null;
+}
+
+export interface UpdateStatus {
+  checking: boolean;
+  /** Yangi versiya haqida matn (null — yangilanish yo'q). */
+  banner: string | null;
+}
+
+export interface AppInfo {
+  name: string;
+  version: string;
+  supportPhone: string;
+  supportTelegram: string;
+  dataFolder: string;
+}
+
+export interface ShellState {
+  app: AppInfo;
+  bases: BaseInfo[];
+  selectedId: number | null;
+  update: UpdateStatus;
+}
+
+/** Tanlangan baza bilan bajariladigan amallar (C#: ShellProtocol.BaseActions). */
+export type BaseAction =
+  | 'oneC'
+  | 'soliq'
+  | 'marking'
+  | 'unmarked'
+  | 'doverennost'
+  | 'debtor'
+  | 'u4790'
+  | 'markCheck';
+
+/** Bazaga bog'liq bo'lmagan bo'limlar (C#: ShellProtocol.AppTargets). */
+export type AppTarget =
+  | 'soliq'
+  | 'markCheck'
+  | 'batchDebtor'
+  | 'unsellable'
+  | 'elektr'
+  | 'solishtiruv'
+  | 'crm';
+
+/** Yordam amallari (C#: ShellProtocol.HelpActions). */
+export type HelpAction = 'copyPhone' | 'telegram' | 'problemLog' | 'dataFolder' | 'updateSettings' | 'about';
+
+export type FilterColumn = 'no' | 'firm' | 'inn' | 'accountant' | 'db';
+
+export interface ColumnFilter {
+  column: FilterColumn;
+  value: string;
+}

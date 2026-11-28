@@ -1,6 +1,7 @@
 using IshonchDesktop.Models;
 using UpdateInstaller = IshonchDesktop.Update.UpdateInstaller;
 using IshonchDesktop.Update;
+using IshonchDesktop.Shell;
 
 namespace IshonchDesktop.UI;
 
@@ -18,7 +19,7 @@ public sealed class MainForm : Form
     // Sahifalar shu yerda, sarlavhalarni (Chrome'dagidek tablar) BrowserTabStrip chizadi
     readonly HeaderlessTabControl tabs = new() { Dock = DockStyle.Fill };
     readonly BrowserTabStrip strip;
-    readonly HomeControl home;
+    readonly ShellHost home;
 
     public MainForm()
     {
@@ -31,7 +32,7 @@ public sealed class MainForm : Form
         RestoreWindow();
 
         store.Load();
-        home = new HomeControl(store);
+        home = new ShellHost(store, settings);
         home.ApplyZoom(settings.GetZoom("home"));
         home.ZoomChanged += z => ZoomStore.Set("home", z);
         var homePage = new TabPage("Bosh sahifa") { Padding = new Padding(0) };
@@ -98,27 +99,34 @@ public sealed class MainForm : Form
     readonly UpdateCoordinator updater;
     readonly ProblemSender problems;
 
+    /// <summary>Yangi interfeysdagi «Yordam va sozlamalar» bo'limi amallari.</summary>
     void BuildMenu()
     {
-        // «Yordam» — bosh sahifada «Elektr» ostidagi tugma; bosilganda shu menyu ochiladi (tepada menyu satri yo'q)
-        var help = new ContextMenuStrip { Font = new Font("Segoe UI", 10f) };
-        help.Items.Add($"📞  Telefon: {AppInfo.SupportPhone}  (nusxalash)", null, (_, _) =>
+        home.HelpAction += action =>
         {
-            try { Clipboard.SetText(AppInfo.SupportPhone); } catch { /* buferga yozilmadi */ }
-        });
-        help.Items.Add($"✈  Telegram: @{AppInfo.SupportTelegram}", null, (_, _) =>
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://t.me/" + AppInfo.SupportTelegram) { UseShellExecute = true }));
-        help.Items.Add(new ToolStripSeparator());
-        help.Items.Add("Yangilanishni tekshirish", null, async (_, _) => await updater.CheckAsync(manual: true));
-        help.Items.Add("Yangilanish sozlamalari…", null, (_, _) => updater.ShowSettings());
-        help.Items.Add("Xatolar jurnali (yig'uvchi)…", null, (_, _) => ProblemLogDialog.Show(this, settings, problems));
-        help.Items.Add(new ToolStripSeparator());
-        help.Items.Add("Ma'lumotlar papkasini ochish", null, (_, _) =>
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{Paths.AppData}\"") { UseShellExecute = true }));
-        help.Items.Add("Dastur haqida", null, (_, _) =>
-            MessageBox.Show(this, $"Versiya: {AppInfo.Text}\n\nYordam uchun:\nTelefon: {AppInfo.SupportPhone}\nTelegram: @{AppInfo.SupportTelegram}\n\nMa'lumotlar: {Paths.AppData}",
-                "Dastur haqida", MessageBoxButtons.OK, MessageBoxIcon.Information));
-        home.HelpClicked += anchor => help.Show(anchor, new Point(0, anchor.Height));
+            switch (action)
+            {
+                case "copyPhone":
+                    try { Clipboard.SetText(AppInfo.SupportPhone); } catch { /* buferga yozilmadi */ }
+                    break;
+                case "telegram":
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://t.me/" + AppInfo.SupportTelegram) { UseShellExecute = true });
+                    break;
+                case "updateSettings":
+                    updater.ShowSettings();
+                    break;
+                case "problemLog":
+                    ProblemLogDialog.Show(this, settings, problems);
+                    break;
+                case "dataFolder":
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{Paths.AppData}\"") { UseShellExecute = true });
+                    break;
+                case "about":
+                    MessageBox.Show(this, $"Versiya: {AppInfo.Text}\n\nYordam uchun:\nTelefon: {AppInfo.SupportPhone}\nTelegram: @{AppInfo.SupportTelegram}\n\nMa'lumotlar: {Paths.AppData}",
+                        "Dastur haqida", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    break;
+            }
+        };
     }
 
     // ---- ochiq tablarni saqlash/tiklash --------------------------------------------------------

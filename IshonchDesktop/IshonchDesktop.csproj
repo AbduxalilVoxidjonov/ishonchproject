@@ -50,6 +50,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Yangi interfeys (shell-ui → npm run build): exe ichida, internet kerak emas -->
+    <EmbeddedResource Include="Shell\wwwroot\**" LogicalName="shell/%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="Data\bases.json" LogicalName="bases.json" />
     <EmbeddedResource Include="Resources\app.ico" LogicalName="app.ico" />
 

@@ -5,6 +5,16 @@ Bosh sahifada 101 ta 1C bazasi ro'yxati (Excel `0001.xlsx` dan). Baza tanlanadi 
 
 Baza ro'yxati: `%APPDATA%\Ishonch\bases.json` (tahrirlash: «Ro'yxat faylini ochish», keyin «Qayta yuklash»).
 
+## Yangi interfeys va .NET 10 (tayyorlanmoqda, `net10-yangi-interfeys` branch)
+
+- Dastur **.NET 10** ga o'tkazildi (barcha loyihalar va GitHub Actions).
+- **Bosh sahifa yangilandi**: chap menyu (Bazalar, Savdo va markirovka, Hisob-kitob, Soliq, Ilovalar, Yordam va sozlamalar),
+  bazalar jadvali (qidiruv, Ctrl+bosish filtri, ★ qadash, o'ng tugma menyusi — avvalgidek), tanlangan firma kartasi va amallar,
+  **Ctrl+K** — baza yoki amalni tez topish, yorug'/qorong'i rejim, tor oynada menyu belgilarga qisqaradi.
+- Interfeys React'da (`../shell-ui`), exe ichiga joylangan va WebView2 da ochiladi — internet kerak emas.
+  1C tablari, markirovka/E-POS avtomatikasi, o'ng paneldagi bo'limlar va tablar o'zgarmagan.
+- Testlar: `dotnet run --project tests/ShellTests` (protokol), `cd ../shell-ui && npm test`.
+
 ## Yig'ish
 
 ```
