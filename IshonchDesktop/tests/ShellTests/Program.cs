@@ -152,6 +152,14 @@ Console.WriteLine("AI va Telegram");
     Check(Ok(Reply("""{"id":11,"method":"telegram.send","args":{"title":"ОСВ","text":"Jami","tsv":"a\tb"}}""", a)) && a.Log.Last() == "send:ОСВ:Jami:True", "telegram.send jadval bilan");
 }
 
+Console.WriteLine("Bank importi");
+{
+    var a = new FakeActions(bases);
+    Check(Ok(Reply("""{"id":1,"method":"import.bank","args":{"id":1,"content":"MUNDbGllbnRCYW5r"}}""", a)) && a.Log.Last() == "bank:1:12", "fayl base64 dan o'qiladi");
+    Check(!Ok(Reply("""{"id":2,"method":"import.bank","args":{"id":1,"content":"%%%"}}""", a)), "buzilgan base64 rad");
+    Check(!Ok(Reply("""{"id":3,"method":"import.bank","args":{"id":1,"content":""}}""", a)), "bo'sh fayl rad");
+}
+
 Console.WriteLine("Hodisa");
 {
     var ev = JsonDocument.Parse(ShellProtocol.Event("update.status", new UpdateDto(true, null))).RootElement;
@@ -255,6 +263,12 @@ sealed class FakeActions(List<BaseEntry> bases) : IShellActions
     {
         Log.Add($"send:{title}:{text}:{tsv is not null}");
         return Task.CompletedTask;
+    }
+
+    public Task<ReportTable> PreviewBankImportAsync(BaseEntry b, byte[] file, CancellationToken ct)
+    {
+        Log.Add($"bank:{b.Id}:{file.Length}");
+        return Task.FromResult(new ReportTable("Bank", "", [], [], null, []));
     }
 
     public async Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, CancellationToken ct)

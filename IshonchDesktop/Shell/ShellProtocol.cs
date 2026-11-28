@@ -70,6 +70,8 @@ public interface IShellActions
     Task<TelegramTestDto> TestTelegramAsync(CancellationToken ct);
     /// <summary>Matn va (bo'lsa) jadval CSV fayl sifatida.</summary>
     Task SendTelegramAsync(string title, string text, string? tsv, CancellationToken ct);
+    /// <summary>Bank ko'chirmasi (1CClientBankExchange) → import oldidan ko'rib chiqish jadvali. 1C ga yozmaydi.</summary>
+    Task<ReportTable> PreviewBankImportAsync(BaseEntry b, byte[] file, CancellationToken ct);
 }
 
 public static class ShellProtocol
@@ -277,6 +279,16 @@ public static class ShellProtocol
                 if (tsv is { Length: > MaxCopyLength }) throw new ShellException("Jadval juda katta.");
                 await a.SendTelegramAsync(title, body, tsv, ct);
                 return null;
+            }
+            case "import.bank":
+            {
+                var b = Base(args, a);
+                byte[] file;
+                try { file = Convert.FromBase64String(Str(args, "content")); }
+                catch (FormatException) { throw new ShellException("Fayl o'qilmadi."); }
+                if (file.Length == 0) throw new ShellException("Fayl bo'sh.");
+                if (file.Length > IshonchCore.Import.BankStatementParser.MaxFileBytes) throw new ShellException("Fayl juda katta (20 MB dan ortiq).");
+                return await a.PreviewBankImportAsync(b, file, ct);
             }
             default:
                 throw new ShellException($"Noma'lum buyruq: {method}");

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Anthropic;
 using IshonchCore.Ai;
+using IshonchCore.Import;
 using IshonchCore.Knowledge;
 using IshonchCore.OneC;
 using IshonchCore.Reports;
@@ -180,6 +181,39 @@ Console.WriteLine("AI yordamchi (soxta Anthropic server)");
         "xatodan keyin yarim qolgan tarix olib tashlandi");
 }
 
+Console.WriteLine("Bank ko'chirmasi (1CClientBankExchange)");
+{
+    var sample = string.Join("\r\n",
+        "1CClientBankExchange", "ВерсияФормата=1.02", "Кодировка=Windows", "ДатаНачала=01.10.2026", "ДатаКонца=31.10.2026",
+        "РасчСчет=20208000100000001001",
+        "СекцияДокумент=Платежное поручение", "Номер=15", "Дата=03.10.2026", "Сумма=1500000.00",
+        "ПлательщикСчет=20208000900000002002", "ПлательщикИНН=302222222", "Плательщик1=ИШОНЧ САВДО МЧЖ",
+        "ПолучательСчет=20208000100000001001", "ПолучательИНН=301000100", "Получатель1=Фаргона Ишонч Савдо",
+        "НазначениеПлатежа=Оплата по договору №7 за товары, в т.ч. НДС 12%", "КонецДокумента",
+        "СекцияДокумент=Платежное поручение", "Номер=16", "Дата=05.10.2026", "Сумма=250000,50",
+        "ПлательщикСчет=20208000100000001001", "ПлательщикИНН=301000100", "Плательщик1=Фаргона Ишонч Савдо",
+        "ПолучательСчет=20208000500000003003", "ПолучательИНН=309999999", "Получатель1=Янги Хамкор",
+        "НазначениеПлатежа=Ижара тўлови", "КонецДокумента", "КонецФайла");
+    Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    var bytes = Encoding.GetEncoding(1251).GetBytes(sample.Replace("ў", "у"));
+    var st = BankStatementParser.Parse(bytes);
+    Check(st.Encoding == "Windows-1251" && st.Account == "20208000100000001001" && st.From == new DateOnly(2026, 10, 1), "sarlavha va kodlash (Windows-1251)");
+    Check(st.Lines.Count == 2 && st.Lines[0].Amount == 1_500_000m && st.Lines[1].Amount == 250_000.50m && st.Lines[1].Date == new DateOnly(2026, 10, 5),
+        "2 ta to'lov, summa nuqta va vergul bilan");
+    Check(st.Lines[0].Purpose.StartsWith("Оплата по договору"), "kirill matn to'g'ri o'qildi");
+    Check(BankStatementParser.Parse(Encoding.UTF8.GetBytes(sample)).Encoding == "UTF-8", "UTF-8 fayl ham");
+    await Throws<ReportException>(() => Task.FromResult(BankStatementParser.Parse(Encoding.UTF8.GetBytes("Sana;Summa\n1;2"))), "boshqa format rad etiladi", "1CClientBankExchange");
+
+    using var c = new ODataClient(new OneCConnection("http://srv/b", "Админ", "123"), new Fake1C());
+    var t = await new BankImportPreview(c).BuildAsync(st, "301000100");
+    Check((string)t.Rows[0]["dir"]! == "Kirim" && (string)t.Rows[0]["party"]! == "Ishonch Savdo" && (string)t.Rows[0]["match"]! == "Topildi",
+        "kirim: kontragent 1C dan INN bo'yicha, 1C dagi nomi bilan");
+    Check((string)t.Rows[1]["dir"]! == "Chiqim" && (string?)t.Rows[1].GetValueOrDefault(ReportTable.ToneKey) == "warn" && ((string)t.Rows[1]["match"]!).StartsWith("Yo'q"),
+        "chiqim: topilmagan kontragent ajratiladi");
+    Check((decimal)t.Totals!["in"]! == 1_500_000m && (decimal)t.Totals["out"]! == 250_000.50m, "jami kirim/chiqim");
+    Check(t.Notes.Any(n => n.Contains("1 ta to'lovning kontragenti")) && t.Notes.Any(n => n.Contains("hech narsa yozilmadi")), "izohlar: topilmaganlar va faqat ko'rish");
+}
+
 Console.WriteLine("CSV");
 {
     var csv = Csv.FromTsv("Kontragent\tSof\r\nA;B \"X\"\t-1500,50\r\n=HYPERLINK(1)\t0\r\n");
@@ -251,8 +285,8 @@ sealed class Fake1C : HttpMessageHandler
                   {"Ref_Key":"{{K9010}}","Code":"9010","Description":"Sotish tushumi"}]}
                   """,
             "Catalog_Контрагенты" => $$"""
-                  {"value":[{"Ref_Key":"{{P1}}","Description":"Ishonch Savdo","Parent@navigationLinkUrl":"x"},
-                  {"Ref_Key":"{{P2}}","Description":"Artamonov Trade"}]}
+                  {"value":[{"Ref_Key":"{{P1}}","Description":"Ishonch Savdo","ИНН":"302222222","Parent@navigationLinkUrl":"x"},
+                  {"Ref_Key":"{{P2}}","Description":"Artamonov Trade","ИНН":"303333333"}]}
                   """,
             _ when path.Contains("/BalanceAndTurnovers(") && path.Contains("Periodicity='Day'") => $$"""
                   {"value":[
