@@ -1,12 +1,12 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  Ban, Calculator, Database, FileSignature, FileSpreadsheet, GitCompareArrows, Globe, PackageOpen,
+  Calculator, Database, FileSignature, FileSpreadsheet, GitCompareArrows, Globe, PackageOpen,
   Receipt, ScanSearch, Scale, Tag, Zap,
 } from 'lucide-react';
 import type { AppTarget, BaseAction } from './types';
 
 /** Interfeysdagi sahifalar: bazalar, hisobotlar va yordam. Qolgan hamma narsa — amal (tab yoki panel ochadi). */
-export type SectionId = 'bases' | 'reports' | 'ai' | 'help';
+export type SectionId = 'bases' | 'reports' | 'ai' | 'unsellable' | 'help';
 
 /** O'ng paneldagi guruh (tanlangan baza bilan ishlaydigan amallar). */
 export type GroupId = 'main' | 'sales' | 'accounting';
@@ -69,10 +69,6 @@ export const actions: ActionDef[] = [
   },
 
   // ---- chap menyu: vositalar (bazaga bog'liq emas) ----
-  {
-    key: 'unsellable', title: 'Sotib bo\'lmaydigan markirovkalar', description: 'Barcha bazalardan yig\'ilgan rad etilgan kodlar.',
-    icon: Ban, run: { kind: 'app', target: 'unsellable' }, short: 'Sotilmaydigan kodlar',
-  },
   {
     key: 'batchDebtor', title: 'Hamma bazalar: debitor/kreditor', description: 'Tanlangan bazalar bo\'yicha bitta xls fayl.',
     icon: FileSpreadsheet, run: { kind: 'app', target: 'batchDebtor' }, short: 'Debitor: hamma baza',

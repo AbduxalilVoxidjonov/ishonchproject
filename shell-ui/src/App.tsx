@@ -11,6 +11,7 @@ import { BasesPage } from './pages/BasesPage';
 import { HelpPage } from './pages/HelpPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { AiPage } from './pages/AiPage';
+import { UnsellablePage } from './pages/UnsellablePage';
 
 // Brauzer xotirasi faqat shu kompyuterdagi kichik qulayliklar uchun (mavzu, oxirgi bo'lim); bo'lmasa ham ishlaydi.
 const store = {
@@ -20,7 +21,7 @@ const store = {
 
 const openOneC = actions.find((a) => a.key === 'oneC')!;
 
-const isSection = (s: string | null): s is SectionId => s === 'bases' || s === 'reports' || s === 'ai' || s === 'help';
+const isSection = (s: string | null): s is SectionId => s === 'bases' || s === 'reports' || s === 'ai' || s === 'unsellable' || s === 'help';
 
 export default function App() {
   const [state, setState] = useState<ShellState | null>(null);
@@ -69,6 +70,10 @@ export default function App() {
       bridge.on('notice', (d) => {
         const n = d as { text: string; tone?: Tone };
         toast(n.text, n.tone ?? 'info');
+      }),
+      bridge.on('navigate', (d) => {
+        const s = (d as { section?: string }).section ?? null;
+        if (isSection(s)) { setSectionRaw(s); store.set('ishonch.section', s); }
       }),
       bridge.on('base.selected', (d) => setState((s) => (s ? { ...s, selectedId: (d as { id: number }).id } : s))),
     ];
@@ -170,6 +175,7 @@ export default function App() {
           {section === 'reports' && (
             <ReportsPage selected={selected} onPickBase={() => setSection('bases')} onCopy={(t) => void copy(t)} onNotify={toast} />
           )}
+          {section === 'unsellable' && <UnsellablePage onCopy={(t) => void copy(t)} onNotify={toast} />}
           {section === 'ai' && <AiPage selected={selected} onOpenSettings={() => setSection('help')} />}
           {section === 'help' && (
             <HelpPage

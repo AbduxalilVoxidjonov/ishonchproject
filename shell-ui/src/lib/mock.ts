@@ -57,6 +57,11 @@ export function createMock(): Bridge {
   const emit = (event: string, data: unknown) => handlers.get(event)?.forEach((h) => h(data));
   const notice = (text: string) => emit('notice', { text, tone: 'info' });
 
+  const reasons = ['sotilgan', 'boshqa STIR', 'topilmadi'];
+  const unsellable = [
+    ...Array.from({ length: 5 }, (_, i) => ({ code: `0104780001234${i}21Abc${i}`, firm: 'Green Market', inn: '301023857', db: 'baza04', warehouse: 'Asosiy sklad', name: 'Pivo Sarbast 0.5', product: 'Пиво Sarbast 0,5 л', reason: reasons[i % 3], time: `2026-10-0${i + 1} 1${i}:30` })),
+    ...Array.from({ length: 3 }, (_, i) => ({ code: `0104600003355${i}21Xyz${i}`, firm: 'Oltin Zargar MChJ', inn: '301015938', db: 'baza03', warehouse: 'Do\'kon', name: 'Sigaret Pall Mall', product: '', reason: reasons[(i + 1) % 3], time: `2026-09-2${i} 09:15` })),
+  ];
   const integrations = { aiConfigured: true, knowledgePath: 'C:\\Users\\buxgalter\\Obsidian\\1c', knowledgeFiles: 1856, telegramConfigured: true, telegramChatId: '-1001234567890' };
   const creds = new Map<number, { user: string; password: string | null; remember: boolean }>([[1, { user: 'Абдуллаев Ш.', password: 'x', remember: true }]]);
 
@@ -122,6 +127,12 @@ export function createMock(): Bridge {
         totals: null,
         notes: ['Hujjatlar O\'TKAZILMAGAN (qoralama): 1C da ochib, shartnoma va QQS ni tekshirib, «Провести» qiling.', 'Sinov rejimi — 1C ga hech narsa yozilmadi.'],
       };
+    },
+    'unsellable.list': () => unsellable.map((c) => ({ ...c })),
+    'unsellable.remove': (a) => {
+      const keys = new Set((a.items as { inn: string; db: string; code: string }[]).map((k) => `${k.inn}|${k.db}|${k.code}`));
+      for (let i = unsellable.length - 1; i >= 0; i--) if (keys.has(`${unsellable[i].inn}|${unsellable[i].db}|${unsellable[i].code}`)) unsellable.splice(i, 1);
+      return null;
     },
     'import.receipts': () => ({
       title: 'Soliq cheklari — kunma-kun', subtitle: '03.10.2026 — 04.10.2026 · 3 ta chek',

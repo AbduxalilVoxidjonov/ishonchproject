@@ -1,4 +1,4 @@
-import { ArrowUpRight, BarChart3, LifeBuoy, Moon, Sparkles, Sun, Users, type LucideIcon } from 'lucide-react';
+import { ArrowUpRight, Ban, BarChart3, LifeBuoy, Moon, Sparkles, Sun, Users, type LucideIcon } from 'lucide-react';
 import { tools, type ActionDef, type SectionId } from '../lib/actions';
 import { cx } from './ui';
 
@@ -50,6 +50,7 @@ export function Sidebar({
 
         <div className="mb-1 mt-5 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 max-lg:hidden">Vositalar</div>
         <div className="my-2 border-t border-slate-200 dark:border-slate-800 lg:hidden" />
+        {page('unsellable', 'Sotilmaydigan kodlar', Ban)}
         {tools.map((t) => {
           const Icon = t.icon;
           return (

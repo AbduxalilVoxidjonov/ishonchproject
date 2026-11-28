@@ -44,7 +44,6 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
     public event Action? OpenBatchDebtor;
     public event Action<BaseEntry>? OpenDebtor;
     public event Action<BaseEntry>? OpenDoverennost;
-    public event Action? OpenUnsellable;
     public event Action<BaseEntry?>? OpenMarkCheck;
     public event Action? OpenElektr;
     public event Action? OpenSolishtiruv;
@@ -65,6 +64,9 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         view.DefaultBackgroundColor = Color.FromArgb(248, 250, 252);
         Controls.Add(view);
         HandleCreated += async (_, _) => await InitAsync();
+        // Markirovka panellari yangi kod qo'shsa — sahifa ro'yxatni yangilaydi (istalgan oqimdan keladi)
+        Marking.UnsellableStore.Changed += OnUnsellableChanged;
+        Disposed += (_, _) => Marking.UnsellableStore.Changed -= OnUnsellableChanged;
     }
 
     public double Zoom => zoom;
@@ -202,6 +204,15 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
 
     // ---- MainForm uchun (eski HomeControl bilan bir xil) ----------------------------------------
 
+    void OnUnsellableChanged()
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try { BeginInvoke(() => Post("unsellable.changed", null)); } catch { /* yopilmoqda */ }
+    }
+
+    /// <summary>Interfeysda bo'limni ochadi (masalan eski saqlangan «unsellable» tabi o'rniga).</summary>
+    public void ShowSection(string section) => Post("navigate", new { section });
+
     public void Select(int id)
     {
         if (store.Bases.All(b => b.Id != id)) return;
@@ -288,7 +299,6 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
             case "soliq": OpenSoliq?.Invoke(null); break;
             case "markCheck": OpenMarkCheck?.Invoke(null); break;
             case "batchDebtor": OpenBatchDebtor?.Invoke(); break;
-            case "unsellable": OpenUnsellable?.Invoke(); break;
             case "elektr": OpenElektr?.Invoke(); break;
             case "solishtiruv": OpenSolishtiruv?.Invoke(); break;
             case "crm": OpenCrm?.Invoke(); break;
@@ -535,6 +545,17 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         foreach (var r in results)
             Log.Write($"1C ga yozish {b.Db} qator {r.Line}: {r.Status} {r.Number} {r.Message}");
         return BankDocumentWriter.ToTable(statement, results);
+    }
+
+    public IReadOnlyList<UnsellableDto> ListUnsellable() =>
+        Marking.UnsellableStore.All()
+            .Select(c => new UnsellableDto(c.Code, c.Firm, c.Inn, c.Db, c.Warehouse, c.Name, c.Product, c.Reason, c.Time.ToString("yyyy-MM-dd HH:mm")))
+            .ToList();
+
+    public void RemoveUnsellable(IReadOnlyList<UnsellableKeyDto> keys)
+    {
+        Marking.UnsellableStore.Remove(keys.Select(k => new Marking.UnsellableCode { Inn = k.Inn, Db = k.Db, Code = k.Code }));
+        Log.Write($"Sotib bo'lmaydigan kodlardan o'chirildi: {keys.Count} ta");
     }
 
     public ReportTable PreviewReceipts(byte[] file, string fileName)

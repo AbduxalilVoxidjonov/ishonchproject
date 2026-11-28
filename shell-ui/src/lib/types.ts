@@ -51,7 +51,6 @@ export type AppTarget =
   | 'soliq'
   | 'markCheck'
   | 'batchDebtor'
-  | 'unsellable'
   | 'elektr'
   | 'solishtiruv'
   | 'crm';
@@ -131,4 +130,17 @@ export interface AssistantReply {
 export interface TelegramTest {
   ok: boolean;
   message: string;
+}
+
+/** C#: Shell.UnsellableDto */
+export interface UnsellableCode {
+  code: string;
+  firm: string;
+  inn: string;
+  db: string;
+  warehouse: string;
+  name: string;
+  product: string;
+  reason: string;
+  time: string;
 }
