@@ -1,0 +1,256 @@
+using System.Globalization;
+using IshonchCore.OneC;
+using IshonchCore.Office;
+using IshonchCore.Reports;
+
+namespace IshonchCore.Checks;
+
+/// <summary>Tekshiruv darajasi: xato → ogohlantirish → ma'lumot uchun → joyida.</summary>
+public static class CheckLevel
+{
+    public const string Error = "error";
+    public const string Warn = "warn";
+    public const string Info = "info";
+    public const string Ok = "ok";
+
+    public static int Rank(string level) => level switch { Error => 0, Warn => 1, Info => 2, _ => 3 };
+}
+
+/// <summary>Bitta tekshiruv natijasi: qisqa sarlavha, tushuntirish/maslahat va (ixtiyoriy) 10 qatorgacha jadval.</summary>
+public sealed record CheckItem(string Key, string Level, string Title, string Detail,
+    IReadOnlyList<string>? Columns = null, IReadOnlyList<IReadOnlyList<string>>? Rows = null);
+
+/// <summary>Bitta baza bo'yicha tekshiruv.</summary>
+public sealed record CheckReport(DateOnly Date, string Source, string Chart, IReadOnlyList<CheckItem> Items, decimal MoneyBalance)
+{
+    public int Errors => Items.Count(i => i.Level == CheckLevel.Error);
+    public int Warnings => Items.Count(i => i.Level == CheckLevel.Warn);
+    /// <summary>Eng muhim muammo (jadval uchun) — xato bo'lmasa ogohlantirish.</summary>
+    public string TopIssue => Items.FirstOrDefault(i => i.Level is CheckLevel.Error or CheckLevel.Warn)?.Title ?? "Joyida";
+}
+
+/// <summary>
+/// Qoidalarga asoslangan raqamlar tekshiruvi (AI siz): ОСВ balansi, kassa/bankda kredit qoldiq, kunlik manfiy qoldiq,
+/// tovar/materiallarda kredit qoldiq, qarzlar jamlanishi, hisobdor shaxslar, soliqlar. Faqat o'qiydi.
+/// </summary>
+public static class BaseChecks
+{
+    const int MaxRows = 10;
+
+    public static async Task<CheckReport> RunAsync(AccountingReports reports, DateOnly date, CancellationToken ct = default)
+    {
+        var data = reports.Data;
+        var plan = await reports.PlanAsync(ct);
+        var month = new Period(new DateOnly(date.Year, date.Month, 1), date);
+        var items = new List<CheckItem>();
+
+        // Asosiy ma'lumot — olinmasa butun tekshiruv xato (ulanish/login muammosi)
+        var accounts = (await data.TurnoversAsync(month, ct)).ToList();
+
+        // 1. ОСВ balansi
+        decimal cd = accounts.Sum(a => a.CloseDr), cc = accounts.Sum(a => a.CloseCr), td = accounts.Sum(a => a.TurnDr), tc = accounts.Sum(a => a.TurnCr);
+        if (cd != cc || td != tc)
+            items.Add(new("trial_unbalanced", CheckLevel.Error, "ОСВ balanslanmagan",
+                $"Yakuniy qoldiq: Dt {M(cd)} / Kt {M(cc)} (farq {M(Math.Abs(cd - cc))}); aylanma: Dt {M(td)} / Kt {M(tc)}. " +
+                "Odatda bir tomonlama provodka yoki buzilgan hujjat. 1C da «Итоги» ni qayta hisoblang va hujjatlarni tekshiring."));
+        else
+            items.Add(new("trial_ok", CheckLevel.Ok, "ОСВ balansda", $"Dt = Kt ({M(cd)})."));
+
+        // 2. Kassa/bankda kredit qoldiq (pul manfiy)
+        var moneyCredit = accounts.Where(a => ChartPlan.Matches(a.Code, plan.Money) && a.CloseCr > a.CloseDr).ToList();
+        if (moneyCredit.Count > 0)
+            items.Add(new("money_credit", CheckLevel.Error, $"Kassa/bankda manfiy qoldiq — {moneyCredit.Count} ta hisob",
+                "Pul hisobida kredit qoldiq bo'lishi mumkin emas: chiqim kirimdan oldin kiritilgan yoki kirim yo'q.",
+                ["Hisob", "Nomi", "Qoldiq"], moneyCredit.Take(MaxRows).Select(a => R(a.Code, a.Name, M(a.CloseDr - a.CloseCr))).ToList()));
+
+        // 3. Tovar/materiallarda kredit qoldiq
+        var goodsCredit = accounts.Where(a => ChartPlan.Matches(a.Code, plan.Goods) && a.CloseCr > a.CloseDr).ToList();
+        if (goodsCredit.Count > 0)
+            items.Add(new("goods_credit", CheckLevel.Warn, $"Tovar/materiallarda kredit qoldiq — {goodsCredit.Count} ta hisob",
+                "Ombor hisobida kredit qoldiq — sotish/hisobdan chiqarish kirimdan oldin sanalangan yoki kirim hujjati yo'q.",
+                ["Hisob", "Nomi", "Qoldiq"], goodsCredit.Take(MaxRows).Select(a => R(a.Code, a.Name, M(a.CloseDr - a.CloseCr))).ToList()));
+
+        // 4. Shu oyda kun oxirida manfiy kassa/bank
+        foreach (var (key, title, prefixes) in new[] { ("cash_days", "Kassa", plan.Cash), ("bank_days", "Bank", plan.Bank) })
+        {
+            try
+            {
+                var (opening, days) = await data.DailyAsync(month, prefixes, ct);
+                var bal = opening;
+                var negative = new List<IReadOnlyList<string>>();
+                foreach (var d in days.OrderBy(d => d.Day))
+                {
+                    bal += d.In - d.Out;
+                    if (bal < 0) negative.Add(R(d.Day.ToString("dd.MM.yyyy"), M(d.In), M(d.Out), M(bal)));
+                }
+                if (negative.Count > 0)
+                    items.Add(new(key, CheckLevel.Error, $"{title}: {negative.Count} kunda kun oxiri qoldig'i manfiy",
+                        "Hujjat sanalarini tekshiring (chiqim kirimdan oldin) yoki yetishmayotgan kirimni kiriting.",
+                        ["Sana", "Kirim", "Chiqim", "Kun oxiri"], negative.Take(MaxRows).ToList()));
+            }
+            catch (ReportException e)
+            {
+                items.Add(new(key, CheckLevel.Info, $"{title} kunma-kun tekshirilmadi", e.Message));
+            }
+        }
+
+        // 5. Qarzlar: jami va bitta kontragentda jamlanish
+        try
+        {
+            var parties = (await data.PartyBalancesAsync(date, plan.Debts, ct))
+                .GroupBy(b => b.Party).Select(g => (party: g.Key.Length == 0 ? "(kontragentsiz)" : g.Key, net: g.Sum(b => b.Dr - b.Cr)))
+                .Where(p => p.net != 0).ToList();
+            var debtors = parties.Where(p => p.net > 0).OrderByDescending(p => p.net).ToList();
+            var creditors = parties.Where(p => p.net < 0).OrderBy(p => p.net).ToList();
+            decimal recv = debtors.Sum(p => p.net), pay = -creditors.Sum(p => p.net);
+            items.Add(new("debts_total", CheckLevel.Info, $"Debitorlik {M(recv)} · kreditorlik {M(pay)}",
+                $"Bizga qarzdor: {debtors.Count} ta, biz qarzdormiz: {creditors.Count} ta kontragent.",
+                ["Kontragent", "Bizga qarz"], debtors.Take(5).Select(p => R(p.party, M(p.net))).ToList()));
+            if (debtors.Count >= 3 && recv > 0 && debtors[0].net / recv >= 0.5m)
+                items.Add(new("debts_concentration", CheckLevel.Warn,
+                    $"Debitorlikning {debtors[0].net / recv:P0} qismi bitta kontragentda",
+                    $"{debtors[0].party}: {M(debtors[0].net)}. Akt sverka yuboring va to'lov muddatlarini tekshiring."));
+            var noParty = parties.Where(p => p.party == "(kontragentsiz)").ToList();
+            if (noParty.Count > 0)
+                items.Add(new("debts_no_party", CheckLevel.Warn, "Hisob-kitob hisobida kontragentsiz qoldiq",
+                    $"Qoldiq: {M(noParty.Sum(p => p.net))}. Provodkada subkonto (kontragent) to'ldirilmagan."));
+        }
+        catch (ReportException e)
+        {
+            items.Add(new("debts_total", CheckLevel.Info, "Qarzlar tekshirilmadi", e.Message));
+        }
+
+        // 6. Hisobdor shaxslar
+        var accountable = accounts.Where(a => ChartPlan.Matches(a.Code, plan.Accountable)).Sum(a => a.CloseDr - a.CloseCr);
+        if (accountable > 0)
+            items.Add(new("accountable_open", CheckLevel.Info, $"Hisobdor shaxslarda {M(accountable)}",
+                "Berilgan bo'naklar bo'yicha avans hisobotlari topshirilganini tekshiring."));
+
+        // 7. Soliqlar
+        var tax = accounts.Where(a => ChartPlan.Matches(a.Code, plan.TaxPayable)).Sum(a => a.CloseCr - a.CloseDr);
+        if (tax > 0)
+            items.Add(new("tax_payable", CheckLevel.Info, $"To'lanmagan soliqlar: {M(tax)}", "Soliq to'lov muddatlarini tekshiring."));
+        else if (tax < 0)
+            items.Add(new("tax_overpaid", CheckLevel.Info, $"Soliq ortiqcha to'langan: {M(-tax)}", "Keyingi to'lovga hisoblash yoki qaytarish so'rash mumkin."));
+
+        if (!items.Any(i => i.Level is CheckLevel.Error or CheckLevel.Warn))
+            items.Add(new("all_ok", CheckLevel.Ok, "Jiddiy muammo topilmadi", "Tekshirilgan qoidalar bo'yicha raqamlar joyida."));
+
+        var money = accounts.Where(a => ChartPlan.Matches(a.Code, plan.Money)).Sum(a => a.CloseDr - a.CloseCr);
+        return new CheckReport(date, data.Name, plan.Title,
+            items.OrderBy(i => CheckLevel.Rank(i.Level)).ToList(), money);
+    }
+
+    static string M(decimal v) => ActDocument.Money(v);
+    static IReadOnlyList<string> R(params string[] v) => v;
+
+    /// <summary>Bitta baza natijasi — Excel uchun varaq.</summary>
+    public static XlsxSheet Sheet(string firm, CheckReport r)
+    {
+        var s = new XlsxSheet(firm);
+        s.Add(true, $"Tekshiruv: {firm}");
+        s.Add(false, $"{r.Date:dd.MM.yyyy} holatiga · {r.Chart} · manba: {r.Source}");
+        s.Add(false);
+        s.Add(true, "Daraja", "Tekshiruv", "Tafsilot");
+        foreach (var i in r.Items)
+        {
+            s.Add(false, LevelText(i.Level), i.Title, i.Detail);
+            if (i.Rows is { Count: > 0 } rows)
+                foreach (var row in rows) s.Add(false, ["", "  " + string.Join(" · ", row)]);
+        }
+        s.Widths.AddRange([14, 50, 90]);
+        return s;
+    }
+
+    public static string LevelText(string level) => level switch
+    {
+        CheckLevel.Error => "Xato",
+        CheckLevel.Warn => "Ogohlantirish",
+        CheckLevel.Info => "Ma'lumot",
+        _ => "Joyida",
+    };
+}
+
+/// <summary>«Hamma firmalar» tekshiruvining bitta qatori.</summary>
+public sealed record BatchCheckRow(string Id, string Firm, string Status, int Errors, int Warnings, string TopIssue, decimal? Money, string? Error, double Seconds);
+
+public static class BatchChecks
+{
+    /// <summary>
+    /// Bazalarni navbat bilan tekshiradi: bir vaqtda <paramref name="parallel"/> ta, har biriga vaqt chegarasi.
+    /// Litsenziya band bo'lsa — oxirida ketma-ket yana bir marta urinadi.
+    /// </summary>
+    public static async Task<IReadOnlyList<BatchCheckRow>> RunAsync(
+        IReadOnlyList<(string Id, string Firm)> bases, Func<string, CancellationToken, Task<CheckReport>> check,
+        IProgress<BatchCheckRow>? progress = null, int parallel = 2, TimeSpan? perBase = null, CancellationToken ct = default)
+    {
+        var limit = perBase ?? TimeSpan.FromMinutes(5);
+        var results = new BatchCheckRow?[bases.Count];
+        using var gate = new SemaphoreSlim(Math.Max(1, parallel));
+
+        async Task<BatchCheckRow> One((string Id, string Firm) b)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(limit);
+            try
+            {
+                var r = await check(b.Id, cts.Token);
+                return new(b.Id, b.Firm, r.Errors > 0 ? CheckLevel.Error : r.Warnings > 0 ? CheckLevel.Warn : CheckLevel.Ok,
+                    r.Errors, r.Warnings, r.TopIssue, r.MoneyBalance, null, sw.Elapsed.TotalSeconds);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return new(b.Id, b.Firm, "failed", 0, 0, "", null, $"Vaqt tugadi ({limit.TotalMinutes:0} daq)", sw.Elapsed.TotalSeconds);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                return new(b.Id, b.Firm, "failed", 0, 0, "", null, e.Message, sw.Elapsed.TotalSeconds);
+            }
+        }
+
+        var tasks = bases.Select(async (b, i) =>
+        {
+            await gate.WaitAsync(ct);
+            try
+            {
+                var row = await One(b);
+                results[i] = row;
+                progress?.Report(row);
+            }
+            finally { gate.Release(); }
+        }).ToList();
+        await Task.WhenAll(tasks);
+
+        // Litsenziya band bo'lganlar — ketma-ket qayta
+        for (var i = 0; i < bases.Count; i++)
+        {
+            if (results[i] is not { Status: "failed", Error: { } err } || !err.Contains("litsenziya", StringComparison.OrdinalIgnoreCase)) continue;
+            ct.ThrowIfCancellationRequested();
+            var row = await One(bases[i]);
+            results[i] = row;
+            progress?.Report(row);
+        }
+        return results.Select(r => r!).ToList();
+    }
+
+    public static byte[] Excel(IReadOnlyList<BatchCheckRow> rows, IReadOnlyList<(string Firm, CheckReport Report)> details, DateOnly date)
+    {
+        var summary = new XlsxSheet("Hamma firmalar");
+        summary.Add(true, $"Hamma firmalar tekshiruvi — {date:dd.MM.yyyy}");
+        summary.Add(false);
+        summary.Add(true, "Firma", "Holat", "Xatolar", "Ogohlantirishlar", "Asosiy muammo", "Kassa + bank", "Izoh");
+        foreach (var r in rows.OrderBy(r => r.Status switch { "failed" => 0, CheckLevel.Error => 1, CheckLevel.Warn => 2, _ => 3 }).ThenBy(r => r.Firm, StringComparer.CurrentCulture))
+            summary.Add(false, r.Firm, StatusText(r.Status), r.Errors, r.Warnings, r.TopIssue, r.Money, r.Error ?? "");
+        summary.Widths.AddRange([40, 16, 10, 16, 50, 18, 60]);
+        return XlsxWriter.Write([summary, .. details.Select(d => BaseChecks.Sheet(d.Firm, d.Report))]);
+    }
+
+    public static string StatusText(string s) => s switch
+    {
+        "failed" => "Ulanmadi",
+        CheckLevel.Error => "Xato bor",
+        CheckLevel.Warn => "Ogohlantirish",
+        _ => "Joyida",
+    };
+}

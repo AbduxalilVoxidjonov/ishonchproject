@@ -38,6 +38,11 @@ public sealed class FallbackAccountingData(IAccountingData com, Func<IAccounting
 
     public Task<IReadOnlyList<PartyBalance>> PartyBalancesAsync(DateOnly date, IReadOnlyList<string> prefixes, CancellationToken ct) =>
         Run(d => d.PartyBalancesAsync(date, prefixes, ct));
+
+    public Task<IReadOnlyList<string>> AccountCodesAsync(CancellationToken ct) => Run(d => d.AccountCodesAsync(ct));
+
+    public Task<PartyStatement> PartyStatementAsync(Period period, IReadOnlyList<string> prefixes, string party, CancellationToken ct) =>
+        Run(d => d.PartyStatementAsync(period, prefixes, party, ct));
 }
 
 /// <summary>COM bu kompyuterda yo'q (masalan comcntr.dll ro'yxatdan o'tmagan): har so'rovda sababi bilan xato.</summary>

@@ -64,6 +64,11 @@ public sealed class BankDocumentWriter(ODataClient client)
             var set = incoming ? IncomingSet : OutgoingSet;
             var operation = incoming ? IncomingOperation : OutgoingOperation;
             var inn = incoming ? l.PayerInn : l.ReceiverInn;
+            if (BankImportPreview.ForeignInn(l, incoming, ourInn) is { } other)
+            {
+                results.Add(new WriteResult(i, "skipped", $"To'lov boshqa firmaniki (INN {other}, bu baza — {ourInn}) — yozilmadi.", null));
+                continue;
+            }
             if (inn.Length == 0 || !parties.TryGetValue(inn, out var party))
             {
                 results.Add(new WriteResult(i, "skipped", $"Kontragent (INN {inn}) 1C da yo'q — avval kontragentni yarating.", null));

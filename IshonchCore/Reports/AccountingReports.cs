@@ -12,6 +12,18 @@ public sealed class AccountingReports(IAccountingData data)
 
     public IAccountingData Data => data;
 
+    ChartPlan? plan;
+
+    /// <summary>Hisoblar rejasi uslubi (BHMS yoki rus) — bazadagi hisob kodlaridan bir marta aniqlanadi.</summary>
+    public async Task<ChartPlan> PlanAsync(CancellationToken ct = default)
+    {
+        if (plan is not null) return plan;
+        IReadOnlyList<string> codes;
+        try { codes = await data.AccountCodesAsync(ct); }
+        catch (ReportException) { codes = []; }
+        return plan = ChartPlan.Detect(codes);
+    }
+
     /// <summary>OData manbai bo'lsa — registr va hisoblar rejasi nomlari (ulanishni tekshirish uchun).</summary>
     public Task<AccountingSource> SourceAsync(CancellationToken ct = default) =>
         data is ODataAccountingData o ? o.SourceAsync(ct) : Task.FromResult(new AccountingSource("COM", "COM"));
@@ -66,7 +78,8 @@ public sealed class AccountingReports(IAccountingData data)
     public async Task<ReportTable> DailyCashAsync(Period period, bool bank, CancellationToken ct = default)
     {
         period.Validate();
-        string[] prefixes = bank ? ["51", "52"] : ["50"];
+        var chart = await PlanAsync(ct);
+        var prefixes = bank ? chart.Bank : chart.Cash;
         var (opening, days) = await data.DailyAsync(period, prefixes, ct);
 
         var list = new List<IReadOnlyDictionary<string, object?>>();
@@ -102,12 +115,12 @@ public sealed class AccountingReports(IAccountingData data)
 
     // ---- debitor / kreditor -------------------------------------------------------------------
 
-    /// <summary>Hisob-kitob hisoblari (Debitor/kreditor bo'limidagi kabi: 4010, 4310, 6010, 6310).</summary>
-    public static readonly string[] DebtAccounts = ["4010", "4310", "6010", "6310"];
-
-    /// <summary>Kontragentlar bo'yicha qarzlar sanaga: ular bizga (Dt) va biz ularga (Kt), sof qoldiq.</summary>
+    /// <summary>Kontragentlar bo'yicha qarzlar sanaga: ular bizga (Dt) va biz ularga (Kt), sof qoldiq.
+    /// Hisoblar rejaga qarab: BHMS — 4010, 4310, 6010, 6310; rus uslubi — 60, 62, 76.</summary>
     public async Task<ReportTable> DebtsAsync(DateOnly date, CancellationToken ct = default)
     {
+        var chart = await PlanAsync(ct);
+        var DebtAccounts = chart.Debts;
         var balances = await data.PartyBalancesAsync(date, DebtAccounts, ct);
         var list = balances
             .GroupBy(b => b.Party)
@@ -131,6 +144,43 @@ public sealed class AccountingReports(IAccountingData data)
             new("dr", "Bizga qarz (Dt)", ColumnKind.Money), new("cr", "Bizning qarz (Kt)", ColumnKind.Money), new("net", "Sof", ColumnKind.Money),
         ], list,
         new Dictionary<string, object?> { ["party"] = $"Jami: {list.Count} ta kontragent", ["accounts"] = "", ["dr"] = dt, ["cr"] = kt, ["net"] = dt - kt },
-        ["Sof > 0 — kontragent bizga qarz; sof < 0 — biz kontragentga qarzmiz.", $"Manba: {data.Name}."]);
+        ["Sof > 0 — kontragent bizga qarz; sof < 0 — biz kontragentga qarzmiz.", $"Hisoblar rejasi: {chart.Title}.", $"Manba: {data.Name}."]);
+    }
+
+    // ---- akt sverka ---------------------------------------------------------------------------
+
+    /// <summary>Bitta kontragent bilan hisob-kitob (akt sverka uchun ma'lumot): hisob-kitob hisoblari bo'yicha.</summary>
+    public async Task<PartyStatement> StatementAsync(Period period, string party, CancellationToken ct = default)
+    {
+        period.Validate();
+        if (string.IsNullOrWhiteSpace(party)) throw new ReportException("Kontragent tanlanmagan.");
+        var chart = await PlanAsync(ct);
+        return await data.PartyStatementAsync(period, chart.Debts, party.Trim(), ct);
+    }
+
+    /// <summary>Akt sverka jadvali (ekranda ko'rish uchun; Word/Excel — <see cref="IshonchCore.Office.ActDocument"/>).</summary>
+    public async Task<ReportTable> ActAsync(Period period, string party, CancellationToken ct = default)
+    {
+        var st = await StatementAsync(period, party, ct);
+        var rows = new List<IReadOnlyDictionary<string, object?>>
+        {
+            new Dictionary<string, object?> { ["date"] = period.From.ToString("yyyy-MM-dd"), ["doc"] = "Boshlang'ich qoldiq", ["account"] = "",
+                ["dr"] = st.Opening > 0 ? st.Opening : 0m, ["cr"] = st.Opening < 0 ? -st.Opening : 0m, [ReportTable.ToneKey] = "muted" },
+        };
+        rows.AddRange(st.Lines.Select(l => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?>
+        {
+            ["date"] = l.Date.ToString("yyyy-MM-dd"), ["doc"] = l.Document, ["account"] = l.Account, ["dr"] = l.Dr, ["cr"] = l.Cr,
+        }));
+        var totals = new Dictionary<string, object?> { ["date"] = "", ["doc"] = "Davr aylanmasi", ["account"] = "", ["dr"] = st.TurnDr, ["cr"] = st.TurnCr };
+        return new ReportTable($"Akt sverka: {st.Party}", period.ToString(),
+        [
+            new("date", "Sana", ColumnKind.Date), new("doc", "Hujjat"), new("account", "Hisob"),
+            new("dr", "Debet", ColumnKind.Money), new("cr", "Kredit", ColumnKind.Money),
+        ], rows, totals,
+        [
+            IshonchCore.Office.ActDocument.ResultSentence(st, period.To, "Biz"),
+            $"Harakatlar: {st.Lines.Count} ta. Hisoblar: {string.Join(", ", (await PlanAsync(ct)).Debts)}.",
+            $"Manba: {data.Name}.",
+        ]);
     }
 }

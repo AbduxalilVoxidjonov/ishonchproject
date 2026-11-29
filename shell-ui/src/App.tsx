@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import { bridge, getState } from './lib/bridge';
-import { actions, type ActionDef, type SectionId } from './lib/actions';
+import { actions, sectionIds, type ActionDef, type SectionId } from './lib/actions';
 import type { BaseInfo, ColumnFilter, HelpAction, ShellState, UpdateStatus } from './lib/types';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
@@ -12,6 +12,8 @@ import { HelpPage } from './pages/HelpPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { AiPage } from './pages/AiPage';
 import { UnsellablePage } from './pages/UnsellablePage';
+import { ChecksPage } from './pages/ChecksPage';
+import { JournalPage } from './pages/JournalPage';
 
 // Brauzer xotirasi faqat shu kompyuterdagi kichik qulayliklar uchun (mavzu, oxirgi bo'lim); bo'lmasa ham ishlaydi.
 const store = {
@@ -21,7 +23,7 @@ const store = {
 
 const openOneC = actions.find((a) => a.key === 'oneC')!;
 
-const isSection = (s: string | null): s is SectionId => s === 'bases' || s === 'reports' || s === 'ai' || s === 'unsellable' || s === 'help';
+const isSection = (s: string | null): s is SectionId => sectionIds.includes(s as SectionId);
 
 export default function App() {
   const [state, setState] = useState<ShellState | null>(null);
@@ -176,6 +178,9 @@ export default function App() {
             <ReportsPage selected={selected} onPickBase={() => setSection('bases')} onCopy={(t) => void copy(t)} onNotify={toast} />
           )}
           {section === 'unsellable' && <UnsellablePage onCopy={(t) => void copy(t)} onNotify={toast} />}
+          {/* Hamma firmalar tekshiruvi ham joyida qoladi — uzoq jarayon boshqa bo'limga o'tganda ham ko'rinib tursin */}
+          <div className={section === 'checks' ? 'h-full' : 'hidden'}><ChecksPage onNotify={toast} /></div>
+          {section === 'journal' && <JournalPage />}
           {/* AI sahifasi doim joyida (yashiriladi): boshqa bo'limga o'tib qaytganda suhbat saqlanadi */}
           <div className={section === 'ai' ? 'h-full' : 'hidden'}>
             <AiPage active={section === 'ai'} selected={selected} onOpenSettings={() => setSection('help')} />

@@ -146,6 +146,41 @@ public static class ComPlatform
         return $"1C {newest.Version} ({(newest.Is64 ? "64" : "32")}-bit) o'rnatilgan.{others} {registered}.";
     }
 
+    static string WorkersRoot => Path.Combine(Path.GetDirectoryName(Paths.Updates)!, "comworker");
+
+    /// <summary>
+    /// Bizning papkadan ishga tushgan, lekin egasiz qolgan IshonchComWorker jarayonlarini to'xtatadi (faqat shu foydalanuvchiniki,
+    /// shu Ishonch ishga tushishidan oldin boshlangan — ya'ni oldingi sessiyadan qolgan) va eski versiyalar papkalarini o'chiradi.
+    /// </summary>
+    public static void CleanupWorkers()
+    {
+        var root = Path.GetFullPath(WorkersRoot);
+        var current = Path.Combine(root, AppInfo.Text);
+        DateTime ourStart;
+        using (var me = Process.GetCurrentProcess()) ourStart = me.StartTime;
+        foreach (var p in Process.GetProcessesByName("IshonchComWorker"))
+        {
+            try
+            {
+                var file = p.MainModule?.FileName;
+                if (file is null || !Path.GetFullPath(file).StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;
+                // Bu Ishonch ishga tushgandan keyin boshlangan worker — bizniki
+                if (p.StartTime >= ourStart) continue;
+                p.Kill(entireProcessTree: true);
+                Log.Write("Eski COM worker to'xtatildi: " + file);
+            }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException) { }
+            finally { p.Dispose(); }
+        }
+        if (!Directory.Exists(root)) return;
+        foreach (var dir in Directory.EnumerateDirectories(root))
+        {
+            if (string.Equals(Path.GetFullPath(dir), current, StringComparison.OrdinalIgnoreCase)) continue;
+            try { Directory.Delete(dir, recursive: true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* band — keyingi safar */ }
+        }
+    }
+
     /// <summary>Exe ichidagi workerni %LOCALAPPDATA%\Ishonch\comworker\&lt;versiya&gt;\ ga chiqaradi (bor bo'lsa — o'zi).</summary>
     public static string WorkerPath(bool is64)
     {

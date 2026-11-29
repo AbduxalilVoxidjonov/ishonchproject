@@ -130,6 +130,17 @@ public sealed class BankImportPreview(ODataClient client)
     internal static bool IsIncoming(BankStatement st, BankLine l, string ourInn) =>
         st.Accounts.Count > 0 ? st.Accounts.Contains(l.ReceiverAccount) : ourInn.Length > 0 && l.ReceiverInn == ourInn;
 
+    /// <summary>
+    /// To'lovdagi «bizning tomon» INN i bazadagi firma INN idan farq qilsa — o'sha INN (fayl boshqa firmaniki bo'lishi mumkin);
+    /// farq yo'q yoki aniqlab bo'lmasa — null.
+    /// </summary>
+    internal static string? ForeignInn(BankLine l, bool incoming, string ourInn)
+    {
+        var mine = (incoming ? l.ReceiverInn : l.PayerInn).Trim();
+        var our = (ourInn ?? "").Trim();
+        return mine.Length > 0 && our.Length > 0 && mine != our ? mine : null;
+    }
+
     /// <summary>To'lovdagi o'z hisobimiz: kirimda — qabul qiluvchi hisobi, chiqimda — to'lovchi hisobi.</summary>
     internal static string OurAccount(BankStatement st, BankLine l, bool incoming)
     {
@@ -141,7 +152,8 @@ public sealed class BankImportPreview(ODataClient client)
     {
         var parties = await PartiesByInnAsync(ct);
         var rows = new List<IReadOnlyDictionary<string, object?>>();
-        int incoming = 0, outgoing = 0, missing = 0;
+        int incoming = 0, outgoing = 0, missing = 0, foreign = 0;
+        var foreignInns = new HashSet<string>();
         decimal sumIn = 0, sumOut = 0;
         for (var index = 0; index < st.Lines.Count; index++)
         {
@@ -149,26 +161,33 @@ public sealed class BankImportPreview(ODataClient client)
             var isIn = IsIncoming(st, l, ourInn);
             var (inn, name) = isIn ? (l.PayerInn, l.PayerName) : (l.ReceiverInn, l.ReceiverName);
             var found = inn.Length > 0 && parties.TryGetValue(inn, out var p) ? p.Name : null;
+            var other = ForeignInn(l, isIn, ourInn);
+            if (other is not null) { foreign++; foreignInns.Add(other); }
             if (found is null) missing++;
             if (isIn) { incoming++; sumIn += l.Amount; } else { outgoing++; sumOut += l.Amount; }
             var row = new Dictionary<string, object?>
             {
                 ["date"] = l.Date?.ToString("yyyy-MM-dd") ?? "", ["number"] = l.Number, ["dir"] = isIn ? "Kirim" : "Chiqim",
                 ["in"] = isIn ? l.Amount : 0m, ["out"] = isIn ? 0m : l.Amount,
-                ["party"] = found ?? name, ["inn"] = inn, ["match"] = found is null ? "Yo'q — yangi kontragent" : "Topildi",
+                ["party"] = found ?? name, ["inn"] = inn,
+                ["match"] = other is not null ? $"Boshqa firma (INN {other})" : found is null ? "Yo'q — yangi kontragent" : "Topildi",
                 ["purpose"] = l.Purpose,
                 ["_line"] = index,
-                ["_ready"] = found is not null,
+                ["_ready"] = found is not null && other is null,
             };
-            if (found is null) row[ReportTable.ToneKey] = "warn";
+            if (found is null || other is not null) row[ReportTable.ToneKey] = "warn";
             rows.Add(row);
         }
-        var notes = new List<string>
+        var notes = new List<string>();
+        if (foreign > 0)
+            notes.Add($"DIQQAT: {foreign} ta to'lovda bizning tomon INN i ({string.Join(", ", foreignInns)}) bu bazaning firmasi INN idan ({ourInn}) farq qiladi — " +
+                      "ko'chirma boshqa firmaniki bo'lishi mumkin. Bunday to'lovlar 1C ga yozilmaydi.");
+        notes.AddRange(new[]
         {
             $"{st.Lines.Count} ta to'lov: {incoming} kirim, {outgoing} chiqim. Kodlash: {st.Encoding}.",
             missing > 0 ? $"{missing} ta to'lovning kontragenti 1C da INN bo'yicha topilmadi (sariq qatorlar)." : "Barcha kontragentlar 1C da topildi.",
             "Bu oldindan ko'rish: 1C ga hali hech narsa yozilmadi. «1C da qoralama yaratish» — kontragenti topilganlar uchun o'tkazilmagan hujjatlar.",
-        };
+        });
         if (st.Account.Length == 0) notes.Add("Faylda hisob raqami (РасчСчет) yo'q — yo'nalish firma INN i bo'yicha aniqlandi.");
         return new ReportTable("Bank ko'chirmasi — import oldidan",
             $"{(st.Accounts.Count > 1 ? "Hisoblar " + string.Join(", ", st.Accounts) : "Hisob " + st.Account)} · {st.From:dd.MM.yyyy} — {st.To:dd.MM.yyyy}",

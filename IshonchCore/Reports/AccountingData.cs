@@ -13,6 +13,17 @@ public sealed record DayTurnover(DateOnly Day, decimal In, decimal Out);
 /// <summary>Kontragent bo'yicha bitta hisobdagi qoldiq.</summary>
 public sealed record PartyBalance(string Party, string Account, decimal Dr, decimal Cr);
 
+/// <summary>Akt sverka qatori: sana, hujjat (taqdimoti), hisob, Dt/Kt aylanma.</summary>
+public sealed record StatementLine(DateTime Date, string Document, string Account, decimal Dr, decimal Cr);
+
+/// <summary>Bitta kontragent bo'yicha davr: boshlang'ich qoldiq (Dt − Kt), harakatlar va oxirgi qoldiq.</summary>
+public sealed record PartyStatement(string Party, decimal Opening, IReadOnlyList<StatementLine> Lines)
+{
+    public decimal TurnDr => Lines.Sum(l => l.Dr);
+    public decimal TurnCr => Lines.Sum(l => l.Cr);
+    public decimal Closing => Opening + TurnDr - TurnCr;
+}
+
 /// <summary>
 /// Buxgalteriya ma'lumotlari manbai — 1C ga qanday ulanishdan qat'i nazar (OData yoki COM). Hisobot jadvallarini
 /// <see cref="AccountingReports"/> quradi, shuning uchun ikkala manbada natija bir xil ko'rinishda chiqadi.
@@ -30,6 +41,12 @@ public interface IAccountingData
 
     /// <summary>Kodlari shu prefikslar bilan boshlanadigan hisoblar bo'yicha kontragentlar qoldig'i (kun oxiriga).</summary>
     Task<IReadOnlyList<PartyBalance>> PartyBalancesAsync(DateOnly date, IReadOnlyList<string> prefixes, CancellationToken ct);
+
+    /// <summary>Bazadagi hisob kodlari (hisoblar rejasi uslubini aniqlash uchun).</summary>
+    Task<IReadOnlyList<string>> AccountCodesAsync(CancellationToken ct);
+
+    /// <summary>Bitta kontragent (nomi bo'yicha) uchun shu hisoblardagi harakatlar — akt sverka uchun.</summary>
+    Task<PartyStatement> PartyStatementAsync(Period period, IReadOnlyList<string> prefixes, string party, CancellationToken ct);
 }
 
 /// <summary>Bazadagi buxgalteriya registri va hisoblar rejasi (OData nomlari).</summary>
@@ -136,6 +153,42 @@ public sealed class ODataAccountingData(ODataClient client) : IAccountingData
             return new PartyBalance(party.Length == 0 ? "" : names.TryGetValue(party, out var n) ? n : party,
                 accs[r.Get("Account_Key")].Code, Money(r, "BalanceDr"), Money(r, "BalanceCr"));
         }).ToList();
+    }
+
+    public async Task<IReadOnlyList<string>> AccountCodesAsync(CancellationToken ct) =>
+        (await AccountsAsync(ct)).Values.Select(a => a.Code).ToList();
+
+    /// <summary>
+    /// OData da hujjat (registrator) kesimi standart virtual jadvalda yo'q — harakatlar kunlik aylanma sifatida beriladi.
+    /// Hujjatlar bo'yicha batafsil akt uchun COM rejimi kerak.
+    /// </summary>
+    public async Task<PartyStatement> PartyStatementAsync(Period period, IReadOnlyList<string> prefixes, string party, CancellationToken ct)
+    {
+        var src = await SourceAsync(ct);
+        var accs = await AccountsAsync(ct);
+        var keys = await KeysAsync(prefixes, ct);
+        var partyKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var name = party.Replace("'", "''");
+            foreach (var r in await client.QueryAsync("Catalog_Контрагенты", filter: $"Description eq '{name}'", select: "Ref_Key", ct: ct))
+                partyKeys.Add(r.Get("Ref_Key"));
+        }
+        catch (OneCException) { /* ma'lumotnoma nashr qilinmagan */ }
+        if (partyKeys.Count == 0) throw new ReportException($"Kontragent «{party}» 1C da (Catalog_Контрагенты) topilmadi.");
+
+        bool Mine(ODataRow r) => keys.Contains(r.Get("Account_Key")) && partyKeys.Contains(r.Get("ExtDimension1"));
+        var totals = await client.QueryPathAsync($"{src.Register}/BalanceAndTurnovers(StartPeriod={Start(period.From)},EndPeriod={End(period.To)})", ct: ct);
+        var opening = totals.Where(Mine).Sum(r => Money(r, "OpeningBalanceDr") - Money(r, "OpeningBalanceCr"));
+        var rows = await client.QueryPathAsync($"{src.Register}/BalanceAndTurnovers(StartPeriod={Start(period.From)},EndPeriod={End(period.To)},Periodicity='Day')", ct: ct);
+        var lines = rows.Where(Mine)
+            .Select(r => (ok: TryDate(r, "Period", out var d), day: d, acc: accs[r.Get("Account_Key")].Code, dr: Money(r, "TurnoverDr"), cr: Money(r, "TurnoverCr")))
+            .Where(x => x.ok && (x.dr != 0 || x.cr != 0))
+            .GroupBy(x => (x.day, x.acc))
+            .OrderBy(g => g.Key.day).ThenBy(g => g.Key.acc, StringComparer.Ordinal)
+            .Select(g => new StatementLine(g.Key.day.ToDateTime(TimeOnly.MinValue), "Kunlik aylanma (OData)", g.Key.acc, g.Sum(x => x.dr), g.Sum(x => x.cr)))
+            .ToList();
+        return new PartyStatement(party, opening, lines);
     }
 
     async Task<HashSet<string>> KeysAsync(IReadOnlyList<string> prefixes, CancellationToken ct)

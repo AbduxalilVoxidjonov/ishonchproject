@@ -117,6 +117,74 @@ export interface Integrations {
   knowledgeFiles: number;
   telegramConfigured: boolean;
   telegramChatId: string;
+  /** «1C ga yozishga ruxsat» — o'chiq bo'lsa 1C ga hech narsa yozilmaydi. */
+  allowWrite: boolean;
+}
+
+/** C#: ShellProtocol.DocFormats */
+export type DocFormat = 'docx' | 'xlsx';
+
+export type CheckLevel = 'error' | 'warn' | 'info' | 'ok';
+
+/** C#: IshonchCore.Checks.CheckItem */
+export interface CheckItem {
+  key: string;
+  level: CheckLevel;
+  title: string;
+  detail: string;
+  columns: string[] | null;
+  rows: string[][] | null;
+}
+
+/** C#: IshonchCore.Checks.CheckReport */
+export interface CheckReport {
+  date: string;
+  source: string;
+  chart: string;
+  items: CheckItem[];
+  moneyBalance: number;
+  errors: number;
+  warnings: number;
+  topIssue: string;
+}
+
+/** C#: IshonchCore.Checks.BatchCheckRow — status: error | warn | ok | failed */
+export interface BatchCheckRow {
+  id: string;
+  firm: string;
+  status: 'error' | 'warn' | 'ok' | 'failed';
+  errors: number;
+  warnings: number;
+  topIssue: string;
+  money: number | null;
+  error: string | null;
+  seconds: number;
+}
+
+/** C#: Shell.BatchInfoDto */
+export interface BatchInfo {
+  total: number;
+  ready: number;
+  running: boolean;
+  lastDate: string | null;
+  lastRows: BatchCheckRow[];
+}
+
+/** C#: Shell.SavedFileDto */
+export interface SavedFile {
+  path: string;
+  name: string;
+  sentToTelegram: boolean;
+}
+
+/** C#: IshonchCore.Audit.JournalEntry */
+export interface JournalEntry {
+  time: string;
+  kind: string;
+  base: string;
+  title: string;
+  status: string;
+  detail: string;
 }
 
 /** C#: IshonchCore.Ai.AssistantToolCall */

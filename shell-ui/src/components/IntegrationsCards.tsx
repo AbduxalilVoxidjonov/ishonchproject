@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, KeyRound, Loader2, Send, Sparkles } from 'lucide-react';
+import { BookOpen, KeyRound, Loader2, PenLine, Send, Sparkles } from 'lucide-react';
 import { bridge } from '../lib/bridge';
 import type { Integrations, TelegramTest } from '../lib/types';
 import { Button, Card, cx } from './ui';
@@ -53,8 +53,28 @@ export function IntegrationsCards() {
     } else setTgStatus({ tone: 'ok', text: 'Saqlandi.' });
   }, setTgStatus);
 
+  const [writeStatus, setWriteStatus] = useState<Status>(null);
+  const setWrite = (allow: boolean) => run('write', async () => {
+    setInfo(await bridge.call<Integrations>('write.set', { allow }));
+    setWriteStatus({ tone: 'ok', text: allow ? 'Yoqildi: bank importidan qoralama hujjatlar yaratish mumkin.' : 'O\'chirildi: 1C ga hech narsa yozilmaydi.' });
+  }, setWriteStatus);
+
   return (
     <>
+      <Card className="p-5">
+        <h2 className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white"><PenLine className="h-4 w-4 text-amber-500" /> 1C ga yozish</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          O'chiq bo'lsa dastur 1C ni faqat o'qiydi (hisobotlar, tekshiruv, akt sverka). Yoqilsa — bank importidan o'tkazilmagan (qoralama) hujjatlar
+          yaratish mumkin; har yozuvdan oldin tasdiq so'raladi va «Tarix» ga yoziladi.
+        </p>
+        <label className="mt-3 flex items-center gap-3 text-sm text-slate-700 dark:text-slate-200">
+          <input type="checkbox" checked={!!info?.allowWrite} disabled={!info || busy !== null} onChange={(e) => void setWrite(e.target.checked)}
+            className="h-4 w-4 accent-brand-600" />
+          1C ga yozishga ruxsat (shu kompyuterda)
+        </label>
+        <StatusLine s={writeStatus} />
+      </Card>
+
       <Card className="p-5">
         <h2 className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white"><Sparkles className="h-4 w-4 text-brand-600" /> AI yordamchi</h2>
         <p className="mt-1 text-sm text-slate-500">Claude (Anthropic) API kaliti va bilimlar bazasi. Kalit shu Windows foydalanuvchisiga shifrlangan holda saqlanadi.</p>

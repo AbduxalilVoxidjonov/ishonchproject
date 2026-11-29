@@ -133,6 +133,8 @@ public sealed class Settings
 
     /// <summary>1C OData ulanishi (hisobotlar uchun) — har baza (ProfileKey) uchun login va DPAPI bilan shifrlangan parol.</summary>
     public Dictionary<string, OneCPrefs> OneCByBase { get; set; } = new();
+    /// <summary>«1C ga yozishga ruxsat» (bank importidan hujjat yaratish va h.k.). Odatiy — o'chiq.</summary>
+    public bool AllowWrite { get; set; }
 
     /// <summary>Har baza o'z E-POS Communicator i va fiskal moduli bilan ishlaydi (bir bazaning cheki boshqasinikiga ketmasin).</summary>
     public Dictionary<string, EposPrefs> EposByBase { get; set; } = new();

@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using IshonchCore.Ai;
+using IshonchCore.Audit;
+using IshonchCore.Checks;
 using IshonchCore.Reports;
 using IshonchDesktop.Models;
 
@@ -30,7 +32,14 @@ public sealed record OneCInfoDto(string ODataUrl, string User, bool HasPassword,
 public sealed record OneCTestDto(bool Ok, string Message, int Objects);
 
 /// <summary>Integratsiyalar holati: kalit va tokenlarning o'zi hech qachon sahifaga yuborilmaydi.</summary>
-public sealed record IntegrationsDto(bool AiConfigured, string KnowledgePath, int KnowledgeFiles, bool TelegramConfigured, string TelegramChatId);
+public sealed record IntegrationsDto(bool AiConfigured, string KnowledgePath, int KnowledgeFiles, bool TelegramConfigured, string TelegramChatId,
+    bool AllowWrite);
+
+/// <summary>«Hamma firmalar» tekshiruvi: nechta baza bor, nechtasida 1C login saqlangan, oxirgi natija.</summary>
+public sealed record BatchInfoDto(int Total, int Ready, bool Running, string? LastDate, IReadOnlyList<BatchCheckRow> LastRows);
+
+/// <summary>Saqlangan fayl (Hujjatlar\Ishonch\…): papka avtomatik ochiladi.</summary>
+public sealed record SavedFileDto(string Path, string Name, bool SentToTelegram);
 
 public sealed record TelegramTestDto(bool Ok, string Message);
 
@@ -83,9 +92,26 @@ public interface IShellActions
     /// <summary>Tanlangan to'lovlar uchun 1C da qoralama (o'tkazilmagan) hujjatlar — foydalanuvchi tasdiqlagandan keyin.</summary>
     Task<ReportTable> CreateBankDocumentsAsync(BaseEntry b, byte[] file, IReadOnlyList<int> lines, CancellationToken ct);
     /// <summary>my.soliq.uz cheklari fayli → kunma-kun yig'indi (1C ga tegmaydi).</summary>
-    ReportTable PreviewReceipts(byte[] file, string fileName);
+    ReportTable PreviewReceipts(byte[] file, string fileName, string ourInn);
     IReadOnlyList<UnsellableDto> ListUnsellable();
     void RemoveUnsellable(IReadOnlyList<UnsellableKeyDto> keys);
+
+    /// <summary>Bitta baza tekshiruvi (qoidalar bo'yicha, faqat o'qiydi).</summary>
+    Task<CheckReport> RunChecksAsync(BaseEntry b, DateOnly date, CancellationToken ct);
+    BatchInfoDto GetBatchInfo();
+    /// <summary>1C login saqlangan barcha bazalar tekshiruvi; jarayon «checks.progress» hodisalari bilan.</summary>
+    Task<IReadOnlyList<BatchCheckRow>> RunBatchChecksAsync(DateOnly date, CancellationToken ct);
+    void CancelBatchChecks();
+    /// <summary>Oxirgi «hamma firmalar» natijasi Excel ga.</summary>
+    SavedFileDto ExportBatchChecks();
+    /// <summary>Akt sverka uchun kontragentlar (qarzi bor yoki bo'lganlar).</summary>
+    Task<IReadOnlyList<string>> ActPartiesAsync(BaseEntry b, DateOnly date, CancellationToken ct);
+    Task<ReportTable> ActAsync(BaseEntry b, Period period, string party, CancellationToken ct);
+    /// <summary>format — "docx" yoki "xlsx"; telegram — saqlangach Telegramga ham yuborish.</summary>
+    Task<SavedFileDto> SaveActAsync(BaseEntry b, Period period, string party, string format, bool telegram, CancellationToken ct);
+    IReadOnlyList<JournalEntry> Journal(int limit);
+    /// <summary>«1C ga yozishga ruxsat» — o'chiq bo'lsa 1C ga hech qanday yozuv bajarilmaydi.</summary>
+    void SetAllowWrite(bool allow);
 }
 
 public static class ShellProtocol
@@ -116,6 +142,9 @@ public static class ShellProtocol
     public const int MaxLoginLength = 200;
     public const int MaxQuestionLength = 8_000;
     public const int MaxPathLength = 400;
+    public const int MaxPartyLength = 300;
+
+    public static readonly IReadOnlySet<string> DocFormats = new HashSet<string>(StringComparer.Ordinal) { "docx", "xlsx" };
 
     static readonly Regex ConversationId = new("^[a-z0-9-]{1,40}$", RegexOptions.CultureInvariant);
 
@@ -329,7 +358,9 @@ public static class ShellProtocol
             {
                 var name = Str(args, "fileName");
                 if (name.Length is 0 or > 200) throw new ShellException("Fayl nomi noto'g'ri.");
-                return a.PreviewReceipts(File(args), name);
+                var inn = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("id", out var rid) && rid.ValueKind == JsonValueKind.Number
+                    ? Base(args, a).Inn : "";
+                return a.PreviewReceipts(File(args), name, inn);
             }
             case "import.bankCreate":
             {
@@ -347,6 +378,36 @@ public static class ShellProtocol
                 if (lines.Count > IshonchCore.Import.BankDocumentWriter.MaxLines) throw new ShellException("Bir martada ko'pi bilan 500 ta hujjat.");
                 return await a.CreateBankDocumentsAsync(b, file, lines.Distinct().ToList(), ct);
             }
+            case "checks.run":
+                return await a.RunChecksAsync(Base(args, a), Date(args, "date"), ct);
+            case "checks.batchInfo":
+                return a.GetBatchInfo();
+            case "checks.batch":
+                return await a.RunBatchChecksAsync(Date(args, "date"), ct);
+            case "checks.cancel":
+                a.CancelBatchChecks();
+                return null;
+            case "checks.export":
+                return a.ExportBatchChecks();
+            case "act.parties":
+                return await a.ActPartiesAsync(Base(args, a), Date(args, "date"), ct);
+            case "act.run":
+            case "act.save":
+            {
+                var b = Base(args, a);
+                var period = new Period(Date(args, "from"), Date(args, "to"));
+                period.Validate();
+                var party = Str(args, "party").Trim();
+                if (party.Length == 0) throw new ShellException("Kontragent tanlanmagan.");
+                if (party.Length > MaxPartyLength) throw new ShellException("Kontragent nomi juda uzun.");
+                if (method == "act.run") return await a.ActAsync(b, period, party, ct);
+                return await a.SaveActAsync(b, period, party, OneOf(args, "format", DocFormats), Bool(args, "telegram"), ct);
+            }
+            case "journal.list":
+                return a.Journal(200);
+            case "write.set":
+                a.SetAllowWrite(Bool(args, "allow"));
+                return a.GetIntegrations();
             default:
                 throw new ShellException($"Noma'lum buyruq: {method}");
         }

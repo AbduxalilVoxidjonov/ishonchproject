@@ -6,7 +6,9 @@ import {
 import type { AppTarget, BaseAction } from './types';
 
 /** Interfeysdagi sahifalar: bazalar, hisobotlar va yordam. Qolgan hamma narsa — amal (tab yoki panel ochadi). */
-export type SectionId = 'bases' | 'reports' | 'ai' | 'unsellable' | 'help';
+export type SectionId = 'bases' | 'reports' | 'checks' | 'ai' | 'unsellable' | 'journal' | 'help';
+
+export const sectionIds: SectionId[] = ['bases', 'reports', 'checks', 'ai', 'unsellable', 'journal', 'help'];
 
 /** O'ng paneldagi guruh (tanlangan baza bilan ishlaydigan amallar). */
 export type GroupId = 'main' | 'sales' | 'accounting';

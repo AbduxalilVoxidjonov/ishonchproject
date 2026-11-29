@@ -5,6 +5,9 @@ using System.Text;
 using Anthropic;
 using Anthropic.Exceptions;
 using IshonchCore.Ai;
+using IshonchCore.Audit;
+using IshonchCore.Checks;
+using IshonchCore.Office;
 using IshonchCore.Import;
 using IshonchCore.Knowledge;
 using IshonchCore.OneC;
@@ -68,7 +71,20 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         HandleCreated += async (_, _) => await InitAsync();
         // Markirovka panellari yangi kod qo'shsa — sahifa ro'yxatni yangilaydi (istalgan oqimdan keladi)
         Marking.UnsellableStore.Changed += OnUnsellableChanged;
-        Disposed += (_, _) => Marking.UnsellableStore.Changed -= OnUnsellableChanged;
+        Disposed += (_, _) =>
+        {
+            Marking.UnsellableStore.Changed -= OnUnsellableChanged;
+            batchCts?.Cancel();
+            // 1C ulanishlari (COM worker jarayonlari) dastur bilan birga yopiladi
+            foreach (var c in clients.Values) c.Dispose();
+            clients.Clear();
+        };
+        // Oldingi ishga tushirishdan qolib ketgan worker lar (dastur yiqilgan bo'lsa) va eski versiya papkalari
+        _ = Task.Run(() =>
+        {
+            try { ComPlatform.CleanupWorkers(); }
+            catch (Exception e) { Log.Error("COM worker tozalash", e); }
+        });
     }
 
     public double Zoom => zoom;
@@ -534,7 +550,8 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         settings.KnowledgePath,
         knowledgeLoadedFrom == settings.KnowledgePath ? knowledge?.FileCount ?? 0 : 0,
         Unprotect(settings.TelegramTokenProtected, TgEntropy) is not null,
-        settings.TelegramChatId);
+        settings.TelegramChatId,
+        settings.AllowWrite);
 
     public async Task SaveAiAsync(string? apiKey, string? knowledgePath, CancellationToken ct)
     {
@@ -671,6 +688,7 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         using var tg = Telegram();
         var chat = ChatId();
         await tg.SendTextAsync(chat, title.Length > 0 ? title + "\n\n" + text : text, ct);
+        journal.Append("telegram", "", "Telegramga yuborildi: " + (title.Length > 0 ? title : "xabar"), "done");
         if (tsv is { Length: > 0 })
         {
             var name = (title.Length > 0 ? title : "hisobot") + $" {DateTime.Now:yyyy-MM-dd HHmm}.csv";
@@ -689,10 +707,15 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
 
     public async Task<ReportTable> CreateBankDocumentsAsync(BaseEntry b, byte[] file, IReadOnlyList<int> lines, CancellationToken ct)
     {
+        if (!settings.AllowWrite)
+            throw new ShellException("1C ga yozish o'chirilgan. Yordam → Sozlamalar → «1C ga yozishga ruxsat» ni yoqing.");
         var statement = BankStatementParser.Parse(file);
         var results = await new BankDocumentWriter(Connect(b).Client).CreateDraftsAsync(statement, lines, b.Inn, ct);
         foreach (var r in results)
+        {
             Log.Write($"1C ga yozish {b.Db} qator {r.Line}: {r.Status} {r.Number} {r.Message}");
+            journal.Append("1c.write", BaseName(b), $"Bank to'lovi #{r.Line + 1} → qoralama {r.Number}", r.Status, r.Message ?? "");
+        }
         return BankDocumentWriter.ToTable(statement, results);
     }
 
@@ -707,11 +730,11 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         Log.Write($"Sotib bo'lmaydigan kodlardan o'chirildi: {keys.Count} ta");
     }
 
-    public ReportTable PreviewReceipts(byte[] file, string fileName)
+    public ReportTable PreviewReceipts(byte[] file, string fileName, string ourInn)
     {
         var receipts = SoliqReceiptsParser.Parse(file, fileName);
         Log.Write($"Soliq cheklari (ko'rish): {receipts.Count} chek, {fileName}");
-        return SoliqReceiptsParser.DailySummary(receipts);
+        return SoliqReceiptsParser.DailySummary(receipts, ourInn);
     }
 
     public async Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, CancellationToken ct)
@@ -728,5 +751,144 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         };
         Log.Write($"Hisobot {kind} {b.Db} {period}: {table.Rows.Count} qator, {(DateTime.Now - started).TotalSeconds:0.0} s");
         return table;
+    }
+
+    // ---- tekshiruvlar, akt sverka, jurnal ---------------------------------------------------------
+
+    readonly ActionJournal journal = new(Path.Combine(Paths.AppData, "journal.jsonl"));
+
+    static string BaseName(BaseEntry b) => $"{b.Firm} ({b.Db})";
+
+    /// <summary>Hujjatlar\Ishonch\&lt;bo'lim&gt; — foydalanuvchi o'zi topadigan joy.</summary>
+    static string OutputFolder(string section) =>
+        Directory.CreateDirectory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Ishonch", section)).FullName;
+
+    static string SaveFile(string section, string name, byte[] content)
+    {
+        var dir = OutputFolder(section);
+        var path = Path.Combine(dir, ActDocument.SafeFileName(Path.GetFileNameWithoutExtension(name)) + Path.GetExtension(name));
+        File.WriteAllBytes(path, content);
+        try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true })?.Dispose(); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { /* papka ochilmasa ham fayl saqlangan */ }
+        return path;
+    }
+
+    public async Task<CheckReport> RunChecksAsync(BaseEntry b, DateOnly date, CancellationToken ct)
+    {
+        var started = DateTime.Now;
+        var r = await BaseChecks.RunAsync(Reports(b), date, ct);
+        Log.Write($"Tekshiruv {b.Db} {date}: {r.Errors} xato, {r.Warnings} ogoh., {(DateTime.Now - started).TotalSeconds:0.0} s");
+        return r;
+    }
+
+    CancellationTokenSource? batchCts;
+    IReadOnlyList<BatchCheckRow> lastBatch = [];
+    readonly List<(string Firm, CheckReport Report)> lastBatchDetails = [];
+    DateOnly? lastBatchDate;
+
+    /// <summary>1C login va paroli saqlangan bazalar (hamma firmalar tekshiruvi faqat shularni oladi).</summary>
+    List<BaseEntry> ReadyBases() => store.Bases.Where(b => Prefs(b)?.User is { Length: > 0 } && Password(b) is not null).ToList();
+
+    public BatchInfoDto GetBatchInfo() =>
+        new(store.Bases.Count, ReadyBases().Count, batchCts is not null, lastBatchDate?.ToString("yyyy-MM-dd"), lastBatch);
+
+    public async Task<IReadOnlyList<BatchCheckRow>> RunBatchChecksAsync(DateOnly date, CancellationToken ct)
+    {
+        if (batchCts is not null) throw new ShellException("Tekshiruv allaqachon ketmoqda.");
+        var ready = ReadyBases();
+        if (ready.Count == 0) throw new ShellException("Hech bir baza uchun 1C login saqlanmagan. Hisobotlar → «1C ulanish» da login va parolni «eslab qolish» bilan saqlang.");
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        batchCts = cts;
+        var details = new List<(string, CheckReport)>();
+        var byKey = ready.ToDictionary(b => b.ProfileKey);
+        var selectedKey = selectedId is int sid ? FindBase(sid)?.ProfileKey : null;
+        var started = DateTime.Now;
+        try
+        {
+            var rows = await BatchChecks.RunAsync(ready.Select(b => (b.ProfileKey, BaseName(b))).ToList(), async (key, token) =>
+            {
+                var b = byKey[key];
+                try
+                {
+                    var r = await BaseChecks.RunAsync(Reports(b), date, token);
+                    details.Add((BaseName(b), r));
+                    return r;
+                }
+                finally
+                {
+                    // Ko'p 1C ulanishi (va litsenziya) ochiq qolmasin — tanlangan bazadan boshqasi yopiladi
+                    if (key != selectedKey) DropClient(b);
+                }
+            }, new Progress<BatchCheckRow>(row => Post("checks.progress", row)), parallel: 2, perBase: TimeSpan.FromMinutes(5), ct: cts.Token);
+            lastBatch = rows;
+            lastBatchDetails.Clear();
+            lastBatchDetails.AddRange(details.OrderBy(d => d.Item1, StringComparer.CurrentCulture));
+            lastBatchDate = date;
+            var failed = rows.Count(r => r.Status == "failed");
+            Log.Write($"Hamma firmalar tekshiruvi: {rows.Count} baza, {failed} ulanmadi, {(DateTime.Now - started).TotalMinutes:0.0} daq");
+            journal.Append("checks.batch", "", $"Hamma firmalar tekshiruvi — {rows.Count} baza", "done",
+                $"xato: {rows.Count(r => r.Status == CheckLevel.Error)}, ogohlantirish: {rows.Count(r => r.Status == CheckLevel.Warn)}, ulanmadi: {failed}");
+            return rows;
+        }
+        finally
+        {
+            batchCts = null;
+        }
+    }
+
+    public void CancelBatchChecks() => batchCts?.Cancel();
+
+    public SavedFileDto ExportBatchChecks()
+    {
+        if (lastBatch.Count == 0 || lastBatchDate is not { } date) throw new ShellException("Avval «Hamma firmalar» tekshiruvini bajaring.");
+        var name = $"Hamma firmalar tekshiruvi {date:yyyy-MM-dd}.xlsx";
+        var path = SaveFile("Tekshiruv", name, BatchChecks.Excel(lastBatch, lastBatchDetails, date));
+        journal.Append("export", "", "Excel: " + name, "done", path);
+        return new SavedFileDto(path, Path.GetFileName(path), false);
+    }
+
+    public async Task<IReadOnlyList<string>> ActPartiesAsync(BaseEntry b, DateOnly date, CancellationToken ct)
+    {
+        var r = Reports(b);
+        var plan = await r.PlanAsync(ct);
+        var balances = await r.Data.PartyBalancesAsync(date, plan.Debts, ct);
+        return balances.Where(x => x.Party.Length > 0)
+            .GroupBy(x => x.Party).OrderByDescending(g => Math.Abs(g.Sum(x => x.Dr - x.Cr)))
+            .Select(g => g.Key).Take(2000).ToList();
+    }
+
+    public async Task<ReportTable> ActAsync(BaseEntry b, Period period, string party, CancellationToken ct)
+    {
+        var t = await Reports(b).ActAsync(period, party, ct);
+        // Natija jumlasida «Biz» o'rniga firma nomi
+        return t with { Notes = t.Notes.Select(n => n.Replace(" Biz oldidagi", $" {b.Firm} oldidagi").Replace("holatiga Biz ning", $"holatiga {b.Firm} ning")).ToList() };
+    }
+
+    public async Task<SavedFileDto> SaveActAsync(BaseEntry b, Period period, string party, string format, bool telegram, CancellationToken ct)
+    {
+        var st = await Reports(b).StatementAsync(period, party, ct);
+        var content = format == "docx" ? ActDocument.Docx(st, period, b.Firm) : ActDocument.Xlsx(st, period, b.Firm);
+        var name = $"Akt sverka {party} {period.From:yyyy-MM-dd}_{period.To:yyyy-MM-dd}.{format}";
+        var path = SaveFile(Path.Combine("Akt sverka", ActDocument.SafeFileName(b.Firm)), name, content);
+        var sent = false;
+        if (telegram)
+        {
+            using var tg = Telegram();
+            await tg.SendFileAsync(ChatId(), Path.GetFileName(path), content, $"Akt sverka: {b.Firm} — {party}, {period}", ct);
+            sent = true;
+        }
+        journal.Append("act", BaseName(b), $"Akt sverka: {party} ({period})", "done", path + (sent ? " · Telegramga yuborildi" : ""));
+        return new SavedFileDto(path, Path.GetFileName(path), sent);
+    }
+
+    public IReadOnlyList<JournalEntry> Journal(int limit) => journal.Read(limit);
+
+    public void SetAllowWrite(bool allow)
+    {
+        if (settings.AllowWrite == allow) return;
+        settings.AllowWrite = allow;
+        settings.Save();
+        journal.Append("settings", "", allow ? "1C ga yozishga ruxsat YOQILDI" : "1C ga yozishga ruxsat o'chirildi", "done");
+        Log.Write("1C ga yozishga ruxsat: " + allow);
     }
 }
