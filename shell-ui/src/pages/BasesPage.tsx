@@ -261,7 +261,7 @@ export function BasesPage({
         </Card>
 
         <Card className="flex min-h-0 flex-col overflow-auto p-2">
-          {groups.map((g, i) => (
+          {groups.filter((g) => baseActionsIn(g.id).length > 0).map((g, i) => (
             <section key={g.id} className={i > 0 ? 'mt-2 border-t border-slate-100 pt-2 dark:border-slate-800' : ''}>
               {g.id !== 'main' && (
                 <h3 className="px-3 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">{g.title}</h3>

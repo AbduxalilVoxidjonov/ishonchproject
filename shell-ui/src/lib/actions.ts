@@ -35,7 +35,7 @@ export interface ActionDef {
   writes?: boolean;
 }
 
-export const actions: ActionDef[] = [
+const allActions: ActionDef[] = [
   // ---- o'ng panel: tanlangan baza ----
   {
     key: 'oneC', title: '1C bazani ochish', description: 'Tanlangan bazaning 1C veb-mijozi yangi tabda ochiladi.',
@@ -95,8 +95,17 @@ export const groups: { id: GroupId; title: string }[] = [
   { id: 'accounting', title: 'Hisob-kitob' },
 ];
 
-export const baseActionsIn = (group: GroupId) =>
-  actions.filter((a) => a.run.kind !== 'app' && a.run.group === group);
+/** Joriy platformadagi amallar (macOS da faqat «1C ni ochish» — veb-mijoz brauzerda; qolganlari Windows panellari). */
+export let actions: ActionDef[] = allActions;
 
 /** Chap menyudagi vositalar. */
-export const tools = actions.filter((a) => a.run.kind === 'app');
+export let tools: ActionDef[] = allActions.filter((a) => a.run.kind === 'app');
+
+/** Holat kelganda bir marta chaqiriladi (ES modul bog'lanishlari jonli — import qilganlar yangisini ko'radi). */
+export function setPlatform(platform: 'windows' | 'mac') {
+  actions = platform === 'mac' ? allActions.filter((a) => a.key === 'oneC') : allActions;
+  tools = actions.filter((a) => a.run.kind === 'app');
+}
+
+export const baseActionsIn = (group: GroupId) =>
+  actions.filter((a) => a.run.kind !== 'app' && a.run.group === group);

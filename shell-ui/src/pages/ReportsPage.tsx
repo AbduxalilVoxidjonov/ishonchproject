@@ -39,7 +39,8 @@ const toBase64 = (buf: ArrayBuffer) => {
 
 type Status = { tone: 'ok' | 'error' | 'info'; text: string } | null;
 
-export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
+export function ReportsPage({ selected, onPickBase, onCopy, onNotify, platform = 'windows' }: {
+  platform?: 'windows' | 'mac';
   selected: BaseInfo | null;
   onPickBase: () => void;
   onCopy: (text: string) => void;
@@ -161,7 +162,7 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
         </Button>
       </PageHeader>
 
-      {showConn && info && <ConnectionCard base={selected} info={info} onSaved={loadInfo} />}
+      {showConn && info && <ConnectionCard base={selected} info={info} onSaved={loadInfo} mac={platform === 'mac'} />}
 
       <Card className="mb-4 p-4">
         <div className="flex flex-wrap items-end gap-4">
@@ -374,7 +375,7 @@ const inputCls =
   'h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-900 outline-none focus:border-brand-400 focus:ring-4 focus:ring-brand-100 ' +
   'dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:[color-scheme:dark] dark:focus:ring-brand-500/20';
 
-function ConnectionCard({ base, info, onSaved }: { base: BaseInfo; info: OneCInfo; onSaved: () => Promise<void> }) {
+function ConnectionCard({ base, info, onSaved, mac }: { base: BaseInfo; info: OneCInfo; onSaved: () => Promise<void>; mac: boolean }) {
   const [user, setUser] = useState(info.user);
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(info.remembered || !info.user);
@@ -412,7 +413,8 @@ function ConnectionCard({ base, info, onSaved }: { base: BaseInfo; info: OneCInf
         <h2 className="font-semibold text-slate-900 dark:text-white">1C ulanish</h2>
         <span className="ml-2 truncate text-xs text-slate-400" title={info.oDataUrl}>{info.oDataUrl}</span>
       </div>
-      <div className="mb-3 flex flex-wrap items-center gap-3">
+      {mac && <p className="mb-3 text-xs text-slate-500">macOS: 1C ga OData (veb-server) orqali ulaniladi — bazada «Standart OData interfeysi» nashr qilingan bo'lishi kerak.</p>}
+      <div className={cx('mb-3 flex flex-wrap items-center gap-3', mac && 'hidden')}>
         <div className="flex rounded-lg border border-slate-200 p-0.5 text-sm dark:border-slate-700" role="radiogroup" aria-label="Ulanish usuli">
           {([['auto', 'Avtomatik'], ['com', 'COM'], ['odata', 'OData']] as [OneCMode, string][]).map(([m, label]) => (
             <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
@@ -426,7 +428,7 @@ function ConnectionCard({ base, info, onSaved }: { base: BaseInfo; info: OneCInf
         </span>
       </div>
 
-      {mode !== 'odata' && (
+      {mode !== 'odata' && !mac && (
         <div className="mb-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
           <div className="flex flex-wrap items-end gap-3">
             <label className="text-sm">

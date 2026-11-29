@@ -9,11 +9,29 @@ interface WebView2 {
   addEventListener(type: 'message', listener: (e: { data: unknown }) => void): void;
 }
 
+/** Photino (macOS WKWebView): faqat matnli xabarlar. */
+interface PhotinoExternal {
+  sendMessage(message: string): void;
+  receiveMessage(callback: (message: string) => void): void;
+}
+
 declare global {
   interface Window {
     chrome?: { webview?: WebView2 };
   }
 }
+
+/** Photino ni WebView2 ko'rinishiga keltiradi (JSON matn ↔ obyekt). */
+function photinoAdapter(ext: PhotinoExternal): WebView2 {
+  return {
+    postMessage: (m) => ext.sendMessage(JSON.stringify(m)),
+    addEventListener: (_type, listener) => ext.receiveMessage((s) => {
+      try { listener({ data: JSON.parse(s) }); } catch { /* buzuq xabar */ }
+    }),
+  };
+}
+
+const photino = (window as unknown as { external?: Partial<PhotinoExternal> }).external;
 
 export type EventHandler = (data: unknown) => void;
 
@@ -71,6 +89,8 @@ function createWebViewBridge(webview: WebView2): Bridge {
 
 export const bridge: Bridge = window.chrome?.webview
   ? createWebViewBridge(window.chrome.webview)
-  : createMock();
+  : typeof photino?.sendMessage === 'function' && typeof photino.receiveMessage === 'function'
+    ? createWebViewBridge(photinoAdapter(photino as PhotinoExternal))
+    : createMock();
 
 export const getState = () => bridge.call<ShellState>('state.get');

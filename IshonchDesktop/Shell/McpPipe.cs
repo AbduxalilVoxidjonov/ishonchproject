@@ -130,7 +130,10 @@ public static class McpPipe
 
     // ---- Claude Desktop sozlamasi ----
 
-    public static string ClaudeConfigPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Claude", "claude_desktop_config.json");
+    /// <summary>Windows: %APPDATA%\Claude; macOS: ~/Library/Application Support/Claude.</summary>
+    public static string ClaudeConfigPath => OperatingSystem.IsMacOS()
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support", "Claude", "claude_desktop_config.json")
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Claude", "claude_desktop_config.json");
 
     /// <summary>
     /// Claude Desktop sozlamasiga «ishonch» MCP serverini qo'shadi (boshqa yozuvlar o'zgarmaydi, avval zaxira nusxa olinadi).
@@ -154,7 +157,7 @@ public static class McpPipe
         servers["ishonch"] = new JsonObject { ["command"] = Environment.ProcessPath, ["args"] = new JsonArray("--mcp") };
         File.WriteAllText(path, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
         Log.Write("Claude Desktop ga MCP ulandi: " + path);
-        return "Claude Desktop ga qo'shildi. Claude Desktop ni to'liq yopib (tray'dan ham) qayta oching — «ishonch» vositalari paydo bo'ladi.";
+        return "Claude Desktop ga qo'shildi. Claude Desktop ni to'liq yopib (" + (OperatingSystem.IsMacOS() ? "Cmd+Q" : "tray'dan ham") + ") qayta oching — «ishonch» vositalari paydo bo'ladi.";
     }
 
     /// <summary>Boshqa ilovalar uchun qo'lda qo'shiladigan sozlama (JSON).</summary>

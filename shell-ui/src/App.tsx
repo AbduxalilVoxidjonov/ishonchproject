@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import { bridge, getState } from './lib/bridge';
-import { actions, sectionIds, type ActionDef, type SectionId } from './lib/actions';
+import { actions, sectionIds, setPlatform, type ActionDef, type SectionId } from './lib/actions';
 import type { BaseInfo, ColumnFilter, HelpAction, ShellState, UpdateStatus } from './lib/types';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
@@ -63,7 +63,7 @@ export default function App() {
 
   // Boshlang'ich holat va C# dan keladigan hodisalar
   useEffect(() => {
-    getState().then(setState).catch((e) => setLoadError(e instanceof Error ? e.message : String(e)));
+    getState().then((st) => { setPlatform(st.app.platform ?? 'windows'); setState(st); }).catch((e) => setLoadError(e instanceof Error ? e.message : String(e)));
     const offs = [
       bridge.on('state.changed', (d) => setState(d as ShellState)),
       bridge.on('update.status', (d) => {
@@ -177,7 +177,7 @@ export default function App() {
           )}
           {section === 'today' && <TodayPage selected={selected} onPickBase={() => setSection('bases')} onNotify={toast} />}
           {section === 'reports' && (
-            <ReportsPage selected={selected} onPickBase={() => setSection('bases')} onCopy={(t) => void copy(t)} onNotify={toast} />
+            <ReportsPage platform={state.app.platform} selected={selected} onPickBase={() => setSection('bases')} onCopy={(t) => void copy(t)} onNotify={toast} />
           )}
           {section === 'unsellable' && <UnsellablePage onCopy={(t) => void copy(t)} onNotify={toast} />}
           {/* Hamma firmalar tekshiruvi ham joyida qoladi — uzoq jarayon boshqa bo'limga o'tganda ham ko'rinib tursin */}

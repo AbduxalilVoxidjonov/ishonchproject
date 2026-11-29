@@ -48,6 +48,7 @@ export function createMock(): Bridge {
       supportPhone: '+998 95 313 44 47',
       supportTelegram: 'ishonchabduxalil',
       dataFolder: 'C:\\Users\\buxgalter\\AppData\\Roaming\\Ishonch',
+      platform: (new URLSearchParams(location.search).get('platform') === 'mac' ? 'mac' : 'windows') as 'windows' | 'mac',
     },
     bases: sampleBases(),
     selectedId: 1,
