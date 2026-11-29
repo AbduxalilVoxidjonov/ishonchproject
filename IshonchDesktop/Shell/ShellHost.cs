@@ -472,6 +472,7 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         idleTimer.Tick += (_, _) =>
         {
             _ = DigestIfDueAsync();
+            _ = RemindIfDueAsync();
             foreach (var (key, c) in clients.ToList())
                 if (c.Runner is { IsOpen: true, IsBusy: false } r && DateTime.Now - r.LastUsed > ComIdle && r.CloseIfIdle())
                     Log.Write($"COM: {key} — {ComIdle.TotalMinutes:0} daqiqa ishlatilmadi, 1C dan uzildi");
@@ -1040,6 +1041,63 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         }
         return sb.ToString().TrimEnd();
     }
+
+    // ---- eslatmalar va kurslar ----
+
+    RemindersDto RemindersState()
+    {
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var up = IshonchCore.Planner.ReminderPlanner.Upcoming(settings.Reminders, today)
+            .Select(u => new UpcomingDto(u.Reminder.Id, u.Reminder.Title, u.Due.ToString("yyyy-MM-dd"), u.DaysLeft, u.Reminder.Note)).ToList();
+        return new RemindersDto(settings.Reminders, up);
+    }
+
+    public RemindersDto GetReminders() => RemindersState();
+
+    public RemindersDto SaveReminder(IshonchCore.Planner.Reminder r)
+    {
+        if (string.IsNullOrEmpty(r.Id)) r.Id = Guid.NewGuid().ToString("N")[..12];
+        var i = settings.Reminders.FindIndex(x => x.Id == r.Id);
+        if (i >= 0) settings.Reminders[i] = r;
+        else
+        {
+            if (settings.Reminders.Count >= 50) throw new ShellException("Ko'pi bilan 50 ta eslatma.");
+            settings.Reminders.Add(r);
+        }
+        settings.Save();
+        return RemindersState();
+    }
+
+    public RemindersDto RemoveReminder(string id)
+    {
+        settings.Reminders.RemoveAll(x => x.Id == id);
+        settings.Save();
+        return RemindersState();
+    }
+
+    /// <summary>Kuniga bir marta (soat 9:00 dan keyin): muddati yaqin eslatmalar Telegramga.</summary>
+    async Task RemindIfDueAsync()
+    {
+        var now = DateTime.Now;
+        var today = now.ToString("yyyy-MM-dd");
+        if (now.Hour < 9 || settings.LastReminderNotice == today || settings.Reminders.Count == 0 || settings.TelegramChatId.Length == 0) return;
+        var due = IshonchCore.Planner.ReminderPlanner.DueForNotice(settings.Reminders, DateOnly.FromDateTime(now));
+        settings.LastReminderNotice = today;
+        settings.Save();
+        if (due.Count == 0) return;
+        try
+        {
+            using var tg = Telegram();
+            await tg.SendTextAsync(ChatId(), IshonchCore.Planner.ReminderPlanner.NoticeText(due), CancellationToken.None);
+            journal.Append("telegram", "", $"Muddat eslatmasi: {due.Count} ta", "done", string.Join("; ", due.Select(d => d.Reminder.Title)));
+        }
+        catch (Exception e) { Log.Error("Eslatma", e); }
+    }
+
+    IshonchCore.Planner.CbuRates? rates;
+
+    public Task<IReadOnlyList<IshonchCore.Planner.CurrencyRate>> RatesAsync(CancellationToken ct) =>
+        (rates ??= new IshonchCore.Planner.CbuRates(new HttpClient())).GetAsync(ct);
 
     public void SetAllowWrite(bool allow)
     {

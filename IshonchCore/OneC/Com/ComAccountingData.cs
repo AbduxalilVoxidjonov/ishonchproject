@@ -136,8 +136,9 @@ public sealed class ComAccountingData(IOneCQueryRunner runner) : IAccountingData
     public async Task<IReadOnlyList<CorrTurnover>> CorrTurnoversAsync(Period period, IReadOnlyList<string> prefixes, CancellationToken ct)
     {
         var reg = await RegisterAsync(ct);
-        var (_, ps) = AccountCondition(prefixes);
-        var either = "(" + string.Join(" ИЛИ ", ps.Select(p => $"Т.СчетДт.Код ПОДОБНО &{p.Name} ИЛИ Т.СчетКт.Код ПОДОБНО &{p.Name}")) + ")";
+        // prefixes bo'sh — barcha korrespondensiyalar (masalan provodkalar profili uchun)
+        var ps = prefixes.Count == 0 ? [] : AccountCondition(prefixes).Params;
+        var either = ps.Count == 0 ? "ИСТИНА" : "(" + string.Join(" ИЛИ ", ps.Select(p => $"Т.СчетДт.Код ПОДОБНО &{p.Name} ИЛИ Т.СчетКт.Код ПОДОБНО &{p.Name}")) + ")";
         var t = await runner.QueryAsync($"""
             ВЫБРАТЬ
                 ЕСТЬNULL(Т.СчетДт.Код, "") КАК СчетДт,

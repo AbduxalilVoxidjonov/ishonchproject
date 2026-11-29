@@ -1,4 +1,4 @@
-import { ArrowUpRight, Ban, BarChart3, History, LifeBuoy, ListChecks, Moon, Sparkles, Sun, Users, type LucideIcon } from 'lucide-react';
+import { ArrowUpRight, Ban, CalendarCheck, BarChart3, History, LifeBuoy, ListChecks, Moon, Sparkles, Sun, Users, type LucideIcon } from 'lucide-react';
 import { tools, type ActionDef, type SectionId } from '../lib/actions';
 import { cx } from './ui';
 
@@ -45,6 +45,7 @@ export function Sidebar({
 
       <nav className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto" aria-label="Bo'limlar">
         {page('bases', 'Bazalar', Users)}
+        {page('today', 'Bugun', CalendarCheck)}
         {page('reports', 'Hisobotlar', BarChart3)}
         {page('checks', 'Hamma firmalar', ListChecks)}
         {page('ai', 'AI yordamchi', Sparkles)}

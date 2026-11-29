@@ -139,6 +139,51 @@ export interface CheckItem {
   rows: string[][] | null;
 }
 
+/** C#: IshonchCore.Checks.CheckKpis */
+export interface CheckKpis {
+  cash: number;
+  bank: number;
+  receivables: number;
+  payables: number;
+  tax: number;
+}
+
+/** C#: IshonchCore.Planner.Reminder */
+export interface Reminder {
+  id: string;
+  title: string;
+  repeat: 'monthly' | 'quarterly' | 'yearly' | 'once';
+  day: number;
+  month: number;
+  date: string | null;
+  shiftWeekend: boolean;
+  notifyDaysBefore: number;
+  note: string;
+}
+
+export interface UpcomingReminder {
+  id: string;
+  title: string;
+  due: string;
+  daysLeft: number;
+  note: string;
+}
+
+/** C#: Shell.RemindersDto */
+export interface RemindersState {
+  all: Reminder[];
+  upcoming: UpcomingReminder[];
+}
+
+/** C#: IshonchCore.Planner.CurrencyRate */
+export interface CurrencyRate {
+  code: string;
+  name: string;
+  rate: number;
+  diff: number;
+  date: string;
+}
+
 /** C#: IshonchCore.Checks.CheckReport */
 export interface CheckReport {
   date: string;
@@ -146,6 +191,7 @@ export interface CheckReport {
   chart: string;
   items: CheckItem[];
   moneyBalance: number;
+  kpis: CheckKpis | null;
   errors: number;
   warnings: number;
   topIssue: string;

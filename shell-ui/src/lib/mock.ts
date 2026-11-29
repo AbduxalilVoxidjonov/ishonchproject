@@ -66,6 +66,19 @@ export function createMock(): Bridge {
   const journal: { time: string; kind: string; base: string; title: string; status: string; detail: string }[] = [];
   const now = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:00`; };
   let lastBatch: unknown[] = [];
+  const reminders: Record<string, unknown>[] = [
+    { id: 'r1', title: 'QQS hisoboti va to\'lovi', repeat: 'monthly', day: 20, month: 1, date: null, shiftWeekend: true, notifyDaysBefore: 3, note: 'Barcha QQS to\'lovchi firmalar' },
+    { id: 'r2', title: 'Ish haqi', repeat: 'monthly', day: 5, month: 1, date: null, shiftWeekend: true, notifyDaysBefore: 1, note: '' },
+  ];
+  const remState = () => {
+    const now = new Date();
+    const up = reminders.map((r) => {
+      const d = new Date(now.getFullYear(), now.getMonth() + (now.getDate() > Number(r.day) ? 1 : 0), Number(r.day));
+      return { id: r.id, title: r.title, due: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
+        daysLeft: Math.round((d.getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 864e5), note: r.note };
+    }).sort((a, b) => a.daysLeft - b.daysLeft);
+    return { all: reminders.slice(), upcoming: up };
+  };
   const creds = new Map<number, { user: string; password: string | null; remember: boolean; mode: 'auto' | 'com' | 'odata'; comServer: string; comBase: string }>(
     [[1, { user: 'Абдуллаев Ш.', password: 'x', remember: true, mode: 'auto', comServer: '', comBase: '' }]]);
   let comRegistered = false;
@@ -158,6 +171,13 @@ export function createMock(): Bridge {
     }),
     'telegram.digest': (a) => { integrations.digestTime = String(a.time ?? ''); integrations.digestWeekdaysOnly = !!a.weekdaysOnly; return { ...integrations }; },
     'telegram.digestNow': async () => { await new Promise((r) => setTimeout(r, 800)); return { ok: true, message: 'Yuborildi: 6 baza.' }; },
+    'reminders.list': () => remState(),
+    'reminders.save': (a) => { reminders.push({ ...(a.reminder as Record<string, unknown>), id: 'r' + (reminders.length + 1) }); return remState(); },
+    'reminders.remove': (a) => { const i = reminders.findIndex((r) => r.id === a.id); if (i >= 0) reminders.splice(i, 1); return remState(); },
+    'rates.get': () => [
+      { code: 'USD', name: 'AQSH dollari', rate: 12850.54, diff: -12.3, date: '29.11.2026' }, { code: 'EUR', name: 'Yevro', rate: 13410.2, diff: 8.1, date: '29.11.2026' },
+      { code: 'RUB', name: 'Rossiya rubli', rate: 142.6, diff: 0.4, date: '29.11.2026' }, { code: 'CNY', name: 'Xitoy yuani', rate: 1772.9, diff: 0, date: '29.11.2026' },
+    ],
     'report.excel': () => ({ path: 'C:\\Users\\buxgalter\\Documents\\Ishonch\\Hisobotlar\\hisobot.xlsx', name: 'hisobot.xlsx', sentToTelegram: false }),
     'write.set': (a) => {
       integrations.allowWrite = !!a.allow;
@@ -168,7 +188,8 @@ export function createMock(): Bridge {
     'checks.run': async (a) => {
       await new Promise((r) => setTimeout(r, 600));
       return {
-        date: String(a.date), source: 'COM', chart: 'BHMS (O\'zbekiston, 4 xonali)', moneyBalance: 61_650_000, errors: 1, warnings: 1, topIssue: 'Kassa: 1 kunda kun oxiri qoldig\'i manfiy',
+        date: String(a.date), source: 'COM', chart: 'BHMS (O\'zbekiston, 4 xonali)', moneyBalance: 61_650_000,
+        kpis: { cash: 600_000, bank: 61_050_000, receivables: 67_950_000, payables: 45_550_000, tax: 18_000_000 }, errors: 1, warnings: 1, topIssue: 'Kassa: 1 kunda kun oxiri qoldig\'i manfiy',
         items: [
           { key: 'cash_days', level: 'error', title: 'Kassa: 1 kunda kun oxiri qoldig\'i manfiy', detail: 'Hujjat sanalarini tekshiring (chiqim kirimdan oldin) yoki yetishmayotgan kirimni kiriting.',
             columns: ['Sana', 'Kirim', 'Chiqim', 'Kun oxiri'], rows: [['21.10.2026', '1 000 000.00', '19 500 000.00', '-2 750 000.00']] },

@@ -141,6 +141,10 @@ public sealed class Settings
     public bool DigestWeekdaysOnly { get; set; } = true;
     /// <summary>Oxirgi yuborilgan sana (bir kunda bir marta).</summary>
     public string? LastDigestDate { get; set; }
+    /// <summary>Foydalanuvchi kiritgan muddatlar (soliq hisobotlari, to'lovlar…).</summary>
+    public List<IshonchCore.Planner.Reminder> Reminders { get; set; } = new();
+    /// <summary>Eslatmalar oxirgi marta Telegramga yuborilgan sana.</summary>
+    public string? LastReminderNotice { get; set; }
 
     /// <summary>Har baza o'z E-POS Communicator i va fiskal moduli bilan ishlaydi (bir bazaning cheki boshqasinikiga ketmasin).</summary>
     public Dictionary<string, EposPrefs> EposByBase { get; set; } = new();
