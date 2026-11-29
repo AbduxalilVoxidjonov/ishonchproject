@@ -12,7 +12,9 @@ public sealed record BankLine(
     string ReceiverAccount, string ReceiverInn, string ReceiverName,
     string Purpose);
 
-public sealed record BankStatement(string Account, DateOnly? From, DateOnly? To, IReadOnlyList<BankLine> Lines, string Encoding);
+/// <param name="Account">Birinchi (asosiy) hisob raqami — sarlavha uchun.</param>
+/// <param name="Accounts">Fayldagi barcha o'z hisob raqamlarimiz (bir faylda bir nechta bo'lishi mumkin).</param>
+public sealed record BankStatement(string Account, IReadOnlyList<string> Accounts, DateOnly? From, DateOnly? To, IReadOnlyList<BankLine> Lines, string Encoding);
 
 /// <summary>
 /// 1C «Клиент банка» almashinuv fayli (<c>1CClientBankExchange</c>) — banklar 1C uchun beradigan standart matn format:
@@ -30,7 +32,7 @@ public static class BankStatementParser
         if (!text.TrimStart('﻿', ' ', '\r', '\n').StartsWith("1CClientBankExchange", StringComparison.Ordinal))
             throw new ReportException("Bu 1C «Клиент банка» fayli emas (1CClientBankExchange bilan boshlanishi kerak). Bank-klientdan «1C ga eksport» qiling.");
 
-        string account = "";
+        var accounts = new List<string>();
         DateOnly? from = null, to = null;
         var lines = new List<BankLine>();
         Dictionary<string, string>? doc = null;
@@ -52,13 +54,14 @@ public static class BankStatementParser
             if (doc is not null) { doc[key] = value; continue; }
             switch (key)
             {
-                case "РасчСчет": account = value; break;
+                // Har bir hisob uchun alohida «РасчСчет=» (СекцияРасчСчет ichida ham) — hammasi yig'iladi
+                case "РасчСчет": if (value.Length > 0 && !accounts.Contains(value)) accounts.Add(value); break;
                 case "ДатаНачала": from = ParseDate(value); break;
                 case "ДатаКонца": to = ParseDate(value); break;
             }
         }
         if (lines.Count == 0) throw new ReportException("Faylda to'lov hujjatlari (СекцияДокумент) topilmadi.");
-        return new BankStatement(account, from, to, lines, enc);
+        return new BankStatement(accounts.FirstOrDefault() ?? "", accounts, from, to, lines, enc);
     }
 
     static BankLine ToLine(Dictionary<string, string> d)
@@ -125,7 +128,14 @@ public sealed class BankImportPreview(ODataClient client)
 
     /// <summary>Kirim: pul bizning hisobga tushgan (yoki hisob raqami yo'q bo'lsa — qabul qiluvchi INN biz).</summary>
     internal static bool IsIncoming(BankStatement st, BankLine l, string ourInn) =>
-        st.Account.Length > 0 ? l.ReceiverAccount == st.Account : ourInn.Length > 0 && l.ReceiverInn == ourInn;
+        st.Accounts.Count > 0 ? st.Accounts.Contains(l.ReceiverAccount) : ourInn.Length > 0 && l.ReceiverInn == ourInn;
+
+    /// <summary>To'lovdagi o'z hisobimiz: kirimda — qabul qiluvchi hisobi, chiqimda — to'lovchi hisobi.</summary>
+    internal static string OurAccount(BankStatement st, BankLine l, bool incoming)
+    {
+        var acc = incoming ? l.ReceiverAccount : l.PayerAccount;
+        return acc.Length > 0 ? acc : st.Accounts.Count == 1 ? st.Accounts[0] : "";
+    }
 
     public async Task<ReportTable> BuildAsync(BankStatement st, string ourInn, CancellationToken ct = default)
     {
@@ -160,7 +170,8 @@ public sealed class BankImportPreview(ODataClient client)
             "Bu oldindan ko'rish: 1C ga hali hech narsa yozilmadi. «1C da qoralama yaratish» — kontragenti topilganlar uchun o'tkazilmagan hujjatlar.",
         };
         if (st.Account.Length == 0) notes.Add("Faylda hisob raqami (РасчСчет) yo'q — yo'nalish firma INN i bo'yicha aniqlandi.");
-        return new ReportTable("Bank ko'chirmasi — import oldidan", $"Hisob {st.Account} · {st.From:dd.MM.yyyy} — {st.To:dd.MM.yyyy}",
+        return new ReportTable("Bank ko'chirmasi — import oldidan",
+            $"{(st.Accounts.Count > 1 ? "Hisoblar " + string.Join(", ", st.Accounts) : "Hisob " + st.Account)} · {st.From:dd.MM.yyyy} — {st.To:dd.MM.yyyy}",
         [
             new("date", "Sana", ColumnKind.Date), new("number", "№"), new("dir", "Yo'nalish"),
             new("in", "Kirim", ColumnKind.Money), new("out", "Chiqim", ColumnKind.Money),

@@ -123,6 +123,14 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         };
         core.ProcessFailed += (_, e) => Log.Write("Shell WebView2 jarayoni to'xtadi: " + e.ProcessFailedKind);
         core.Navigate(Origin + "index.html");
+
+        // Bilimlar bazasi fonda yuklanadi — AI sahifasi «ulanmagan» demasin, birinchi savol tez bo'lsin
+        if (settings.KnowledgePath.Length > 0)
+            _ = Task.Run(async () =>
+            {
+                try { await KnowledgeAsync(CancellationToken.None); }
+                catch (Exception e) { Log.Error("Bilimlar bazasini yuklash", e); }
+            });
     }
 
     void OnResource(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
@@ -495,8 +503,8 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
 
     // ---- integratsiyalar -------------------------------------------------------------------------
 
-    KnowledgeBase? knowledge;
-    string? knowledgeLoadedFrom;
+    volatile KnowledgeBase? knowledge;
+    volatile string? knowledgeLoadedFrom;
 
     public IntegrationsDto GetIntegrations() => new(
         Unprotect(settings.AiKeyProtected, AiEntropy) is not null,
@@ -511,34 +519,61 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         {
             settings.AiKeyProtected = apiKey.Length == 0 ? null : Protect(apiKey.Trim(), AiEntropy);
             chats.Clear(); // yangi kalit — yangi suhbatlar
+            chatOrder.Clear();
         }
         if (knowledgePath is not null)
         {
             if (knowledgePath.Length > 0 && !Directory.Exists(knowledgePath))
                 throw new ShellException("Bilimlar bazasi papkasi topilmadi: " + knowledgePath);
             settings.KnowledgePath = knowledgePath;
-            knowledge = null;
-            knowledgeLoadedFrom = null;
+            lock (knowledgeGate)
+            {
+                knowledge = null;
+                knowledgeLoadedFrom = null;
+                knowledgeTask = null;
+            }
             await KnowledgeAsync(ct);
         }
         settings.Save();
     }
 
-    async Task<KnowledgeBase?> KnowledgeAsync(CancellationToken ct)
+    readonly object knowledgeGate = new();
+    Task<KnowledgeBase?>? knowledgeTask;
+    string? knowledgeTaskPath;
+
+    /// <summary>
+    /// Bilimlar bazasi — bitta umumiy yuklash vazifasi (fondagi boshlang'ich yuklash va AI savoli bir vaqtda kelsa ham
+    /// ikki marta yuklanmaydi). Papka o'zgarsa yoki yuklash xato bilan tugagan bo'lsa — qaytadan.
+    /// </summary>
+    Task<KnowledgeBase?> KnowledgeAsync(CancellationToken ct)
     {
-        var path = settings.KnowledgePath;
-        if (path.Length == 0 || !Directory.Exists(path)) return null;
-        if (knowledgeLoadedFrom == path && knowledge is not null) return knowledge;
-        knowledge = await Task.Run(() => KnowledgeBase.Load(path, ct), ct);
-        knowledgeLoadedFrom = path;
-        Log.Write($"Bilimlar bazasi: {knowledge.FileCount} fayl, {knowledge.ChunkCount} bo'lak ({path})");
-        return knowledge;
+        lock (knowledgeGate)
+        {
+            var path = settings.KnowledgePath;
+            if (path.Length == 0 || !Directory.Exists(path)) return Task.FromResult<KnowledgeBase?>(null);
+            if (knowledgeTask is null || knowledgeTaskPath != path || knowledgeTask.IsFaulted || knowledgeTask.IsCanceled)
+            {
+                knowledgeTaskPath = path;
+                knowledgeTask = Task.Run<KnowledgeBase?>(() =>
+                {
+                    var kb = KnowledgeBase.Load(path);
+                    knowledge = kb;
+                    knowledgeLoadedFrom = path;
+                    Log.Write($"Bilimlar bazasi: {kb.FileCount} fayl, {kb.ChunkCount} bo'lak ({path})");
+                    return kb;
+                });
+            }
+            return knowledgeTask.WaitAsync(ct);
+        }
     }
 
     // ---- AI yordamchi ----------------------------------------------------------------------------
 
     /// <summary>Suhbatlar (sahifa bergan ID bo'yicha); baza o'zgarsa suhbat yangidan boshlanadi.</summary>
     readonly Dictionary<string, (int? BaseId, Assistant Bot)> chats = new();
+    /// <summary>Suhbatlar tartibi (eng eskisi birinchi) — xotirada ko'pi bilan <see cref="MaxChats"/> ta qoladi.</summary>
+    readonly List<string> chatOrder = new();
+    const int MaxChats = 10;
 
     public async Task<AssistantReply> AskAsync(BaseEntry? b, string conversation, string message, CancellationToken ct)
     {
@@ -557,6 +592,13 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
             var ctx = new AssistantContext(b?.Firm ?? "(baza tanlanmagan)", b?.Inn ?? "", b?.Db ?? "", DateOnly.FromDateTime(DateTime.Now));
             chat = (b?.Id, new Assistant(new AnthropicClient { ApiKey = key }, tools, ctx));
             chats[conversation] = chat;
+            chatOrder.Remove(conversation);
+            chatOrder.Add(conversation);
+            while (chatOrder.Count > MaxChats)
+            {
+                chats.Remove(chatOrder[0]);
+                chatOrder.RemoveAt(0);
+            }
         }
         try
         {
@@ -573,7 +615,11 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         catch (AnthropicApiException e) { throw new ShellException("AI xatosi: " + e.Message); }
     }
 
-    public void ResetChat(string conversation) => chats.Remove(conversation);
+    public void ResetChat(string conversation)
+    {
+        chats.Remove(conversation);
+        chatOrder.Remove(conversation);
+    }
 
     // ---- Telegram --------------------------------------------------------------------------------
 

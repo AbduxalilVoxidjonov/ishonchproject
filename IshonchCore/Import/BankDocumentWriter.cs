@@ -13,10 +13,11 @@ public sealed record WriteResult(int Line, string Status, string Message, string
 /// kirim → «Поступление на расчетный счет», chiqim → «Списание с расчетного счета».
 /// </summary>
 /// <remarks>
-/// Maydonlar taxmin qilinmaydi: shu turdagi oxirgi hujjat namuna qilinadi — undan faqat <see cref="CopyFields"/> ko'chiriladi,
-/// ko'chirmadan sana/kontragent/summa/maqsad qo'yiladi, namunada yo'q maydon yozilmaydi. Kontragenti 1C da topilmagan
-/// va allaqachon kiritilgan (kiruvchi raqam + summa + kontragent) to'lovlar o'tkazib yuboriladi. Hujjatni buxgalter 1C da
-/// tekshirib o'zi o'tkazadi.
+/// Maydonlar taxmin qilinmaydi. Namuna — xuddi shu BANK HISOBIDAGI (raqami «Банковские счета» dan) va shu OPERATSIYA
+/// TURIDAGI (kirim — «Оплата покупателя», chiqim — «Оплата поставщику») oxirgi hujjat; undan faqat <see cref="CopyFields"/>
+/// ko'chiriladi. Shunday namuna bo'lmasa — shu hisobdagi istalgan hujjat, lekin operatsiyaga bog'liq hisoblar ko'chirilmaydi.
+/// Hisob raqami 1C da topilmasa, kontragent yo'q bo'lsa yoki to'lov allaqachon kiritilgan bo'lsa — o'tkazib yuboriladi.
+/// Hujjatni buxgalter 1C da tekshirib o'zi o'tkazadi.
 /// </remarks>
 public sealed class BankDocumentWriter(ODataClient client)
 {
@@ -24,6 +25,12 @@ public sealed class BankDocumentWriter(ODataClient client)
     public const string OutgoingSet = "Document_СписаниеСРасчетногоСчета";
     public const int MaxLines = 500;
     public const string Marker = "Ishonch: bank ko'chirmasidan";
+    public const string BankAccountsSet = "Catalog_БанковскиеСчета";
+    public const string IncomingOperation = "ОплатаПокупателя";
+    public const string OutgoingOperation = "ОплатаПоставщику";
+
+    /// <summary>Operatsiya turiga bog'liq maydonlar: namuna boshqa turdagi bo'lsa ko'chirilmaydi.</summary>
+    static readonly string[] OperationDependent = ["СчетУчетаРасчетовСКонтрагентом_Key", "СчетУчетаРасчетовПоАвансам_Key", "СтатьяДвиженияДенежныхСредств_Key"];
 
     /// <summary>Namunadan ko'chiriladigan «doimiy» maydonlar (tashkilot, hisob, operatsiya turi, hisoblar).</summary>
     public static readonly string[] CopyFields =
@@ -45,7 +52,8 @@ public sealed class BankDocumentWriter(ODataClient client)
                 throw new ReportException($"1C da «{need}» OData orqali nashr qilinmagan — «Standart OData interfeysi» tarkibiga qo'shing.");
 
         var parties = await BankImportPreview.PartiesByInn(client, ct);
-        var templates = new Dictionary<string, ODataRow?>();
+        var ourAccounts = await OurAccountsAsync(ct);
+        var templates = new Dictionary<string, (ODataRow? Row, bool SameOperation)>();
         var results = new List<WriteResult>();
 
         foreach (var i in lines.Distinct().Order())
@@ -54,6 +62,7 @@ public sealed class BankDocumentWriter(ODataClient client)
             var l = st.Lines[i];
             var incoming = BankImportPreview.IsIncoming(st, l, ourInn);
             var set = incoming ? IncomingSet : OutgoingSet;
+            var operation = incoming ? IncomingOperation : OutgoingOperation;
             var inn = incoming ? l.PayerInn : l.ReceiverInn;
             if (inn.Length == 0 || !parties.TryGetValue(inn, out var party))
             {
@@ -65,24 +74,32 @@ public sealed class BankDocumentWriter(ODataClient client)
                 results.Add(new WriteResult(i, "skipped", "Summa yoki sana yo'q.", null));
                 continue;
             }
-
-            if (!templates.TryGetValue(set, out var template))
-                templates[set] = template = (await client.QueryAsync(set, top: 1, filter: "DeletionMark eq false", orderBy: "Date desc", ct: ct)).FirstOrDefault();
-            if (template is null)
+            var accountNo = BankImportPreview.OurAccount(st, l, incoming);
+            if (!ourAccounts.TryGetValue(Digits(accountNo), out var accountKey))
             {
-                results.Add(new WriteResult(i, "skipped", $"1C da namuna yo'q: kamida bitta «{(incoming ? "Поступление на расчетный счет" : "Списание с расчетного счета")}» ni qo'lda kiriting.", null));
+                results.Add(new WriteResult(i, "skipped", $"Hisob raqami {accountNo} 1C dagi «Банковские счета» da topilmadi.", null));
                 continue;
             }
 
             try
             {
-                if (await ExistsAsync(set, template, l, party.Key, ct))
+                var tkey = set + "|" + accountKey;
+                if (!templates.TryGetValue(tkey, out var t))
+                    templates[tkey] = t = await TemplateAsync(set, accountKey, operation, ct);
+                if (t.Row is null)
+                {
+                    results.Add(new WriteResult(i, "skipped",
+                        $"Namuna yo'q: shu hisob ({accountNo}) bo'yicha kamida bitta «{(incoming ? "Поступление на расчетный счет" : "Списание с расчетного счета")}» ni qo'lda kiriting.", null));
+                    continue;
+                }
+                if (await ExistsAsync(set, t.Row, l, party.Key, ct))
                 {
                     results.Add(new WriteResult(i, "duplicate", "Allaqachon kiritilgan (raqam, summa va kontragent bir xil).", null));
                     continue;
                 }
-                var created = await client.CreateAsync(set, Body(template, l, party.Key), ct);
-                results.Add(new WriteResult(i, "created", $"Qoralama yaratildi ({(incoming ? "kirim" : "chiqim")}, {party.Name}).", created.Get("Number")));
+                var created = await client.CreateAsync(set, Body(t.Row, l, party.Key, accountKey, operation, t.SameOperation), ct);
+                var note = t.SameOperation ? "" : " Namuna boshqa operatsiya turida edi — hisoblarni 1C da tanlang.";
+                results.Add(new WriteResult(i, "created", $"Qoralama yaratildi ({(incoming ? "kirim" : "chiqim")}, {party.Name}).{note}", created.Get("Number")));
             }
             catch (OneCException e)
             {
@@ -92,15 +109,58 @@ public sealed class BankDocumentWriter(ODataClient client)
         return results;
     }
 
+    static string Digits(string s) => new(s.Where(char.IsAsciiDigit).ToArray());
+
+    /// <summary>O'z bank hisoblarimiz: raqam (faqat raqamlar) → Ref_Key.</summary>
+    async Task<Dictionary<string, string>> OurAccountsAsync(CancellationToken ct)
+    {
+        IReadOnlyList<ODataRow> rows;
+        try { rows = await client.QueryAsync(BankAccountsSet, top: 0, select: "Ref_Key,НомерСчета,DeletionMark", ct: ct); }
+        catch (OneCException e)
+        {
+            throw new ReportException($"1C da «Банковские счета» ({BankAccountsSet}) OData orqali o'qilmadi — tarkibga qo'shing. {e.Message}");
+        }
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var r in rows)
+        {
+            if (r.Fields.TryGetValue("DeletionMark", out var del) && del.ValueKind == JsonValueKind.True) continue;
+            var no = Digits(r.Get("НомерСчета"));
+            if (no.Length > 0) map.TryAdd(no, r.Get("Ref_Key"));
+        }
+        return map;
+    }
+
+    /// <summary>Shu hisob va operatsiya turidagi oxirgi hujjat; bo'lmasa — shu hisobdagi istalgan (SameOperation = false).</summary>
+    async Task<(ODataRow? Row, bool SameOperation)> TemplateAsync(string set, string accountKey, string operation, CancellationToken ct)
+    {
+        var byAccount = $"DeletionMark eq false and СчетОрганизации_Key eq guid'{accountKey}'";
+        try
+        {
+            var exact = await client.QueryAsync(set, top: 1, filter: byAccount + $" and ВидОперации eq '{operation}'", orderBy: "Date desc", ct: ct);
+            if (exact.Count > 0) return (exact[0], true);
+        }
+        catch (OneCException e) when (e.StatusCode is 400 or 500)
+        {
+            // operatsiya turi maydoni boshqacha — faqat hisob bo'yicha qidiramiz
+        }
+        var any = await client.QueryAsync(set, top: 1, filter: byAccount, orderBy: "Date desc", ct: ct);
+        return (any.Count > 0 ? any[0] : null, false);
+    }
+
     /// <summary>Hujjat tanasi: namunadagi doimiy maydonlar + ko'chirma qiymatlari (faqat namunada bor maydonlar).</summary>
-    internal static JsonObject Body(ODataRow template, BankLine l, string partyKey)
+    internal static JsonObject Body(ODataRow template, BankLine l, string partyKey, string accountKey, string operation, bool sameOperation)
     {
         var body = new JsonObject();
         foreach (var f in CopyFields)
+        {
+            if (!sameOperation && OperationDependent.Contains(f)) continue;
             if (template.Fields.TryGetValue(f, out var v) && v.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False)
                 body[f] = JsonNode.Parse(v.GetRawText());
+        }
 
         void Set(string field, JsonNode? value) { if (template.Fields.ContainsKey(field)) body[field] = value; }
+        Set("СчетОрганизации_Key", accountKey);
+        Set("ВидОперации", operation);
         var date = l.Date!.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "T00:00:00";
         Set("Date", date);
         Set("Контрагент_Key", partyKey);

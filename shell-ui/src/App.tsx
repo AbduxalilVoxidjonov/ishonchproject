@@ -176,7 +176,10 @@ export default function App() {
             <ReportsPage selected={selected} onPickBase={() => setSection('bases')} onCopy={(t) => void copy(t)} onNotify={toast} />
           )}
           {section === 'unsellable' && <UnsellablePage onCopy={(t) => void copy(t)} onNotify={toast} />}
-          {section === 'ai' && <AiPage selected={selected} onOpenSettings={() => setSection('help')} />}
+          {/* AI sahifasi doim joyida (yashiriladi): boshqa bo'limga o'tib qaytganda suhbat saqlanadi */}
+          <div className={section === 'ai' ? 'h-full' : 'hidden'}>
+            <AiPage active={section === 'ai'} selected={selected} onOpenSettings={() => setSection('help')} />
+          </div>
           {section === 'help' && (
             <HelpPage
               app={state.app}

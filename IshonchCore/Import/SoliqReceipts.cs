@@ -7,7 +7,9 @@ namespace IshonchCore.Import;
 
 public sealed record ReceiptItem(string Name, string Mxik, decimal Qty, decimal Price, decimal Sum, decimal Vat);
 
-public sealed record Receipt(DateOnly Date, string Number, string Terminal, decimal Cash, decimal Card, decimal Total, decimal Vat, IReadOnlyList<ReceiptItem> Items);
+/// <summary>Chek. Qaytarish (возврат) chekida summalar MANFIY — kunlik yig'indidan ayiriladi.</summary>
+public sealed record Receipt(DateOnly Date, string Number, string Terminal, decimal Cash, decimal Card, decimal Total, decimal Vat, IReadOnlyList<ReceiptItem> Items,
+    bool IsRefund = false);
 
 /// <summary>
 /// my.soliq.uz (onlayn-KKM) cheklari eksporti: Excel (.xlsx/.xls) yoki CSV. Ustunlar sarlavha nomi bo'yicha topiladi
@@ -17,7 +19,7 @@ public static class SoliqReceiptsParser
 {
     public const int MaxFileBytes = 20 * 1024 * 1024;
 
-    enum Col { Date, Time, Number, Fiscal, Terminal, Cash, Card, Total, Item, Mxik, Qty, Price, ItemSum, Vat }
+    enum Col { Date, Time, Number, Fiscal, Terminal, Cash, Card, Total, Item, Mxik, Qty, Price, ItemSum, Vat, Type }
 
     // Aniq moslik (sarlavha to'liq shu matn) — kategoriya bo'yicha
     static readonly (Col Col, string[] Names)[] Synonyms =
@@ -37,7 +39,16 @@ public static class SoliqReceiptsParser
         (Col.Price, ["цена", "цена за единицу", "narx", "нарх", "birlik narxi"]),
         (Col.ItemSum, ["стоимость", "сумма товара", "сумма позиции", "tovar summasi", "qiymati", "қиймати"]),
         (Col.Vat, ["ндс", "сумма ндс", "в т.ч. ндс", "в том числе ндс", "qqs", "qqs summasi", "ққс", "ққс суммаси"]),
+        (Col.Type, ["тип чека", "тип", "вид чека", "тип операции", "операция", "вид операции", "тип документа", "признак расчета",
+                    "chek turi", "turi", "amal turi", "operatsiya turi", "чек тури", "тури", "амал тури"]),
     ];
+
+    /// <summary>Qaytarish cheki: «Возврат», «Qaytarish», «Қайтариш», «Refund», «Return».</summary>
+    internal static bool IsRefundType(string type)
+    {
+        var t = type.ToLowerInvariant();
+        return t.Contains("возврат") || t.Contains("qaytar") || t.Contains("қайтар") || t.Contains("refund") || t.Contains("return");
+    }
 
     static string Norm(string s) =>
         string.Join(' ', (s ?? "").ToLowerInvariant().Replace('ё', 'е').Replace('ʻ', '\'').Replace('‘', '\'').Replace('’', '\'')
@@ -139,7 +150,7 @@ public static class SoliqReceiptsParser
         string Cell(string[] row, Col c) => map.TryGetValue(c, out var i) && i < row.Length ? row[i].Trim() : "";
         var hasItems = map.ContainsKey(Col.Item) || map.ContainsKey(Col.Mxik);
 
-        var receipts = new List<(DateOnly Date, string Number, string Terminal, decimal Cash, decimal Card, decimal? Total, List<ReceiptItem> Items, decimal Vat)>();
+        var receipts = new List<(DateOnly Date, string Number, string Terminal, decimal Cash, decimal Card, decimal? Total, List<ReceiptItem> Items, decimal Vat, bool Refund)>();
         var index = new Dictionary<string, int>();
         for (var r = headerRow + 1; r < rows.Count; r++)
         {
@@ -148,12 +159,14 @@ public static class SoliqReceiptsParser
             var number = Cell(row, Col.Number);
             var terminal = Cell(row, Col.Terminal);
             var fiscal = Cell(row, Col.Fiscal);
-            var key = $"{date:yyyyMMdd}|{terminal}|{(number.Length > 0 ? number : fiscal.Length > 0 ? fiscal : "r" + r)}";
+            var refund = IsRefundType(Cell(row, Col.Type));
+            // Bir xil raqamli sotuv va qaytarish cheklari aralashmasin
+            var key = $"{date:yyyyMMdd}|{terminal}|{(refund ? "R" : "S")}|{(number.Length > 0 ? number : fiscal.Length > 0 ? fiscal : "r" + r)}";
             var vat = Num(Cell(row, Col.Vat));
             if (!index.TryGetValue(key, out var at) || !hasItems)
             {
                 receipts.Add((date, number.Length > 0 ? number : fiscal, terminal, Num(Cell(row, Col.Cash)), Num(Cell(row, Col.Card)),
-                    map.ContainsKey(Col.Total) ? Num(Cell(row, Col.Total)) : null, [], 0m));
+                    map.ContainsKey(Col.Total) ? Num(Cell(row, Col.Total)) : null, [], 0m, refund));
                 at = receipts.Count - 1;
                 index[key] = at;
             }
@@ -172,7 +185,9 @@ public static class SoliqReceiptsParser
         return receipts.Select(x =>
         {
             var total = x.Total ?? (x.Items.Count > 0 ? x.Items.Sum(i => i.Sum) : x.Cash + x.Card);
-            return new Receipt(x.Date, x.Number, x.Terminal, x.Cash, x.Card, total, x.Vat, x.Items);
+            // Qaytarish: eksportda summa musbat ham, manfiy ham bo'lishi mumkin — doim manfiy qilinadi
+            decimal Sign(decimal v) => x.Refund ? -Math.Abs(v) : v;
+            return new Receipt(x.Date, x.Number, x.Terminal, Sign(x.Cash), Sign(x.Card), Sign(total), Sign(x.Vat), x.Items, x.Refund);
         }).ToList();
     }
 
@@ -236,6 +251,7 @@ public static class SoliqReceiptsParser
         }).ToList();
 
         var mismatch = days.Count(d => d.ContainsKey(ReportTable.ToneKey));
+        var refunds = receipts.Where(r => r.IsRefund).ToList();
         var terminals = receipts.Select(r => r.Terminal).Where(t => t.Length > 0).Distinct().Count();
         return new ReportTable("Soliq cheklari — kunma-kun", $"{receipts.Min(r => r.Date):dd.MM.yyyy} — {receipts.Max(r => r.Date):dd.MM.yyyy} · {receipts.Count} ta chek",
         [
@@ -250,6 +266,9 @@ public static class SoliqReceiptsParser
         },
         [
             terminals > 0 ? $"Fiskal modullar: {terminals} ta." : "Faylda fiskal modul ustuni yo'q.",
+            refunds.Count > 0
+                ? $"Qaytarish cheklari: {refunds.Count} ta, jami {(-refunds.Sum(r => r.Total)).ToString("N2", CultureInfo.GetCultureInfo("ru-RU"))} — summalardan ayirildi."
+                : "Qaytarish cheklari yo'q (yoki faylda chek turi ustuni yo'q).",
             mismatch > 0 ? $"{mismatch} ta kunda naqd + karta ≠ jami — faylni tekshiring." : "Naqd + karta har kuni jamiga teng.",
             "Bu oldindan ko'rish: 1C ga yozilmadi. Kunlik sotuv hujjatlarini 1C da shu jami bo'yicha solishtiring.",
         ]);

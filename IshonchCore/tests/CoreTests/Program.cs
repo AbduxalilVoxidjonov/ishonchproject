@@ -130,10 +130,12 @@ Console.WriteLine("COM manbai (1C so'rov tili)");
 Console.WriteLine("COM worker protokoli (soxta worker, haqiqiy protokol kodi)");
 {
     var fakeDll = typeof(FakeRunner).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().First(m => m.Key == "FakeComWorker").Value!;
+    var marker = Path.Combine(Path.GetTempPath(), "ishonch-fake-" + Guid.NewGuid().ToString("N"));
     ComWorkerRunner Runner(string mode, TimeSpan? timeout = null) => new(() =>
     {
         var psi = new ProcessStartInfo("dotnet") { ArgumentList = { fakeDll } };
         psi.Environment["FAKE_MODE"] = mode;
+        psi.Environment["FAKE_MARKER"] = marker;
         return psi;
     }, ComWorkerRunner.ConnectionString("tas-1cbuxapp-01", "baza01", "Админ", "p\"q"), timeout);
 
@@ -153,6 +155,13 @@ Console.WriteLine("COM worker protokoli (soxta worker, haqiqiy protokol kodi)");
         await Throws<ComNotAvailableException>(() => r.AccountingRegistersAsync(CancellationToken.None), "komponent ro'yxatdan o'tmagan → OData ga o'tish mumkin", "comcntr");
     using (var r = Runner("loginfail"))
         await Throws<OneCException>(() => r.AccountingRegistersAsync(CancellationToken.None), "1C xatosi matni bilan", "Идентификация");
+    using (var r = Runner("failonce"))
+    {
+        await Throws<OneCException>(() => r.AccountingRegistersAsync(CancellationToken.None), "1-urinish: server topilmadi", "не обнаружен");
+        var again = await r.AccountingRegistersAsync(CancellationToken.None);
+        Check(again.Count == 1 && r.ConnectedWith is not null, "ulanish xatosidan keyin qayta ulanadi («ulanilmagan» xatosi yo'q)");
+        File.Delete(marker);
+    }
     using (var r = Runner("hang", TimeSpan.FromSeconds(2)))
     {
         var sw = Stopwatch.StartNew();
@@ -260,6 +269,17 @@ Console.WriteLine("AI yordamchi (soxta Anthropic server)");
     Check(fbEcho.GetArrayLength() == 2 && fbEcho[0].GetProperty("type").GetString() == "fallback" && fbEcho[1].GetProperty("type").GetString() == "text",
         "fallback bloki o'z joyida qaytarildi, oldingi tool_use tashlandi");
 
+    // Kutilmagan turdagi vosita xatosi butun javobni buzmaydi
+    var crashBot = new Assistant(client, new CrashingTools(), ctx);
+    api.Replies.Enqueue("""
+        {"id":"msg_c1","type":"message","role":"assistant","model":"claude-opus-5-5","stop_reason":"tool_use","stop_sequence":null,
+         "usage":{"input_tokens":1,"output_tokens":1},"content":[{"type":"tool_use","id":"tu_c","name":"boom","input":{}}]}
+        """);
+    api.Replies.Enqueue("""{"id":"msg_c2","type":"message","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1},"content":[{"type":"text","text":"Vosita ishlamadi, lekin javob bor."}]}""");
+    var crash = await crashBot.AskAsync("Sinov");
+    Check(crash.Text.StartsWith("Vosita ishlamadi") && crash.ToolCalls.Single().IsError && crash.ToolCalls[0].Error!.StartsWith("ObjectDisposedException"),
+        "kutilmagan vosita xatosi (ObjectDisposedException) is_error bo'lib qaytadi, javob yo'qolmaydi");
+
     // Server xatosi: tarix tiklanadi
     var before = msgs.GetArrayLength();
     api.FailNext = true;
@@ -313,16 +333,24 @@ Console.WriteLine("1C ga hujjat yozish (qoralama)");
         "СекцияДокумент=Платежное поручение", "Номер=16", "Дата=05.10.2026", "Сумма=250000.50", "ПлательщикСчет=20208000100000001001",
         "ПолучательИНН=309999999", "НазначениеПлатежа=Ижара", "КонецДокумента",
         "СекцияДокумент=Платежное поручение", "Номер=17", "Дата=07.10.2026", "Сумма=777.25", "ПлательщикСчет=20208000100000001001",
-        "ПолучательИНН=303333333", "НазначениеПлатежа=Товар учун тўлов", "КонецДокумента", "КонецФайла");
+        "ПолучательИНН=303333333", "НазначениеПлатежа=Товар учун тўлов", "КонецДокумента",
+        "СекцияРасчСчет", "РасчСчет=20208000100000009999", "КонецРасчСчет",
+        "СекцияДокумент=Платежное поручение", "Номер=18", "Дата=08.10.2026", "Сумма=100.00", "ПлательщикСчет=20208000100000009999",
+        "ПолучательИНН=303333333", "НазначениеПлатежа=Boshqa hisobdan", "КонецДокумента", "КонецФайла");
     var st3 = BankStatementParser.Parse(Encoding.UTF8.GetBytes(sample3));
+    Check(st3.Accounts.Count == 2 && st3.Account == "20208000100000001001", "faylda 2 ta o'z hisobi");
     var fake = new Fake1C { WithBankDocs = true };
     using var c = new ODataClient(new OneCConnection("http://srv/b", "Админ", "123"), fake);
-    var res = await new BankDocumentWriter(c).CreateDraftsAsync(st3, [0, 1, 2], "301000100");
-    Check(res.Select(r => r.Status).SequenceEqual(["duplicate", "skipped", "created"]), "takroriy, noma'lum kontragent, yangi — holatlar to'g'ri");
+    var res = await new BankDocumentWriter(c).CreateDraftsAsync(st3, [0, 1, 2, 3], "301000100");
+    Check(res.Select(r => r.Status).SequenceEqual(["duplicate", "skipped", "created", "skipped"]), "takroriy, noma'lum kontragent, yangi, 1C da yo'q hisob — holatlar to'g'ri");
+    Check(res[3].Message.Contains("20208000100000009999"), "1C da yo'q hisob raqami xabarda");
     Check(fake.Posts.Count == 1 && fake.Posts[0].StartsWith("Document_СписаниеСРасчетногоСчета "), "faqat bitta POST, chiqim hujjatiga");
     var body = JsonDocument.Parse(fake.Posts[0][(fake.Posts[0].IndexOf(' ') + 1)..]).RootElement;
-    Check(body.GetProperty("Организация_Key").GetString() == "org-1" && body.GetProperty("ВидОперации").GetString() == "ОплатаПоставщику",
-        "namunadan doimiy maydonlar ko'chirildi");
+    Check(body.GetProperty("Организация_Key").GetString() == "org-1" && body.GetProperty("ВидОперации").GetString() == "ОплатаПоставщику"
+          && body.GetProperty("СчетОрганизации_Key").GetString() == "acc-1", "bank hisobi ko'chirmadan (namunadagi acc-old emas), operatsiya — chiqim uchun to'g'ri");
+    Check(fake.Queries.Any(q => q.Contains("СчетОрганизации_Key eq guid'acc-1'") && q.Contains("ВидОперации eq 'ОплатаПоставщику'")),
+        "namuna shu hisob va shu operatsiya bo'yicha qidiriladi");
+    Check(body.GetProperty("СчетУчетаРасчетовСКонтрагентом_Key").GetString() == "a6010", "mos namuna — hisoblar ko'chiriladi");
     Check(body.GetProperty("Контрагент_Key").GetString() == "b0000000-0000-0000-0000-000000000002" && body.GetProperty("СуммаДокумента").GetDecimal() == 777.25m
           && body.GetProperty("Date").GetString() == "2026-10-07T00:00:00" && body.GetProperty("НомерВходящегоДокумента").GetString() == "17",
         "kontragent (INN bo'yicha), summa, sana, raqam ko'chirmadan");
@@ -332,11 +360,21 @@ Console.WriteLine("1C ga hujjat yozish (qoralama)");
     Check(row.GetProperty("СуммаПлатежа").GetDecimal() == 777.25m && !row.TryGetProperty("ДоговорКонтрагента_Key", out _),
         "to'lov taqsimoti: faqat summa, eski shartnoma ko'chirilmaydi");
     Check(res[2].Number == "0000-000077" && body.GetProperty("Комментарий").GetString() == BankDocumentWriter.Marker, "1C raqami qaytdi, izohda belgi");
+    var fake2 = new Fake1C { WithBankDocs = true, NoOperationTemplate = true };
+    using (var c3 = new ODataClient(new OneCConnection("http://srv/b", "Админ", "123"), fake2))
+    {
+        var r2 = await new BankDocumentWriter(c3).CreateDraftsAsync(st3, [2], "301000100");
+        var body2 = JsonDocument.Parse(fake2.Posts.Single()[(fake2.Posts.Single().IndexOf(' ') + 1)..]).RootElement;
+        Check(r2[0].Status == "created" && r2[0].Message.Contains("boshqa operatsiya turida") && !body2.TryGetProperty("СчетУчетаРасчетовСКонтрагентом_Key", out _)
+              && body2.GetProperty("ВидОперации").GetString() == "ОплатаПоставщику", "mos operatsiya namunasi yo'q — hisoblar ko'chirilmaydi, ogohlantirish");
+    }
     var tbl = BankDocumentWriter.ToTable(st3, res);
     Check(tbl.Subtitle.StartsWith("1 ta qoralama") && (string?)tbl.Rows[1].GetValueOrDefault(ReportTable.ToneKey) == "warn", "natija jadvali");
+    var pv = await new BankImportPreview(c).BuildAsync(st3, "301000100");
+    Check(pv.Subtitle.StartsWith("Hisoblar 20208000100000001001, 20208000100000009999") && (string)pv.Rows[3]["dir"]! == "Chiqim", "ko'rishda ikkala hisob va yo'nalish");
     using var c2 = new ODataClient(new OneCConnection("http://srv/b", "Админ", "123"), new Fake1C());
     await Throws<ReportException>(() => new BankDocumentWriter(c2).CreateDraftsAsync(st3, [2], "301000100"), "hujjat turi nashr qilinmagan", "nashr qilinmagan");
-    await Throws<ReportException>(() => new BankDocumentWriter(c).CreateDraftsAsync(st3, [5], "301000100"), "noto'g'ri qator raqami", "qayta yuklang");
+    await Throws<ReportException>(() => new BankDocumentWriter(c).CreateDraftsAsync(st3, [9], "301000100"), "noto'g'ri qator raqami", "qayta yuklang");
 }
 
 Console.WriteLine("Soliq cheklari");
@@ -369,6 +407,18 @@ Console.WriteLine("Soliq cheklari");
     var rc = SoliqReceiptsParser.Parse(Encoding.GetEncoding(1251).GetBytes(ru), "export.csv");
     Check(rc.Count == 1 && rc[0].Total == 150m && rc[0].Items.Count == 0 && rc[0].Vat == 16.07m, "ruscha sarlavha, Windows-1251, tovarsiz chek");
     await Throws<ReportException>(() => Task.FromResult(SoliqReceiptsParser.Parse(Encoding.UTF8.GetBytes("a;b\n1;2"), "x.csv")), "chek jadvali bo'lmasa — tushunarli xato", "Дата/Sana");
+    // Qaytarish cheklari: bir xil raqamli sotuv va qaytarish; qaytarish summasi faylda musbat
+    var withRefund = "Дата;Номер чека;Тип чека;Наличные;Пластик;Сумма чека;НДС\r\n" +
+        "06.10.2026;1;Продажа;100 000,00;0;100 000,00;10 714,29\r\n" +
+        "06.10.2026;2;Продажа;0;50 000,00;50 000,00;5 357,14\r\n" +
+        "06.10.2026;1;Возврат;30 000,00;0;30 000,00;3 214,29\r\n";
+    var rr = SoliqReceiptsParser.Parse(Encoding.UTF8.GetBytes(withRefund), "r.csv");
+    Check(rr.Count == 3 && rr.Count(x => x.IsRefund) == 1 && rr.Single(x => x.IsRefund).Total == -30_000m, "qaytarish alohida chek, summasi manfiy");
+    var rt = SoliqReceiptsParser.DailySummary(rr);
+    Check((decimal)rt.Rows[0]["total"]! == 120_000m && (decimal)rt.Rows[0]["cash"]! == 70_000m && (decimal)rt.Rows[0]["vat"]! == 12_857.14m,
+        "kunlik jami: 150 000 − 30 000 = 120 000; naqd va QQS ham ayirildi");
+    Check(rt.Notes.Any(n => n.StartsWith("Qaytarish cheklari: 1 ta")), "izohda qaytarishlar soni");
+    Check(SoliqReceiptsParser.Parse(Encoding.UTF8.GetBytes("Sana;Chek turi;Jami\n06.10.2026;Qaytarish;-5000\n"), "u.csv")[0].Total == -5000m, "o'zbekcha «Qaytarish», manfiy summa ham manfiy qoladi");
 }
 
 Console.WriteLine("CSV");
@@ -412,6 +462,8 @@ sealed class Fake1C : HttpMessageHandler
     public string? LastAuth;
     public bool NoRegister;
     public bool WithBankDocs;
+    /// <summary>Shu operatsiya turidagi namuna yo'q (faqat hisob bo'yicha topiladi).</summary>
+    public bool NoOperationTemplate;
     public List<string> Paths { get; } = [];
     public List<string> Posts { get; } = [];
     public List<string> Queries { get; } = [];
@@ -444,11 +496,16 @@ sealed class Fake1C : HttpMessageHandler
                   {"value":[{"name":"Catalog_Контрагенты"},{"name":"ChartOfAccounts_Хозрасчетный"},{"name":"AccountingRegister_Хозрасчетный"},
                   {"name":"Document_ПоступлениеНаРасчетныйСчет"},{"name":"Document_СписаниеСРасчетногоСчета"}]}
                   """,
+            "Catalog_БанковскиеСчета" => """
+                  {"value":[{"Ref_Key":"acc-1","НомерСчета":"2020 8000 1000 0000 1001","DeletionMark":false},
+                  {"Ref_Key":"acc-del","НомерСчета":"20208000100000007777","DeletionMark":true}]}
+                  """,
+            "Document_ПоступлениеНаРасчетныйСчет" or "Document_СписаниеСРасчетногоСчета" when NoOperationTemplate && query.Contains("ВидОперации eq") => """{"value":[]}""",
             "Document_ПоступлениеНаРасчетныйСчет" when query.Contains("НомерВходящегоДокумента eq '15'") => """{"value":[{"Ref_Key":"old-15"}]}""",
             "Document_ПоступлениеНаРасчетныйСчет" or "Document_СписаниеСРасчетногоСчета" when query.Contains("НомерВходящегоДокумента") => """{"value":[]}""",
             "Document_ПоступлениеНаРасчетныйСчет" or "Document_СписаниеСРасчетногоСчета" => """
                   {"value":[{"Ref_Key":"tpl","Number":"0000-000050","Date":"2026-09-30T00:00:00","Posted":true,"DeletionMark":false,
-                  "Организация_Key":"org-1","СчетОрганизации_Key":"acc-1","ВидОперации":"ОплатаПоставщику","СчетУчетаРасчетовСКонтрагентом_Key":"a6010",
+                  "Организация_Key":"org-1","СчетОрганизации_Key":"acc-old","ВидОперации":"ПрочееСписание","СчетУчетаРасчетовСКонтрагентом_Key":"a6010",
                   "Контрагент_Key":"old-party","СуммаДокумента":1,"НазначениеПлатежа":"eski","НомерВходящегоДокумента":"9","ДатаВходящегоДокумента":"2026-09-30T00:00:00",
                   "Комментарий":"","СуммаНДС":99,
                   "РасшифровкаПлатежа":[{"LineNumber":"1","ДоговорКонтрагента_Key":"old-contract","СуммаПлатежа":1,"СтавкаНДС":"НДС12"}]}]}
@@ -611,4 +668,11 @@ sealed class FailingRunner(Exception error) : IOneCQueryRunner
     public Task<IReadOnlyList<string>> AccountingRegistersAsync(CancellationToken ct) => Task.FromException<IReadOnlyList<string>>(error);
     public Task<QueryTable> QueryAsync(string text, IReadOnlyList<QueryParam> parameters, CancellationToken ct) => Task.FromException<QueryTable>(error);
     public void Dispose() { }
+}
+
+sealed class CrashingTools : IAssistantTools
+{
+    public IReadOnlyList<ToolSpec> Specs { get; } = [new("boom", "sinov", new Dictionary<string, object>(), [])];
+    public Task<string> RunAsync(string name, IReadOnlyDictionary<string, JsonElement> input, CancellationToken ct) =>
+        throw new ObjectDisposedException("HttpClient");
 }
