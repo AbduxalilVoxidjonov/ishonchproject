@@ -142,6 +142,20 @@ export function createMock(): Bridge {
         notes: ['Hujjatlar O\'TKAZILMAGAN (qoralama): 1C da ochib, shartnoma va QQS ni tekshirib, «Провести» qiling.', 'Sinov rejimi — 1C ga hech narsa yozilmadi.'],
       };
     },
+    'import.bankCompare': () => methods['import.esfCompare']({}),
+    'import.esfCompare': () => ({
+      title: 'Soliq hisob-fakturalari ↔ 1C', subtitle: '01.10.2026 — 31.10.2026 · 4 ta ESF, 1C da 4 ta sotuv/xarid',
+      columns: [{ key: 'status', title: 'Holat', kind: 'text' }, { key: 'date', title: 'Sana', kind: 'date' }, { key: 'number', title: '№', kind: 'text' }, { key: 'party', title: 'Kontragent', kind: 'text' },
+        { key: 'inn', title: 'INN', kind: 'text' }, { key: 'amount', title: 'Faylda', kind: 'money' }, { key: 'amount1c', title: '1C da', kind: 'money' }, { key: 'diff', title: 'Farq', kind: 'money' },
+        { key: 'doc', title: '1C hujjati', kind: 'text' }, { key: 'note', title: 'Izoh', kind: 'text' }],
+      rows: [
+        { status: 'Summa farqli', date: '2026-10-07', number: '77', party: 'Yetkazuvchi', inn: '304444444', amount: 90000, amount1c: 95000, diff: -5000, doc: '0000-000040 от 08.10.2026', note: 'Xarid', _tone: 'warn' },
+        { status: '1C da yo\'q', date: '2026-10-09', number: '14', party: 'Yangi', inn: '305555555', amount: 10000, amount1c: null, diff: null, doc: '', note: 'Sotuv', _tone: 'warn' },
+        { status: 'Faylda yo\'q', date: '2026-10-20', number: '0000-000020', party: 'Firma', inn: '306666666', amount: null, amount1c: 7000, diff: null, doc: '0000-000020 от 20.10.2026', note: 'Sotuv', _tone: 'warn' },
+        { status: 'Mos', date: '2026-10-03', number: '12', party: 'Green', inn: '302222222', amount: 1000000, amount1c: 1000000, diff: 0, doc: '0000-000012 от 03.10.2026', note: 'Sotuv' },
+      ],
+      totals: null, notes: ['Mos: 1 · Summa farqli: 1 · 1C da yo\'q: 1 · Faylda yo\'q: 1', 'Sinov rejimi — namunaviy ma\'lumot.'],
+    }),
     'report.excel': () => ({ path: 'C:\\Users\\buxgalter\\Documents\\Ishonch\\Hisobotlar\\hisobot.xlsx', name: 'hisobot.xlsx', sentToTelegram: false }),
     'write.set': (a) => {
       integrations.allowWrite = !!a.allow;

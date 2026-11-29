@@ -935,6 +935,26 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
 
     public IReadOnlyList<JournalEntry> Journal(int limit) => journal.Read(limit);
 
+    public async Task<ReportTable> CompareBankAsync(BaseEntry b, byte[] file, CancellationToken ct)
+    {
+        var st = BankStatementParser.Parse(file);
+        var from = st.From ?? st.Lines.Where(l => l.Date is not null).Select(l => l.Date!.Value).DefaultIfEmpty(DateOnly.FromDateTime(DateTime.Today)).Min();
+        var to = st.To ?? st.Lines.Where(l => l.Date is not null).Select(l => l.Date!.Value).DefaultIfEmpty(DateOnly.FromDateTime(DateTime.Today)).Max();
+        var docs = await Reports(b).Data.DocumentsAsync(new Period(from, to), "bank", ct);
+        var t = Reconcile.Bank(st, b.Inn, docs);
+        Log.Write($"Bank solishtiruvi {b.Db}: {st.Lines.Count} to'lov, 1C da {docs.Count} hujjat");
+        return Remember(b, t);
+    }
+
+    public async Task<ReportTable> CompareEsfAsync(BaseEntry b, byte[] file, string fileName, Period period, CancellationToken ct)
+    {
+        var esf = EsfFileParser.Parse(file, fileName);
+        var docs = await Reports(b).Data.DocumentsAsync(period, "trade", ct);
+        var t = Reconcile.Esf(esf, b.Inn, docs, period);
+        Log.Write($"Soliq solishtiruvi {b.Db} {period}: {esf.Count} ESF, 1C da {docs.Count} hujjat");
+        return Remember(b, t);
+    }
+
     (BaseEntry? Base, ReportTable Table)? lastReport;
 
     /// <summary>Sahifaga ketayotgan jadvalni eslab qoladi — «Excel» tugmasi uni qayta so'ramasdan saqlaydi.</summary>

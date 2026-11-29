@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Diagnostics;
 using System.Net;
 using System.Reflection;
@@ -228,6 +229,51 @@ Console.WriteLine("AI vositalari: hisobotlar, tekshiruv, akt");
     var st = await tools.RunAsync("party_statement", In("""{"party":"Ishonch Savdo","from":"2026-10-01","to":"2026-10-31"}"""), CancellationToken.None);
     Check(st.Contains("\"closing\":300") && st.Contains("Реализация"), "party_statement");
     Check(tools.Specs.Select(t => t.Name).Distinct().Count() == tools.Specs.Count, "vosita nomlari takrorlanmaydi");
+}
+
+Console.WriteLine("Solishtirish: bank va soliq ↔ 1C");
+{
+    OneCDocument D(string kind, string date, string number, string inNumber, string inn, decimal sum, bool posted = true) =>
+        new(kind, DateTime.Parse(date, CultureInfo.InvariantCulture), number, inNumber, null, "Firma " + inn, inn, sum, posted);
+    var esfCsv = string.Join("\n",
+        "Hisob-fakturalar reestri",
+        "Номер СФ;Дата СФ;ИНН продавца;Продавец;ИНН покупателя;Покупатель;Наименование;Сумма с НДС;НДС;Статус",
+        "12;03.10.2026;301000100;Biz;302222222;Green;Shakar;600 000,00;64 285,71;Подписан",
+        "12;03.10.2026;301000100;Biz;302222222;Green;Un;400 000,00;42 857,14;Подписан",
+        "13;05.10.2026;301000100;Biz;303333333;Navbahor;Non;250000;0;Подписан",
+        "77;07.10.2026;304444444;Yetkazuvchi;301000100;Biz;Qog'oz;90000;0;Подписан",
+        "14;09.10.2026;301000100;Biz;305555555;Yangi;Tuz;10000;0;Подписан",
+        "15;10.10.2026;301000100;Biz;302222222;Green;Tuz;5000;0;Отклонен",
+        "99;10.10.2026;309999999;Boshqa;308888888;Boshqa2;Tuz;5000;0;Подписан");
+    var esf = EsfFileParser.Parse(Encoding.UTF8.GetBytes(esfCsv), "esf.csv");
+    Check(esf.Count == 6 && esf[0].Total == 1_000_000m && esf[0].Vat == 107_142.85m, "ESF: tovar qatorlari hujjatga birlashadi, sarlavha qidiriladi");
+    var docs = new List<OneCDocument>
+    {
+        D("sale", "2026-10-03", "0000-000012", "", "302222222", 1_000_000m),
+        D("sale", "2026-10-05", "0000-000099", "", "303333333", 250_000m),
+        D("purchase", "2026-10-08", "0000-000040", "77", "304444444", 95_000m),
+        D("sale", "2026-10-10", "0000-000015", "", "302222222", 5_000m, posted: false),
+        D("sale", "2026-10-20", "0000-000020", "", "306666666", 7_000m),
+    };
+    var t = Reconcile.Esf(esf, "301000100", docs, oct);
+    string St(string number) => (string)t.Rows.First(r => (string)r["number"]! == number)["status"]!;
+    Check(St("12") == "Mos" && St("13") == "Mos (raqam farqli)" && St("77") == "Summa farqli" && St("14") == "1C da yo'q"
+          && St("15") == "Rad etilgan, 1C da bor" && St("99") == "Boshqa firma", "ESF holatlari: mos, raqam farqli, summa farqli, 1C da yo'q, rad etilgan, boshqa firma");
+    Check(t.Rows.Any(r => (string)r["status"]! == "Faylda yo'q" && (string)r["inn"]! == "306666666"), "1C da bor, faylda yo'q");
+    Check((decimal)t.Rows.First(r => (string)r["number"]! == "77")["diff"]! == -5_000m && t.Notes[0].StartsWith("DIQQAT"), "farq summasi; boshqa firma ogohlantirishi");
+    Check(Reconcile.NormNumber("0000-000012") == "12" && Reconcile.NormNumber("СФ-12") == "12", "hujjat raqami normallashadi");
+    await Throws<ReportException>(() => Task.FromResult(Reconcile.Esf(esf, "", docs, oct)), "firma INN siz yo'nalish aniqlanmaydi", "INN");
+    await Throws<ReportException>(() => Task.FromResult(EsfFileParser.Parse(Encoding.UTF8.GetBytes("a;b\n1;2"), "x.csv")), "noma'lum fayl", "topilmadi");
+
+    var bankText = string.Join("\r\n", "1CClientBankExchange", "Кодировка=Windows", "ДатаНачала=01.10.2026", "ДатаКонца=31.10.2026", "РасчСчет=20208000100000001001",
+        "СекцияДокумент=Платежное поручение", "Номер=15", "Дата=03.10.2026", "Сумма=1500000.00", "ПлательщикСчет=20208000900000002002", "ПлательщикИНН=302222222",
+        "Плательщик1=Green", "ПолучательСчет=20208000100000001001", "ПолучательИНН=301000100", "Получатель1=Biz", "НазначениеПлатежа=Оплата", "КонецДокумента",
+        "СекцияДокумент=Платежное поручение", "Номер=16", "Дата=05.10.2026", "Сумма=250000.50", "ПлательщикСчет=20208000100000001001", "ПлательщикИНН=301000100",
+        "Плательщик1=Biz", "ПолучательСчет=20208000700000003003", "ПолучательИНН=309999999", "Получатель1=Ijara", "НазначениеПлатежа=Ijara", "КонецДокумента", "КонецФайла");
+    var st = BankStatementParser.Parse(Encoding.UTF8.GetBytes(bankText));
+    var bt = Reconcile.Bank(st, "301000100", [D("bank_in", "2026-10-03", "0000-000001", "15", "302222222", 1_500_000m), D("bank_out", "2026-10-30", "0000-000002", "88", "307777777", 1m)]);
+    Check((string)bt.Rows.First(r => (string)r["number"]! == "15")["status"]! == "Mos" && (string)bt.Rows.First(r => (string)r["number"]! == "16")["status"]! == "1C da yo'q"
+          && bt.Rows.Any(r => (string)r["status"]! == "Faylda yo'q"), "bank: mos, 1C da yo'q, ko'chirmada yo'q");
 }
 
 Console.WriteLine("Baza tekshiruvi va hamma firmalar");

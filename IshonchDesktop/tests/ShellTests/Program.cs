@@ -220,6 +220,14 @@ Console.WriteLine("Tekshiruv, akt sverka, jurnal, yozish ruxsati");
     Check(Ok(Reply("""{"id":13,"method":"journal.list"}""", a)), "journal.list");
 }
 
+{
+    var a = new FakeActions(bases);
+    Check(Ok(Reply("""{"id":1,"method":"import.bankCompare","args":{"id":1,"content":"MUNDbGllbnRCYW5r"}}""", a)) && a.Log.Last() == "bankCompare:1:12", "import.bankCompare");
+    Check(Ok(Reply("""{"id":2,"method":"import.esfCompare","args":{"id":1,"content":"MUNDbGllbnRCYW5r","fileName":"esf.xlsx","from":"2026-10-01","to":"2026-10-31"}}""", a))
+          && a.Log.Last() == "esfCompare:1:esf.xlsx:01.10.2026 — 31.10.2026", "import.esfCompare");
+    Check(!Ok(Reply("""{"id":3,"method":"import.esfCompare","args":{"id":1,"content":"MUNDbGllbnRCYW5r","fileName":"esf.xlsx"}}""", a)), "esfCompare: davrsiz rad");
+}
+
 Console.WriteLine("Hodisa");
 {
     var ev = JsonDocument.Parse(ShellProtocol.Event("update.status", new UpdateDto(true, null))).RootElement;
@@ -405,4 +413,16 @@ sealed class FakeActions(List<BaseEntry> bases) : IShellActions
 
     public IReadOnlyList<IshonchCore.Audit.JournalEntry> Journal(int limit) => [new(DateTime.Now, "act", "Firma", "Akt", "done", "")];
     public void SetAllowWrite(bool allow) { AllowWrite = allow; Log.Add("write:" + allow); }
+
+    public Task<ReportTable> CompareBankAsync(BaseEntry b, byte[] file, CancellationToken ct)
+    {
+        Log.Add($"bankCompare:{b.Id}:{file.Length}");
+        return Task.FromResult(new ReportTable("Bank ↔ 1C", "", [], [], null, []));
+    }
+
+    public Task<ReportTable> CompareEsfAsync(BaseEntry b, byte[] file, string fileName, Period period, CancellationToken ct)
+    {
+        Log.Add($"esfCompare:{b.Id}:{fileName}:{period}");
+        return Task.FromResult(new ReportTable("ESF ↔ 1C", "", [], [], null, []));
+    }
 }

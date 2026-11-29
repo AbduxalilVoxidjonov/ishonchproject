@@ -112,6 +112,10 @@ public interface IShellActions
     /// <summary>format — "docx" yoki "xlsx"; telegram — saqlangach Telegramga ham yuborish.</summary>
     Task<SavedFileDto> SaveActAsync(BaseEntry b, Period period, string party, string format, bool telegram, CancellationToken ct);
     IReadOnlyList<JournalEntry> Journal(int limit);
+    /// <summary>Bank ko'chirmasi ↔ 1C bank hujjatlari (faqat o'qish).</summary>
+    Task<ReportTable> CompareBankAsync(BaseEntry b, byte[] file, CancellationToken ct);
+    /// <summary>Soliq hisob-fakturalari (ESF eksporti) ↔ 1C sotuv/xarid hujjatlari (faqat o'qish).</summary>
+    Task<ReportTable> CompareEsfAsync(BaseEntry b, byte[] file, string fileName, Period period, CancellationToken ct);
     /// <summary>«1C ga yozishga ruxsat» — o'chiq bo'lsa 1C ga hech qanday yozuv bajarilmaydi.</summary>
     void SetAllowWrite(bool allow);
 }
@@ -414,6 +418,17 @@ public static class ShellProtocol
                 if (party.Length > MaxPartyLength) throw new ShellException("Kontragent nomi juda uzun.");
                 if (method == "act.run") return await a.ActAsync(b, period, party, ct);
                 return await a.SaveActAsync(b, period, party, OneOf(args, "format", DocFormats), Bool(args, "telegram"), ct);
+            }
+            case "import.bankCompare":
+                return await a.CompareBankAsync(Base(args, a), File(args), ct);
+            case "import.esfCompare":
+            {
+                var b = Base(args, a);
+                var name = Str(args, "fileName");
+                if (name.Length is 0 or > 200) throw new ShellException("Fayl nomi noto'g'ri.");
+                var period = new Period(Date(args, "from"), Date(args, "to"));
+                period.Validate();
+                return await a.CompareEsfAsync(b, File(args), name, period, ct);
             }
             case "journal.list":
                 return a.Journal(200);

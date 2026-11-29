@@ -43,6 +43,8 @@ public sealed class FallbackAccountingData(IAccountingData com, Func<IAccounting
 
     public Task<IReadOnlyList<PartyCard>> PartiesAsync(CancellationToken ct) => Run(d => d.PartiesAsync(ct));
 
+    public Task<IReadOnlyList<OneCDocument>> DocumentsAsync(Period period, string kind, CancellationToken ct) => Run(d => d.DocumentsAsync(period, kind, ct));
+
     public Task<IReadOnlyList<CorrTurnover>> CorrTurnoversAsync(Period period, IReadOnlyList<string> prefixes, CancellationToken ct) =>
         Run(d => d.CorrTurnoversAsync(period, prefixes, ct));
 
