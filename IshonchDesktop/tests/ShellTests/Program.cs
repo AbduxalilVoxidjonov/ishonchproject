@@ -171,7 +171,9 @@ Console.WriteLine("Bank importi");
     Check(!Ok(Reply("""{"id":6,"method":"import.bankCreate","args":{"id":1,"content":"MUNDbGllbnRCYW5r","lines":[-1]}}""", a)), "manfiy qator rad");
     Check(!Ok(Reply("""{"id":7,"method":"import.bankCreate","args":{"id":1,"content":"MUNDbGllbnRCYW5r","lines":["1"]}}""", a)), "matnli qator rad");
     Check(Ok(Reply("""{"id":8,"method":"import.receipts","args":{"content":"MUNDbGllbnRCYW5r","fileName":"cheklar.xlsx"}}""", a))
-          && a.Log.Last() == "receipts:cheklar.xlsx:12", "soliq cheklari: bazasiz, fayl nomi bilan");
+          && a.Log.Last() == "receipts:cheklar.xlsx:12:", "soliq cheklari: bazasiz, fayl nomi bilan");
+    Check(Ok(Reply("""{"id":10,"method":"import.receipts","args":{"id":2,"content":"MUNDbGllbnRCYW5r","fileName":"c.csv"}}""", a))
+          && a.Log.Last() == "receipts:c.csv:12:301000200", "soliq cheklari: baza tanlangan bo'lsa — firma INN i tekshiruv uchun");
     Check(!Ok(Reply("""{"id":9,"method":"import.receipts","args":{"content":"MUNDbGllbnRCYW5r","fileName":""}}""", a)), "fayl nomisiz rad");
 }
 
@@ -185,6 +187,27 @@ Console.WriteLine("Sotib bo'lmaydigan kodlar");
     Check(!Ok(Reply("""{"id":3,"method":"unsellable.remove","args":{"items":[]}}""", a)), "bo'sh ro'yxat rad");
     Check(!Ok(Reply("""{"id":4,"method":"unsellable.remove","args":{"items":[{"code":""}]}}""", a)), "bo'sh kod rad");
     Check(!Ok(Reply("""{"id":5,"method":"app.open","args":{"target":"unsellable"}}""", a)), "eski tab ochish buyrug'i endi yo'q");
+}
+
+Console.WriteLine("Tekshiruv, akt sverka, jurnal, yozish ruxsati");
+{
+    var a = new FakeActions(bases);
+    var chk = Reply("""{"id":1,"method":"checks.run","args":{"id":1,"date":"2026-10-31"}}""", a);
+    Check(Ok(chk) && a.Log.Last() == "checks:1:2026-10-31" && chk.GetProperty("result").GetProperty("items")[0].GetProperty("level").GetString() == "ok"
+          && chk.GetProperty("result").TryGetProperty("errors", out _), "checks.run: natija camelCase, hisoblangan maydonlar bilan");
+    Check(!Ok(Reply("""{"id":2,"method":"checks.run","args":{"id":1}}""", a)), "checks.run: sanasiz rad");
+    Check(Ok(Reply("""{"id":3,"method":"checks.batch","args":{"date":"2026-10-31"}}""", a)) && a.Log.Last() == "batch:2026-10-31", "checks.batch");
+    Check(Ok(Reply("""{"id":4,"method":"checks.batchInfo"}""", a)) && Ok(Reply("""{"id":5,"method":"checks.export"}""", a)), "batchInfo, export");
+    var act = Reply("""{"id":6,"method":"act.save","args":{"id":2,"from":"2026-01-01","to":"2026-10-31","party":" Ishonch Savdo ","format":"docx","telegram":true}}""", a);
+    Check(Ok(act) && a.Log.Last() == "actSave:2:Ishonch Savdo:docx:True" && act.GetProperty("result").GetProperty("sentToTelegram").GetBoolean(), "act.save: Word + Telegram");
+    Check(!Ok(Reply("""{"id":7,"method":"act.save","args":{"id":2,"from":"2026-01-01","to":"2026-10-31","party":"X","format":"pdf"}}""", a)), "act.save: noma'lum format rad");
+    Check(!Ok(Reply("""{"id":8,"method":"act.run","args":{"id":2,"from":"2026-01-01","to":"2026-10-31","party":"  "}}""", a)), "act.run: kontragentsiz rad");
+    Check(!Ok(Reply("""{"id":9,"method":"act.run","args":{"id":2,"from":"2026-01-01","to":"2026-10-31","party":"PARTY"}}""".Replace("PARTY", new string('x', 301)), a)), "act.run: juda uzun nom rad");
+    Check(Ok(Reply("""{"id":10,"method":"act.run","args":{"id":2,"from":"2026-01-01","to":"2026-10-31","party":"A"}}""", a)) && a.Log.Last() == "act:2:01.01.2026 — 31.10.2026:A", "act.run");
+    Check(Ok(Reply("""{"id":11,"method":"act.parties","args":{"id":2,"date":"2026-10-31"}}""", a)), "act.parties");
+    var w = Reply("""{"id":12,"method":"write.set","args":{"allow":true}}""", a);
+    Check(Ok(w) && w.GetProperty("result").GetProperty("allowWrite").GetBoolean() && a.Log.Last() == "write:True", "write.set → sozlamalar qaytadi");
+    Check(Ok(Reply("""{"id":13,"method":"journal.list"}""", a)), "journal.list");
 }
 
 Console.WriteLine("Hodisa");
@@ -205,6 +228,7 @@ Console.WriteLine("TypeScript va C# ro'yxatlari bir xil");
         Check(Union(text, "HelpAction").SetEquals(ShellProtocol.HelpActions), "HelpAction = ShellProtocol.HelpActions");
         Check(Union(text, "ReportKind").SetEquals(ShellProtocol.ReportKinds), "ReportKind = ShellProtocol.ReportKinds");
         Check(Union(text, "OneCMode").SetEquals(ShellProtocol.OneCModes), "OneCMode = ShellProtocol.OneCModes");
+        Check(Union(text, "DocFormat").SetEquals(ShellProtocol.DocFormats), "DocFormat = ShellProtocol.DocFormats");
     }
 }
 
@@ -275,7 +299,8 @@ sealed class FakeActions(List<BaseEntry> bases) : IShellActions
         return new OneCTestDto(true, "Ulandi", 42);
     }
 
-    public IntegrationsDto GetIntegrations() => new(true, "/v", 12, true, "-100123");
+    public bool AllowWrite { get; set; }
+    public IntegrationsDto GetIntegrations() => new(true, "/v", 12, true, "-100123", AllowWrite);
 
     public Task SaveAiAsync(string? apiKey, string? knowledgePath, CancellationToken ct)
     {
@@ -317,9 +342,9 @@ sealed class FakeActions(List<BaseEntry> bases) : IShellActions
 
     public void RemoveUnsellable(IReadOnlyList<UnsellableKeyDto> keys) => Log.Add("unsell:" + string.Join(",", keys.Select(k => k.Code)));
 
-    public ReportTable PreviewReceipts(byte[] file, string fileName)
+    public ReportTable PreviewReceipts(byte[] file, string fileName, string ourInn)
     {
-        Log.Add($"receipts:{fileName}:{file.Length}");
+        Log.Add($"receipts:{fileName}:{file.Length}:{ourInn}");
         return new ReportTable("Cheklar", "", [], [], null, []);
     }
 
@@ -333,4 +358,39 @@ sealed class FakeActions(List<BaseEntry> bases) : IShellActions
             [new Dictionary<string, object?> { ["date"] = "2026-10-02", ["close"] = -50.5m, [ReportTable.ToneKey] = "warn" }],
             null, []);
     }
+
+    public Task<IshonchCore.Checks.CheckReport> RunChecksAsync(BaseEntry b, DateOnly date, CancellationToken ct)
+    {
+        Log.Add($"checks:{b.Id}:{date:yyyy-MM-dd}");
+        return Task.FromResult(new IshonchCore.Checks.CheckReport(date, "COM", "BHMS", [new("trial_ok", "ok", "ОСВ balansda", "")], 100m));
+    }
+
+    public BatchInfoDto GetBatchInfo() => new(3, 2, false, null, []);
+
+    public Task<IReadOnlyList<IshonchCore.Checks.BatchCheckRow>> RunBatchChecksAsync(DateOnly date, CancellationToken ct)
+    {
+        Log.Add($"batch:{date:yyyy-MM-dd}");
+        return Task.FromResult<IReadOnlyList<IshonchCore.Checks.BatchCheckRow>>([new("k", "Firma", "ok", 0, 0, "Joyida", 1m, null, 1.5)]);
+    }
+
+    public void CancelBatchChecks() => Log.Add("batch.cancel");
+    public SavedFileDto ExportBatchChecks() => new("/tmp/a.xlsx", "a.xlsx", false);
+
+    public Task<IReadOnlyList<string>> ActPartiesAsync(BaseEntry b, DateOnly date, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<string>>(["Ishonch Savdo"]);
+
+    public Task<ReportTable> ActAsync(BaseEntry b, Period period, string party, CancellationToken ct)
+    {
+        Log.Add($"act:{b.Id}:{period}:{party}");
+        return Task.FromResult(new ReportTable("Akt", "", [], [], null, []));
+    }
+
+    public Task<SavedFileDto> SaveActAsync(BaseEntry b, Period period, string party, string format, bool telegram, CancellationToken ct)
+    {
+        Log.Add($"actSave:{b.Id}:{party}:{format}:{telegram}");
+        return Task.FromResult(new SavedFileDto("/tmp/akt." + format, "akt." + format, telegram));
+    }
+
+    public IReadOnlyList<IshonchCore.Audit.JournalEntry> Journal(int limit) => [new(DateTime.Now, "act", "Firma", "Akt", "done", "")];
+    public void SetAllowWrite(bool allow) { AllowWrite = allow; Log.Add("write:" + allow); }
 }

@@ -1,21 +1,24 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle, CheckCircle2, ClipboardCopy, Cpu, FileUp, Receipt, ShieldCheck, KeyRound, Loader2, Play, PlugZap, Save, Scale, Send, Wallet, Landmark, BookOpen,
-  type LucideIcon,
+  ListChecks, Handshake, FileText, FileSpreadsheet, type LucideIcon,
 } from 'lucide-react';
 import { bridge } from '../lib/bridge';
 import { formatCell, monthRange, toTsv } from '../lib/format';
-import type { BaseInfo, Integrations, OneCInfo, OneCMode, OneCTest, ReportKind, ReportTable } from '../lib/types';
+import type { BaseInfo, CheckReport, DocFormat, Integrations, OneCInfo, OneCMode, OneCTest, ReportKind, ReportTable, SavedFile } from '../lib/types';
 import { Button, Card, PageHeader, cx } from '../components/ui';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { CheckView } from '../components/CheckView';
 
-type TabId = ReportKind | 'bankImport' | 'receipts';
+type TabId = ReportKind | 'checks' | 'act' | 'bankImport' | 'receipts';
 
 const kinds: { id: TabId; title: string; hint: string; icon: LucideIcon; singleDate?: boolean; file?: 'bank' | 'receipts' }[] = [
+  { id: 'checks', title: 'Tekshiruv', hint: 'Raqamlar tekshiruvi: ОСВ balansi, manfiy kassa/bank, ombor, qarzlar, soliqlar', icon: ListChecks, singleDate: true },
   { id: 'trialBalance', title: 'ОСВ', hint: 'Aylanma-saldo vedomosti — barcha hisoblar', icon: BookOpen },
   { id: 'cash', title: 'Kassa', hint: '50xx kunma-kun, manfiy kunlar', icon: Wallet },
   { id: 'bank', title: 'Bank', hint: '51xx/52xx kunma-kun', icon: Landmark },
   { id: 'debts', title: 'Qarzlar', hint: 'Debitor/kreditor kontragentlar bo\'yicha', icon: Scale, singleDate: true },
+  { id: 'act', title: 'Akt sverka', hint: 'Kontragent bilan solishtirma dalolatnoma — Word yoki Excel', icon: Handshake },
   { id: 'bankImport', title: 'Bank importi', hint: 'Bank-klient fayli (1CClientBankExchange) — 1C bilan solishtirib ko\'rish', icon: FileUp, file: 'bank' },
   { id: 'receipts', title: 'Soliq cheklari', hint: 'my.soliq.uz cheklari (Excel/CSV) — kunma-kun yig\'indi', icon: Receipt, file: 'receipts' },
 ];
@@ -43,6 +46,11 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
   const [writing, setWriting] = useState(false);
   const [range, setRange] = useState(() => monthRange(-1));
   const [table, setTable] = useState<ReportTable | null>(null);
+  const [check, setCheck] = useState<CheckReport | null>(null);
+  const [party, setParty] = useState('');
+  const [parties, setParties] = useState<string[]>([]);
+  const [saving, setSaving] = useState<DocFormat | null>(null);
+  const [actTelegram, setActTelegram] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -61,7 +69,13 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
     }
   }, [selected]);
 
-  useEffect(() => { setTable(null); setError(null); setInfo(null); void loadInfo(); }, [loadInfo]);
+  useEffect(() => { setTable(null); setCheck(null); setError(null); setInfo(null); setParty(''); setParties([]); void loadInfo(); }, [loadInfo]);
+
+  // Akt sverka uchun kontragentlar (qarzi borlar) — tab ochilganda bir marta
+  useEffect(() => {
+    if (kind !== 'act' || !selected || !info?.user || !info.hasPassword || parties.length > 0) return;
+    bridge.call<string[]>('act.parties', { id: selected.id, date: range.to }).then(setParties).catch(() => undefined);
+  }, [kind, selected, info, range.to, parties.length]);
 
   if (!selected) {
     return (
@@ -82,12 +96,22 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
     setRunning(true);
     setError(null);
     try {
+      if (kind === 'checks') {
+        setTable(null);
+        setCheck(await bridge.call<CheckReport>('checks.run', { id: selected.id, date: range.to }));
+        return;
+      }
+      if (kind === 'act') {
+        if (!party.trim()) throw new Error('Kontragentni tanlang.');
+        setTable(await bridge.call<ReportTable>('act.run', { id: selected.id, from: range.from, to: range.to, party: party.trim() }));
+        return;
+      }
       if (current.file) {
         if (!file) throw new Error('Faylni tanlang.');
         if (file.size > 20 * 1024 * 1024) throw new Error('Fayl juda katta (20 MB dan ortiq).');
         const content = toBase64(await file.arrayBuffer());
         setTable(current.file === 'receipts'
-          ? await bridge.call<ReportTable>('import.receipts', { content, fileName: file.name })
+          ? await bridge.call<ReportTable>('import.receipts', { id: selected.id, content, fileName: file.name })
           : await bridge.call<ReportTable>('import.bank', { id: selected.id, content }));
         return;
       }
@@ -95,9 +119,22 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
       setTable(await bridge.call<ReportTable>('report.run', { id: selected.id, kind, from, to: range.to }));
     } catch (e) {
       setTable(null);
+      setCheck(null);
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setRunning(false);
+    }
+  };
+
+  const saveAct = async (format: DocFormat) => {
+    setSaving(format);
+    try {
+      const f = await bridge.call<SavedFile>('act.save', { id: selected.id, from: range.from, to: range.to, party: party.trim(), format, telegram: actTelegram });
+      onNotify(`Saqlandi: ${f.name}${f.sentToTelegram ? ' · Telegramga yuborildi' : ''}`, 'success');
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e), 'error');
+    } finally {
+      setSaving(null);
     }
   };
 
@@ -115,14 +152,14 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
         <div className="flex flex-wrap items-end gap-4">
           <div>
             <div className="mb-1.5 text-xs font-medium text-slate-500">Hisobot</div>
-            <div className="flex rounded-lg border border-slate-200 p-0.5 dark:border-slate-700" role="tablist">
+            <div className="flex flex-wrap rounded-lg border border-slate-200 p-0.5 dark:border-slate-700" role="tablist">
               {kinds.map((k) => (
                 <button
                   key={k.id}
                   role="tab"
                   aria-selected={kind === k.id}
                   title={k.hint}
-                  onClick={() => { setKind(k.id); setTable(null); setFile(null); }}
+                  onClick={() => { setKind(k.id); setTable(null); setCheck(null); setFile(null); setError(null); }}
                   className={cx(
                     'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium',
                     kind === k.id ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',
@@ -142,6 +179,14 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
             </label>
           ) : (
             <>
+          {kind === 'act' && (
+              <label className="text-sm">
+                <div className="mb-1.5 text-xs font-medium text-slate-500">Kontragent</div>
+                <input list="act-parties" value={party} onChange={(e) => setParty(e.target.value)} className={cx(inputCls, 'w-72')}
+                  placeholder={parties.length ? `${parties.length} ta — yozing yoki tanlang` : '1C dagi nomi (masalan Green Market)'} maxLength={300} />
+                <datalist id="act-parties">{parties.map((p) => <option key={p} value={p} />)}</datalist>
+              </label>
+            )}
           {!current.singleDate && (
               <label className="text-sm">
                 <div className="mb-1.5 text-xs font-medium text-slate-500">Dan</div>
@@ -158,9 +203,10 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
             </div>
             </>
           )}
-          <Button variant="primary" icon={running ? Loader2 : Play} onClick={() => void run()} disabled={running || (!ready && current.file !== 'receipts') || (current.file ? !file : !range.to || (!current.singleDate && !range.from))}
+          <Button variant="primary" icon={running ? Loader2 : Play} onClick={() => void run()}
+            disabled={running || (!ready && current.file !== 'receipts') || (current.file ? !file : !range.to || (!current.singleDate && !range.from)) || (kind === 'act' && !party.trim())}
             className={cx('ml-auto', running && '[&>svg]:animate-spin')}>
-            {running ? 'Olinmoqda…' : current.file ? 'Ko\'rib chiqish' : 'Shakllantirish'}
+            {running ? 'Olinmoqda…' : current.file ? 'Ko\'rib chiqish' : kind === 'checks' ? 'Tekshirish' : 'Shakllantirish'}
           </Button>
         </div>
         {!ready && current.file !== 'receipts' && <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">Avval «1C ulanish» da shu baza uchun login va parolni kiriting.</p>}
@@ -214,6 +260,21 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
         </ConfirmDialog>
       )}
 
+      {kind === 'act' && table && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm dark:border-slate-800 dark:bg-slate-900">
+          <span className="text-slate-600 dark:text-slate-300">Imzo uchun hujjat: chap tomon — bizning ma'lumot, o'ng tomon — kontragent to'ldiradi.</span>
+          {telegram && (
+            <label className="ml-auto flex items-center gap-2 text-slate-600 dark:text-slate-300">
+              <input type="checkbox" checked={actTelegram} onChange={(e) => setActTelegram(e.target.checked)} className="h-4 w-4 accent-brand-600" /> Telegramga ham
+            </label>
+          )}
+          <Button icon={saving === 'docx' ? Loader2 : FileText} disabled={saving !== null} className={telegram ? '' : 'ml-auto'} onClick={() => void saveAct('docx')}>Word</Button>
+          <Button icon={saving === 'xlsx' ? Loader2 : FileSpreadsheet} disabled={saving !== null} onClick={() => void saveAct('xlsx')}>Excel</Button>
+        </div>
+      )}
+
+      {check && kind === 'checks' && <CheckView report={check} />}
+
       {table && (
         <ReportView
           table={table}
@@ -226,8 +287,10 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
           } : undefined}
         />
       )}
-      {!table && !error && !running && ready && (
-        <div className="grid flex-1 place-items-center text-sm text-slate-400">Hisobot va davrni tanlab, «Shakllantirish» ni bosing.</div>
+      {!table && !check && !error && !running && ready && (
+        <div className="grid flex-1 place-items-center text-sm text-slate-400">
+          {kind === 'checks' ? 'Sanani tanlab, «Tekshirish» ni bosing.' : kind === 'act' ? 'Kontragent va davrni tanlab, «Shakllantirish» ni bosing.' : 'Hisobot va davrni tanlab, «Shakllantirish» ni bosing.'}
+        </div>
       )}
     </div>
   );
@@ -245,7 +308,8 @@ function ConnectionCard({ base, info, onSaved }: { base: BaseInfo; info: OneCInf
   const [comServer, setComServer] = useState(info.comServer);
   const [comBase, setComBase] = useState(info.comBase);
   const [comStatus, setComStatus] = useState(info.comStatus);
-  const needsRegistration = /o'TMAGAN/.test(comStatus);
+  // Ro'yxatdan o'tkazish shart emas (comcntr.dll to'g'ridan-to'g'ri yuklanadi) — tugma faqat zaxira yo'l sifatida
+  const needsRegistration = /ro'yxatdan o'tmagan/i.test(comStatus);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>(null);
 
@@ -308,8 +372,8 @@ function ConnectionCard({ base, info, onSaved }: { base: BaseInfo; info: OneCInf
                   setComStatus(r.message);
                   setStatus({ tone: r.ok ? 'ok' : 'error', text: r.message });
                 } catch (e) { setStatus({ tone: 'error', text: e instanceof Error ? e.message : String(e) }); } finally { setBusy(false); }
-              })()} title="comcntr.dll ni regsvr32 bilan ro'yxatdan o'tkazadi — Windows administrator ruxsatini so'raydi">
-                COM ni ro'yxatdan o'tkazish
+              })()} title="Odatda kerak emas. Agar to'g'ridan-to'g'ri yuklash ishlamasa — comcntr.dll ni regsvr32 bilan ro'yxatdan o'tkazadi (administrator ruxsati so'raladi)">
+                COM ni ro'yxatdan o'tkazish (ixtiyoriy)
               </Button>
             )}
           </div>
@@ -344,7 +408,7 @@ function ConnectionCard({ base, info, onSaved }: { base: BaseInfo; info: OneCInf
         </p>
       )}
       <p className="mt-2 text-xs text-slate-400">
-        COM: kompyuterda 1C platformasi va ro'yxatdan o'tgan COM (comcntr.dll) kerak. OData: bazada «Standart OData interfeysi» nashr qilingan
+        COM: kompyuterda 1C platformasi kerak (comcntr.dll ro'yxatdan o'tkazilmasa ham ishlaydi; server talab qilgan versiya o'zi tanlanadi). OData: bazada «Standart OData interfeysi» nashr qilingan
         bo'lishi kerak (bank importi va AI ning umumiy 1C so'rovi doim OData orqali).
       </p>
     </Card>

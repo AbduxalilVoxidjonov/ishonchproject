@@ -5,11 +5,11 @@ using IshonchCore.Reports;
 
 namespace IshonchCore.Import;
 
-public sealed record ReceiptItem(string Name, string Mxik, decimal Qty, decimal Price, decimal Sum, decimal Vat);
+public sealed record ReceiptItem(string Name, string Mxik, decimal Qty, decimal Price, decimal Sum, decimal Vat, decimal Discount = 0m);
 
 /// <summary>Chek. Qaytarish (возврат) chekida summalar MANFIY — kunlik yig'indidan ayiriladi.</summary>
 public sealed record Receipt(DateOnly Date, string Number, string Terminal, decimal Cash, decimal Card, decimal Total, decimal Vat, IReadOnlyList<ReceiptItem> Items,
-    bool IsRefund = false);
+    bool IsRefund = false, string Fiscal = "", string SellerInn = "");
 
 /// <summary>
 /// my.soliq.uz (onlayn-KKM) cheklari eksporti: Excel (.xlsx/.xls) yoki CSV. Ustunlar sarlavha nomi bo'yicha topiladi
@@ -19,7 +19,7 @@ public static class SoliqReceiptsParser
 {
     public const int MaxFileBytes = 20 * 1024 * 1024;
 
-    enum Col { Date, Time, Number, Fiscal, Terminal, Cash, Card, Total, Item, Mxik, Qty, Price, ItemSum, Vat, Type }
+    enum Col { Date, Time, Number, Fiscal, Terminal, Cash, Card, Total, Item, Mxik, Qty, Price, ItemSum, Vat, Type, SellerInn, Discount }
 
     // Aniq moslik (sarlavha to'liq shu matn) — kategoriya bo'yicha
     static readonly (Col Col, string[] Names)[] Synonyms =
@@ -39,6 +39,9 @@ public static class SoliqReceiptsParser
         (Col.Price, ["цена", "цена за единицу", "narx", "нарх", "birlik narxi"]),
         (Col.ItemSum, ["стоимость", "сумма товара", "сумма позиции", "tovar summasi", "qiymati", "қиймати"]),
         (Col.Vat, ["ндс", "сумма ндс", "в т.ч. ндс", "в том числе ндс", "qqs", "qqs summasi", "ққс", "ққс суммаси"]),
+        (Col.SellerInn, ["инн продавца", "инн", "стир", "инн налогоплательщика", "инн/пинфл", "инн пинфл", "stir", "inn", "sotuvchi stiri", "sotuvchi inn",
+                         "сотувчи стири", "стир сотувчи"]),
+        (Col.Discount, ["скидка", "сумма скидки", "дисконт", "chegirma", "chegirma summasi", "чегирма", "чегирма суммаси"]),
         (Col.Type, ["тип чека", "тип", "вид чека", "тип операции", "операция", "вид операции", "тип документа", "признак расчета",
                     "chek turi", "turi", "amal turi", "operatsiya turi", "чек тури", "тури", "амал тури"]),
     ];
@@ -150,7 +153,7 @@ public static class SoliqReceiptsParser
         string Cell(string[] row, Col c) => map.TryGetValue(c, out var i) && i < row.Length ? row[i].Trim() : "";
         var hasItems = map.ContainsKey(Col.Item) || map.ContainsKey(Col.Mxik);
 
-        var receipts = new List<(DateOnly Date, string Number, string Terminal, decimal Cash, decimal Card, decimal? Total, List<ReceiptItem> Items, decimal Vat, bool Refund)>();
+        var receipts = new List<(DateOnly Date, string Number, string Terminal, decimal Cash, decimal Card, decimal? Total, List<ReceiptItem> Items, decimal Vat, bool Refund, string Fiscal, string Inn)>();
         var index = new Dictionary<string, int>();
         for (var r = headerRow + 1; r < rows.Count; r++)
         {
@@ -166,7 +169,8 @@ public static class SoliqReceiptsParser
             if (!index.TryGetValue(key, out var at) || !hasItems)
             {
                 receipts.Add((date, number.Length > 0 ? number : fiscal, terminal, Num(Cell(row, Col.Cash)), Num(Cell(row, Col.Card)),
-                    map.ContainsKey(Col.Total) ? Num(Cell(row, Col.Total)) : null, [], 0m, refund));
+                    map.ContainsKey(Col.Total) ? Num(Cell(row, Col.Total)) : null, [], 0m, refund, fiscal,
+                    new string(Cell(row, Col.SellerInn).Where(char.IsDigit).ToArray())));
                 at = receipts.Count - 1;
                 index[key] = at;
             }
@@ -175,8 +179,9 @@ public static class SoliqReceiptsParser
             {
                 var qty = Num(Cell(row, Col.Qty));
                 var price = Num(Cell(row, Col.Price));
-                var sum = map.ContainsKey(Col.ItemSum) ? Num(Cell(row, Col.ItemSum)) : qty * price;
-                rc.Items.Add(new ReceiptItem(Cell(row, Col.Item), Cell(row, Col.Mxik), qty, price, sum, vat));
+                var discount = Math.Abs(Num(Cell(row, Col.Discount)));
+                var sum = map.ContainsKey(Col.ItemSum) ? Num(Cell(row, Col.ItemSum)) : qty * price - discount;
+                rc.Items.Add(new ReceiptItem(Cell(row, Col.Item), Cell(row, Col.Mxik), qty, price, sum, vat, discount));
             }
             receipts[at] = rc with { Vat = rc.Vat + vat };
         }
@@ -187,9 +192,64 @@ public static class SoliqReceiptsParser
             var total = x.Total ?? (x.Items.Count > 0 ? x.Items.Sum(i => i.Sum) : x.Cash + x.Card);
             // Qaytarish: eksportda summa musbat ham, manfiy ham bo'lishi mumkin — doim manfiy qilinadi
             decimal Sign(decimal v) => x.Refund ? -Math.Abs(v) : v;
-            return new Receipt(x.Date, x.Number, x.Terminal, Sign(x.Cash), Sign(x.Card), Sign(total), Sign(x.Vat), x.Items, x.Refund);
+            return new Receipt(x.Date, x.Number, x.Terminal, Sign(x.Cash), Sign(x.Card), Sign(total), Sign(x.Vat), x.Items, x.Refund, x.Fiscal, x.Inn);
         }).ToList();
     }
+
+    /// <summary>Bir chek faylda ikki marta: bir xil nusxalar birlashtiriladi, farqlilari — ziddiyat sifatida aytiladi.</summary>
+    public static (IReadOnlyList<Receipt> Receipts, int Merged, IReadOnlyList<string> Conflicts) Dedupe(IReadOnlyList<Receipt> receipts)
+    {
+        var result = new List<Receipt>();
+        var conflicts = new List<string>();
+        var merged = 0;
+        foreach (var g in receipts.GroupBy(r => r.Fiscal.Length > 0 ? $"F|{r.Fiscal}|{r.IsRefund}" : $"N|{r.Date}|{r.Terminal}|{r.Number}|{r.IsRefund}|{result.Count}"))
+        {
+            var first = g.First();
+            result.Add(first);
+            foreach (var other in g.Skip(1))
+            {
+                if (other.Total == first.Total && other.Cash == first.Cash && other.Card == first.Card && other.Items.Count == first.Items.Count) merged++;
+                else { conflicts.Add($"Chek {first.Number} (fiskal belgi {first.Fiscal}): faylda ikki xil — {M(first.Total)} va {M(other.Total)}."); result.Add(other); }
+            }
+        }
+        return (result, merged, conflicts);
+    }
+
+    /// <summary>
+    /// Arifmetika: tovar qatori miqdor × narx − chegirma = summa; chek jami = qatorlar yig'indisi; naqd + karta = jami;
+    /// QQS summasi 12% stavkadan oshmaydi. 1 so'mgacha yaxlitlash farqi hisobga olinmaydi.
+    /// </summary>
+    public static IReadOnlyList<string> Validate(IReadOnlyList<Receipt> receipts)
+    {
+        const decimal tol = 1m;
+        var issues = new List<string>();
+        foreach (var r in receipts)
+        {
+            var label = $"{r.Date:dd.MM.yyyy} chek {(r.Number.Length > 0 ? r.Number : "?")}";
+            foreach (var i in r.Items)
+                if (i.Qty != 0 && i.Price != 0 && Math.Abs(Math.Abs(i.Qty * i.Price - i.Discount) - Math.Abs(i.Sum)) > tol)
+                    issues.Add($"{label}: «{i.Name}» {i.Qty:0.###} × {M(i.Price)}{(i.Discount != 0 ? " − " + M(i.Discount) : "")} ≠ {M(i.Sum)}");
+            if (r.Items.Count > 0 && Math.Abs(Math.Abs(r.Items.Sum(i => i.Sum)) - Math.Abs(r.Total)) > tol)
+                issues.Add($"{label}: tovarlar yig'indisi {M(Math.Abs(r.Items.Sum(i => i.Sum)))} ≠ chek jami {M(Math.Abs(r.Total))}");
+            var paid = Math.Abs(r.Cash) + Math.Abs(r.Card);
+            if (paid > 0 && Math.Abs(paid - Math.Abs(r.Total)) > tol)
+                issues.Add($"{label}: naqd + karta {M(paid)} ≠ jami {M(Math.Abs(r.Total))}");
+            if (Math.Abs(r.Vat) > Math.Abs(r.Total) * 12m / 112m + tol)
+                issues.Add($"{label}: QQS {M(Math.Abs(r.Vat))} — 12% stavkadan ko'p");
+        }
+        return issues;
+    }
+
+    /// <summary>Sotuvchi INN i bazadagi firma INN idan farq qiladigan cheklar soni va INN lari.</summary>
+    public static (int Count, IReadOnlyList<string> Inns) Foreign(IReadOnlyList<Receipt> receipts, string ourInn)
+    {
+        var our = (ourInn ?? "").Trim();
+        if (our.Length == 0) return (0, []);
+        var other = receipts.Where(r => r.SellerInn.Length > 0 && r.SellerInn != our).ToList();
+        return (other.Count, other.Select(r => r.SellerInn).Distinct().ToList());
+    }
+
+    static string M(decimal v) => v.ToString("#,##0.00", CultureInfo.InvariantCulture).Replace(",", " ");
 
     static Dictionary<Col, int> MapHeader(string[] row)
     {
@@ -234,8 +294,11 @@ public static class SoliqReceiptsParser
     }
 
     /// <summary>Kunma-kun yig'indi: cheklar soni, naqd, karta, jami, QQS, tovar qatorlari.</summary>
-    public static ReportTable DailySummary(IReadOnlyList<Receipt> receipts)
+    public static ReportTable DailySummary(IReadOnlyList<Receipt> input, string ourInn = "")
     {
+        var (receipts, merged, conflicts) = Dedupe(input);
+        var issues = Validate(receipts);
+        var (foreignCount, foreignInns) = Foreign(receipts, ourInn);
         var days = receipts.GroupBy(r => r.Date).OrderBy(g => g.Key).Select(g =>
         {
             var row = new Dictionary<string, object?>
@@ -265,6 +328,14 @@ public static class SoliqReceiptsParser
             ["items"] = receipts.Sum(r => r.Items.Count).ToString(CultureInfo.InvariantCulture),
         },
         [
+            .. foreignCount > 0
+                ? new[] { $"DIQQAT: {foreignCount} ta chekning sotuvchi INN i ({string.Join(", ", foreignInns)}) bu baza firmasining INN idan ({ourInn}) farq qiladi — boshqa firmaning cheklari bo'lishi mumkin." }
+                : [],
+            .. issues.Count > 0
+                ? new[] { $"Arifmetika tekshiruvi: {issues.Count} ta nomuvofiqlik. " + string.Join("; ", issues.Take(5)) + (issues.Count > 5 ? $"; … yana {issues.Count - 5} ta" : "") + "." }
+                : new[] { "Arifmetika tekshiruvi: miqdor × narx − chegirma, chek jami, naqd + karta va QQS — hammasi mos." },
+            .. merged > 0 ? new[] { $"Faylda {merged} ta chek ikki marta takrorlangan — bir marta hisoblandi." } : [],
+            .. conflicts.Take(3),
             terminals > 0 ? $"Fiskal modullar: {terminals} ta." : "Faylda fiskal modul ustuni yo'q.",
             refunds.Count > 0
                 ? $"Qaytarish cheklari: {refunds.Count} ta, jami {(-refunds.Sum(r => r.Total)).ToString("N2", CultureInfo.GetCultureInfo("ru-RU"))} — summalardan ayirildi."

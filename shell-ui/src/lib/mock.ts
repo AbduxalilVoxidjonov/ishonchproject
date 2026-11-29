@@ -62,11 +62,14 @@ export function createMock(): Bridge {
     ...Array.from({ length: 5 }, (_, i) => ({ code: `0104780001234${i}21Abc${i}`, firm: 'Green Market', inn: '301023857', db: 'baza04', warehouse: 'Asosiy sklad', name: 'Pivo Sarbast 0.5', product: 'Пиво Sarbast 0,5 л', reason: reasons[i % 3], time: `2026-10-0${i + 1} 1${i}:30` })),
     ...Array.from({ length: 3 }, (_, i) => ({ code: `0104600003355${i}21Xyz${i}`, firm: 'Oltin Zargar MChJ', inn: '301015938', db: 'baza03', warehouse: 'Do\'kon', name: 'Sigaret Pall Mall', product: '', reason: reasons[(i + 1) % 3], time: `2026-09-2${i} 09:15` })),
   ];
-  const integrations = { aiConfigured: true, knowledgePath: 'C:\\Users\\buxgalter\\Obsidian\\1c', knowledgeFiles: 1856, telegramConfigured: true, telegramChatId: '-1001234567890' };
+  const integrations = { aiConfigured: true, knowledgePath: 'C:\\Users\\buxgalter\\Obsidian\\1c', knowledgeFiles: 1856, telegramConfigured: true, telegramChatId: '-1001234567890', allowWrite: false };
+  const journal: { time: string; kind: string; base: string; title: string; status: string; detail: string }[] = [];
+  const now = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:00`; };
+  let lastBatch: unknown[] = [];
   const creds = new Map<number, { user: string; password: string | null; remember: boolean; mode: 'auto' | 'com' | 'odata'; comServer: string; comBase: string }>(
     [[1, { user: 'Абдуллаев Ш.', password: 'x', remember: true, mode: 'auto', comServer: '', comBase: '' }]]);
   let comRegistered = false;
-  const comStatus = () => `1C 8.3.25.1374 (32-bit) o'rnatilgan. ${comRegistered ? 'COM ro\'yxatdan o\'tgan (32-bit)' : 'COM ro\'yxatdan o\'TMAGAN — «COM ni ro\'yxatdan o\'tkazish» ni bosing'}.`;
+  const comStatus = () => `1C 8.3.25.1374 (64-bit) o'rnatilgan. Jami 2 ta platforma topildi. ${comRegistered ? 'COM ro\'yxatdan o\'tgan (64-bit)' : 'COM ro\'yxatdan o\'tmagan — muammo emas: comcntr.dll to\'g\'ridan-to\'g\'ri yuklanadi (administrator kerak emas)'}.`;
 
   const methods: Record<string, (a: Record<string, unknown>) => unknown> = {
     'onec.get': (a) => {
@@ -86,10 +89,10 @@ export function createMock(): Bridge {
       const c = creds.get(Number(a.id));
       if (c?.password === 'xato') throw new Error('Login yoki parol noto\'g\'ri (401).');
       const m = c?.mode ?? 'auto';
-      const com = comRegistered ? 'COM ulandi: V83.COMConnector (32-bit). Hisobotlar uchun: Хозрасчетный.' : 'COM ishlamadi: comcntr.dll ro\'yxatdan o\'tmagan.';
+      const com = comRegistered ? 'COM ulandi: V83.COMConnector (64-bit). Hisobotlar uchun: Хозрасчетный.' : 'COM ulandi: comcntr.dll to\'g\'ridan-to\'g\'ri (64-bit). Hisobotlar uchun: Хозрасчетный.';
       const od = 'OData ulandi: 412 ta obyekt. Hisobotlar uchun: AccountingRegister_Хозрасчетный.';
-      const msg = m === 'com' ? com : m === 'odata' ? od : `${com} ${od} Hisobotlar ${comRegistered ? 'COM' : 'OData'} orqali olinadi.`;
-      return { ok: m !== 'com' || comRegistered, message: msg, objects: 412 };
+      const msg = m === 'com' ? com : m === 'odata' ? od : `${com} ${od} Hisobotlar COM orqali olinadi.`;
+      return { ok: true, message: msg, objects: 412 };
     },
     'onec.registerCom': () => { comRegistered = true; return { ok: true, message: 'Ro\'yxatdan o\'tdi: 1C 8.3.25.1374 (32-bit). ' + comStatus(), objects: 0 }; },
     'report.run': (a) => sampleReport(String(a.kind), String(a.from), String(a.to)),
@@ -127,6 +130,7 @@ export function createMock(): Bridge {
     'telegram.test': () => ({ ok: true, message: 'Ulandi: @ishonch_bot. Sinov xabari yuborildi.' }),
     'telegram.send': () => null,
     'import.bankCreate': async (a) => {
+      if (!integrations.allowWrite) throw new Error('1C ga yozish o\'chirilgan. Yordam → Sozlamalar → «1C ga yozishga ruxsat» ni yoqing.');
       await new Promise((r) => setTimeout(r, 500));
       const lines = a.lines as number[];
       return {
@@ -137,6 +141,63 @@ export function createMock(): Bridge {
         totals: null,
         notes: ['Hujjatlar O\'TKAZILMAGAN (qoralama): 1C da ochib, shartnoma va QQS ni tekshirib, «Провести» qiling.', 'Sinov rejimi — 1C ga hech narsa yozilmadi.'],
       };
+    },
+    'write.set': (a) => {
+      integrations.allowWrite = !!a.allow;
+      journal.unshift({ time: now(), kind: 'settings', base: '', title: a.allow ? '1C ga yozishga ruxsat YOQILDI' : '1C ga yozishga ruxsat o\'chirildi', status: 'done', detail: '' });
+      return { ...integrations };
+    },
+    'journal.list': () => journal.slice(),
+    'checks.run': async (a) => {
+      await new Promise((r) => setTimeout(r, 600));
+      return {
+        date: String(a.date), source: 'COM', chart: 'BHMS (O\'zbekiston, 4 xonali)', moneyBalance: 61_650_000, errors: 1, warnings: 1, topIssue: 'Kassa: 1 kunda kun oxiri qoldig\'i manfiy',
+        items: [
+          { key: 'cash_days', level: 'error', title: 'Kassa: 1 kunda kun oxiri qoldig\'i manfiy', detail: 'Hujjat sanalarini tekshiring (chiqim kirimdan oldin) yoki yetishmayotgan kirimni kiriting.',
+            columns: ['Sana', 'Kirim', 'Chiqim', 'Kun oxiri'], rows: [['21.10.2026', '1 000 000.00', '19 500 000.00', '-2 750 000.00']] },
+          { key: 'debts_concentration', level: 'warn', title: 'Debitorlikning 72% qismi bitta kontragentda', detail: 'Green Market: 48 600 000.00. Akt sverka yuboring va to\'lov muddatlarini tekshiring.', columns: null, rows: null },
+          { key: 'debts_total', level: 'info', title: 'Debitorlik 67 950 000.00 · kreditorlik 45 550 000.00', detail: 'Bizga qarzdor: 3 ta, biz qarzdormiz: 3 ta kontragent.',
+            columns: ['Kontragent', 'Bizga qarz'], rows: [['Green Market', '48 600 000.00'], ['Navbahor Agro', '12 000 000.00'], ['Ishonch Pharm', '7 350 000.00']] },
+          { key: 'tax_payable', level: 'info', title: 'To\'lanmagan soliqlar: 18 000 000.00', detail: 'Soliq to\'lov muddatlarini tekshiring.', columns: null, rows: null },
+          { key: 'trial_ok', level: 'ok', title: 'ОСВ balansda', detail: 'Dt = Kt (412 650 000.00).', columns: null, rows: null },
+        ],
+      };
+    },
+    'checks.batchInfo': () => ({ total: state.bases.length, ready: Math.min(6, state.bases.length), running: false, lastDate: null, lastRows: lastBatch }),
+    'checks.batch': async () => {
+      const firms = state.bases.slice(0, 6);
+      const rows = [];
+      for (let i = 0; i < firms.length; i++) {
+        await new Promise((r) => setTimeout(r, 350));
+        const status = i === 2 ? 'failed' : i % 3 === 0 ? 'error' : i % 3 === 1 ? 'warn' : 'ok';
+        const row = { id: `k${firms[i].id}`, firm: `${firms[i].firm} (${firms[i].db})`, status, errors: status === 'error' ? 2 : 0, warnings: status === 'warn' ? 1 : 0,
+          topIssue: status === 'error' ? 'ОСВ balanslanmagan' : status === 'warn' ? 'Tovar/materiallarda kredit qoldiq — 1 ta hisob' : 'Joyida',
+          money: status === 'failed' ? null : 12_500_000 * (i + 1), error: status === 'failed' ? '1C foydalanuvchi nomi yoki paroli noto\'g\'ri.' : null, seconds: 4.2 };
+        rows.push(row);
+        emit('checks.progress', row);
+      }
+      lastBatch = rows;
+      journal.unshift({ time: now(), kind: 'checks.batch', base: '', title: `Hamma firmalar tekshiruvi — ${rows.length} baza`, status: 'done', detail: '' });
+      return rows;
+    },
+    'checks.cancel': () => null,
+    'checks.export': () => { notice('Sinov rejimi: Excel Hujjatlar\\Ishonch\\Tekshiruv ga saqlanadi'); return { path: 'C:\\Users\\buxgalter\\Documents\\Ishonch\\Tekshiruv\\a.xlsx', name: 'Hamma firmalar tekshiruvi.xlsx', sentToTelegram: false }; },
+    'act.parties': () => ['Green Market', 'Artamonov Trade', 'Navbahor Agro', 'Silk Road Logistics', 'Ishonch Pharm'],
+    'act.run': (a) => ({
+      title: `Akt sverka: ${a.party}`, subtitle: `${String(a.from).split('-').reverse().join('.')} — ${String(a.to).split('-').reverse().join('.')}`,
+      columns: [{ key: 'date', title: 'Sana', kind: 'date' }, { key: 'doc', title: 'Hujjat', kind: 'text' }, { key: 'account', title: 'Hisob', kind: 'text' },
+        { key: 'dr', title: 'Debet', kind: 'money' }, { key: 'cr', title: 'Kredit', kind: 'money' }],
+      rows: [
+        { date: String(a.from), doc: 'Boshlang\'ich qoldiq', account: '', dr: 32_000_000, cr: 0 },
+        { date: String(a.from).slice(0, 8) + '03', doc: 'Реализация товаров и услуг 0000-000012 от 03.10.2026', account: '4010', dr: 40_000_000, cr: 0 },
+        { date: String(a.from).slice(0, 8) + '15', doc: 'Поступление на расчетный счет 0000-000040 от 15.10.2026', account: '4010', dr: 0, cr: 23_400_000 },
+      ],
+      totals: { date: '', doc: 'Davr aylanmasi', account: '', dr: 40_000_000, cr: 23_400_000 },
+      notes: [`${String(a.to).split('-').reverse().join('.')} holatiga ${a.party} ning firma oldidagi qarzi: 48 600 000.00 so'm.`, 'Harakatlar: 2 ta.', 'Sinov rejimi — namunaviy ma\'lumot.'],
+    }),
+    'act.save': (a) => {
+      journal.unshift({ time: now(), kind: 'act', base: 'Firma', title: `Akt sverka: ${a.party}`, status: 'done', detail: `Akt sverka ${a.party}.${a.format}` });
+      return { path: `C:\\Users\\buxgalter\\Documents\\Ishonch\\Akt sverka\\Akt sverka ${a.party}.${a.format}`, name: `Akt sverka ${a.party}.${a.format}`, sentToTelegram: !!a.telegram };
     },
     'unsellable.list': () => unsellable.map((c) => ({ ...c })),
     'unsellable.remove': (a) => {

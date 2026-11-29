@@ -133,6 +133,58 @@ public sealed class ComAccountingData(IOneCQueryRunner runner) : IAccountingData
         return t.Rows.Select(r => new PartyBalance(Str(r[party]), Str(r[acc]), Dec(r[dr]), Dec(r[cr]))).ToList();
     }
 
+    public async Task<IReadOnlyList<string>> AccountCodesAsync(CancellationToken ct)
+    {
+        var reg = await RegisterAsync(ct);
+        var t = await runner.QueryAsync($"""
+            ВЫБРАТЬ РАЗЛИЧНЫЕ
+                ЕСТЬNULL(Т.Счет.Код, "") КАК Код
+            ИЗ
+                РегистрБухгалтерии.{reg}.Остатки(, , , ) КАК Т
+            """, [], ct);
+        var code = t.Index("Код");
+        return t.Rows.Select(r => Str(r[code])).Where(c => c.Length > 0).ToList();
+    }
+
+    public async Task<PartyStatement> PartyStatementAsync(Period period, IReadOnlyList<string> prefixes, string party, CancellationToken ct)
+    {
+        var reg = await RegisterAsync(ct);
+        var (cond, ps) = AccountCondition(prefixes);
+        var partyParam = new QueryParam("Контрагент", "string", party);
+        var opening = await runner.QueryAsync($"""
+            ВЫБРАТЬ
+                ЕСТЬNULL(СУММА(Т.СуммаОстатокДт - Т.СуммаОстатокКт), 0) КАК Сальдо
+            ИЗ
+                РегистрБухгалтерии.{reg}.Остатки(&Начало, {cond}, , ) КАК Т
+            ГДЕ
+                ПРЕДСТАВЛЕНИЕ(Т.Субконто1) = &Контрагент
+            """, [Date("Начало", Start(period.From)), partyParam, .. ps], ct);
+        var moves = await runner.QueryAsync($"""
+            ВЫБРАТЬ
+                Т.Период КАК Период,
+                ПРЕДСТАВЛЕНИЕ(Т.Регистратор) КАК Документ,
+                ЕСТЬNULL(Т.Счет.Код, "") КАК Счет,
+                СУММА(Т.СуммаОборотДт) КАК Дт,
+                СУММА(Т.СуммаОборотКт) КАК Кт
+            ИЗ
+                РегистрБухгалтерии.{reg}.Обороты(&Начало, &Конец, Регистратор, {cond}, , , , ) КАК Т
+            ГДЕ
+                ПРЕДСТАВЛЕНИЕ(Т.Субконто1) = &Контрагент
+            СГРУППИРОВАТЬ ПО
+                Т.Период,
+                Т.Регистратор,
+                Т.Счет.Код
+            УПОРЯДОЧИТЬ ПО
+                Период
+            """, [Date("Начало", Start(period.From)), Date("Конец", End(period.To)), partyParam, .. ps], ct);
+        var open = opening.Rows.Count > 0 ? Dec(opening.Rows[0][opening.Index("Сальдо")]) : 0m;
+        int p = moves.Index("Период"), doc = moves.Index("Документ"), acc = moves.Index("Счет"), dr = moves.Index("Дт"), cr = moves.Index("Кт");
+        var lines = moves.Rows.Where(r => r[p] is DateTime)
+            .Select(r => new StatementLine((DateTime)r[p]!, Str(r[doc]), Str(r[acc]), Dec(r[dr]), Dec(r[cr])))
+            .Where(l => l.Dr != 0 || l.Cr != 0).ToList();
+        return new PartyStatement(party, open, lines);
+    }
+
     static DateTime Start(DateOnly d) => d.ToDateTime(TimeOnly.MinValue);
     static DateTime End(DateOnly d) => d.ToDateTime(new TimeOnly(23, 59, 59));
 

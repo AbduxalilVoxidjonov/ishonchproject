@@ -5,6 +5,8 @@ using System.Text;
 using System.Text.Json;
 using Anthropic;
 using IshonchCore.Ai;
+using IshonchCore.Checks;
+using IshonchCore.Office;
 using IshonchCore.Import;
 using IshonchCore.Knowledge;
 using IshonchCore.OneC;
@@ -125,6 +127,91 @@ Console.WriteLine("COM manbai (1C so'rov tili)");
 
     var bad = new AccountingReports(new ComAccountingData(new FakeRunner { Registers = ["Хоз; ВЫБРАТЬ"] }));
     await Throws<ReportException>(() => bad.TrialBalanceAsync(oct), "kutilmagan registr nomi so'rovga qo'yilmaydi", "kutilmagan");
+}
+
+Console.WriteLine("Hisoblar rejasi, akt sverka, Excel/Word");
+{
+    Check(ChartPlan.Detect(["5010", "5110", "4010", "6010", "9010"]).Style == ChartStyle.Nsbu, "4 xonali kodlar → BHMS");
+    Check(ChartPlan.Detect(["50", "51", "60.01", "62.01", "76.09", "90.01.1"]).Style == ChartStyle.Russian, "50/60.01/62 → rus uslubi");
+    Check(ChartPlan.Detect([]).Style == ChartStyle.Nsbu, "kod yo'q → BHMS");
+
+    var ru = new FakeRunner { Codes = ["50", "51", "60.01", "62.01", "76"] };
+    var ruRep = new AccountingReports(new ComAccountingData(ru));
+    var debts = await ruRep.DebtsAsync(new DateOnly(2026, 10, 31));
+    var masks = ru.Queries.Last().Params.Where(p => p.Name.StartsWith("Маска")).Select(p => p.Value).ToList();
+    Check(masks.SequenceEqual(["62%", "60%", "76%"]) && debts.Notes.Any(n => n.Contains("rus uslubidagi")), "rus uslubi: qarzlar 62/60/76 bo'yicha");
+    await ruRep.DailyCashAsync(oct, bank: true);
+    Check(ru.Queries.Last().Params.Count(p => p.Name.StartsWith("Маска")) == 4, "rus uslubi: bank 51/52/55/57");
+
+    var runner = new FakeRunner();
+    var rep = new AccountingReports(new ComAccountingData(runner));
+    var st = await rep.StatementAsync(oct, " Ishonch Savdo ");
+    var sq = runner.Queries.Last();
+    Check(sq.Text.Contains("Обороты(&Начало, &Конец, Регистратор") && sq.Params.Any(p => p.Name == "Контрагент" && p.Value == "Ishonch Savdo"),
+        "akt: registrator kesimida, kontragent parametr orqali");
+    Check(st.Opening == 100m && st.Lines.Count == 2 && st.TurnDr == 700m && st.TurnCr == 500m && st.Closing == 300m, "akt: boshlang'ich + aylanma = oxirgi qoldiq");
+    var act = await rep.ActAsync(oct, "Ishonch Savdo");
+    Check(act.Rows.Count == 3 && act.Notes[0].Contains("Ishonch Savdo ning Biz oldidagi qarzi: 300.00"), "akt jadvali va natija jumlasi");
+    await Throws<ReportException>(() => rep.StatementAsync(oct, " "), "kontragentsiz akt", "Kontragent");
+
+    var docx = ActDocument.Docx(st, oct, "Firma MChJ");
+    using (var z = new System.IO.Compression.ZipArchive(new MemoryStream(docx)))
+    {
+        var xml = new StreamReader(z.GetEntry("word/document.xml")!.Open()).ReadToEnd();
+        System.Xml.Linq.XDocument.Parse(xml);
+        Check(xml.Contains("SOLISHTIRMA DALOLATNOMA") && xml.Contains("Реализация товаров 0000-000012") && xml.Contains("300.00")
+              && z.GetEntry("[Content_Types].xml") is not null, "Word: to'g'ri XML, hujjatlar va qoldiq bor");
+    }
+    var xlsx = ActDocument.Xlsx(st with { Party = "A&B <\"x\">\u0001" }, oct, "Firma");
+    using (var z = new System.IO.Compression.ZipArchive(new MemoryStream(xlsx)))
+    {
+        var sheet = new StreamReader(z.GetEntry("xl/worksheets/sheet1.xml")!.Open()).ReadToEnd();
+        System.Xml.Linq.XDocument.Parse(sheet);
+        System.Xml.Linq.XDocument.Parse(new StreamReader(z.GetEntry("xl/workbook.xml")!.Open()).ReadToEnd());
+        Check(sheet.Contains("A&amp;B &lt;") && !sheet.Contains("\u0001") && sheet.Contains("<v>700</v>"), "Excel: maxsus belgilar xavfsiz, sonlar son sifatida");
+    }
+    var many = XlsxWriter.Write([new XlsxSheet("Bir xil"), new XlsxSheet("Bir xil"), new XlsxSheet("a/b:c")]);
+    using (var z = new System.IO.Compression.ZipArchive(new MemoryStream(many)))
+    {
+        var wb = new StreamReader(z.GetEntry("xl/workbook.xml")!.Open()).ReadToEnd();
+        Check(wb.Contains("name=\"Bir xil 2\"") && wb.Contains("name=\"a_b_c\""), "varaq nomlari: takrorsiz, taqiqlangan belgilarsiz");
+    }
+    Check(ActDocument.SafeFileName("A/B:C*?") == "A_B_C__", "fayl nomi xavfsiz");
+
+    using var oc = new ODataClient(new OneCConnection("http://srv/b", "Админ", "123"), new Fake1C());
+    var ost = await new AccountingReports(oc).StatementAsync(oct, "Ishonch Savdo");
+    Check(ost.Opening == 0m, "akt (OData): kontragent kaliti bo'yicha");
+    await Throws<ReportException>(() => new AccountingReports(oc).StatementAsync(oct, "Yo'q Firma"), "akt (OData): kontragent topilmadi", "topilmadi");
+}
+
+Console.WriteLine("Baza tekshiruvi va hamma firmalar");
+{
+    using var oc = new ODataClient(new OneCConnection("http://srv/b", "Админ", "123"), new Fake1C());
+    var r = await BaseChecks.RunAsync(new AccountingReports(oc), new DateOnly(2026, 10, 31));
+    Check(r.Items.Any(i => i.Key == "cash_days" && i.Level == CheckLevel.Error && i.Rows!.Count == 1), "kassada manfiy kun → xato, jadvali bilan");
+    Check(r.Items.Any(i => i.Key == "debts_total") && r.Errors >= 1, "qarzlar jami (ma'lumot)");
+    Check(r.Items.Select(i => CheckLevel.Rank(i.Level)).SequenceEqual(r.Items.Select(i => CheckLevel.Rank(i.Level)).Order()), "tartib: xato → ogohlantirish → ma'lumot → joyida");
+    Check(r.Chart.StartsWith("BHMS") && r.TopIssue.Length > 0, "reja va asosiy muammo");
+
+    var calls = new Dictionary<string, int>();
+    var rows = await BatchChecks.RunAsync([("a", "Alfa"), ("b", "Beta"), ("c", "Gamma"), ("d", "Delta")], async (id, ct) =>
+    {
+        lock (calls) calls[id] = calls.GetValueOrDefault(id) + 1;
+        switch (id)
+        {
+            case "b": await Task.Delay(TimeSpan.FromSeconds(30), ct); break;
+            case "c": throw new OneCException("1C login noto'g'ri");
+            case "d" when calls[id] == 1: throw new OneCException("1C litsenziyasi yetmadi");
+        }
+        return r;
+    }, parallel: 2, perBase: TimeSpan.FromSeconds(1));
+    Check(rows[0].Status == CheckLevel.Error && rows[0].Errors == r.Errors, "Alfa: natija");
+    Check(rows[1].Status == "failed" && rows[1].Error!.Contains("Vaqt tugadi"), "Beta: vaqt chegarasi");
+    Check(rows[2].Error == "1C login noto'g'ri", "Gamma: xato matni");
+    Check(rows[3].Status != "failed" && calls["d"] == 2, "Delta: litsenziya band → oxirida qayta");
+    var excel = BatchChecks.Excel(rows, [("Alfa", r)], new DateOnly(2026, 10, 31));
+    using var z = new System.IO.Compression.ZipArchive(new MemoryStream(excel));
+    Check(z.GetEntry("xl/worksheets/sheet2.xml") is not null, "Excel: umumiy varaq + har firma varag'i");
 }
 
 Console.WriteLine("COM worker protokoli (soxta worker, haqiqiy protokol kodi)");
@@ -389,6 +476,9 @@ Console.WriteLine("Bank ko'chirmasi (1CClientBankExchange)");
         "chiqim: topilmagan kontragent ajratiladi");
     Check((decimal)t.Totals!["in"]! == 1_500_000m && (decimal)t.Totals["out"]! == 250_000.50m, "jami kirim/chiqim");
     Check(t.Notes.Any(n => n.Contains("1 ta to'lovning kontragenti")) && t.Notes.Any(n => n.Contains("hech narsa yozilmadi")), "izohlar: topilmaganlar va faqat ko'rish");
+    var other = await new BankImportPreview(c).BuildAsync(st, "309999999");
+    Check(other.Notes[0].StartsWith("DIQQAT") && other.Rows.All(r => r["_ready"] is false) && ((string)other.Rows[0]["match"]!).StartsWith("Boshqa firma"),
+        "ko'chirma boshqa firmaniki (INN farq) → ogohlantirish, hech biri yozishga tayyor emas");
 }
 
 Console.WriteLine("1C ga hujjat yozish (qoralama)");
@@ -466,7 +556,26 @@ Console.WriteLine("Soliq cheklari");
     Check(t.Rows.Count == 2 && (string)t.Rows[0]["count"]! == "2" && (decimal)t.Rows[0]["total"]! == 45_000.50m, "kunma-kun: 03.10 da 2 chek, 45 000,50");
     Check((string?)t.Rows[0].GetValueOrDefault(ReportTable.ToneKey) == "warn" && (string?)t.Rows[1].GetValueOrDefault(ReportTable.ToneKey) is null,
         "naqd+karta ≠ jami bo'lgan kun ajratildi (03.10: 10 000 + 15 000,50 ≠ 45 000,50)");
-    Check(t.Notes[0].Contains("2 ta"), "fiskal modullar soni");
+    Check(t.Notes.Any(n => n.StartsWith("Fiskal modullar: 2 ta")), "fiskal modullar soni");
+    Check(t.Notes.Any(n => n.StartsWith("Arifmetika tekshiruvi:") && n.Contains("naqd + karta")), "arifmetika: naqd + karta ≠ jami aytiladi");
+
+    var bad = string.Join("\n",
+        "Дата;Номер чека;Фискальный признак;ИНН;Наименование;Количество;Цена;Скидка;Сумма;НДС;Сумма чека",
+        "05.10.2026 10:00:00;301;FP1;302222222;Olma;2;1000;100;1900;0;1900",
+        "05.10.2026 10:05:00;302;FP2;302222222;Nok;3;1000;0;2500;0;3000",
+        "05.10.2026 10:05:00;302;FP2;302222222;Uzum;1;500;0;500;5000;3000",
+        "06.10.2026 11:00:00;303;FP3;309999999;Non;1;5000;0;5000;0;5000");
+    var br = SoliqReceiptsParser.Parse(Encoding.UTF8.GetBytes(bad), "c.csv");
+    var issues = SoliqReceiptsParser.Validate(br);
+    Check(!issues.Any(i => i.Contains("Olma")), "chegirma hisobga olinadi (2 × 1000 − 100 = 1900)");
+    Check(issues.Any(i => i.Contains("Nok") && i.Contains("≠ 2 500.00")), "miqdor × narx ≠ summa topiladi");
+    Check(issues.Any(i => i.Contains("QQS") && i.Contains("12%")), "QQS 12% dan ko'p");
+    var (fc, finns) = SoliqReceiptsParser.Foreign(br, "302222222");
+    Check(fc == 1 && finns.SequenceEqual(["309999999"]), "boshqa firma INN li chek");
+    var bt = SoliqReceiptsParser.DailySummary(br, "302222222");
+    Check(bt.Notes[0].StartsWith("DIQQAT: 1 ta chek"), "boshqa firma ogohlantirishi birinchi");
+    var dup = SoliqReceiptsParser.Dedupe([br[0], br[0], br[1] with { Fiscal = "FP1", Total = 1m }]);
+    Check(dup.Merged == 1 && dup.Conflicts.Count == 1 && dup.Receipts.Count == 2, "bir xil nusxa birlashadi, farqlisi — ziddiyat");
     Check(SoliqReceiptsParser.Num("1,234,567.89") == 1234567.89m && SoliqReceiptsParser.Num("1 234 567,89") == 1234567.89m && SoliqReceiptsParser.Num("1.234.567,89") == 1234567.89m,
         "son formatlari");
     // Har qatorda bitta chek, ruscha sarlavha, Windows-1251
@@ -591,6 +700,8 @@ sealed class Fake1C : HttpMessageHandler
                   {"Ref_Key":"{{K6010}}","Code":"6010","Description":"Yetkazib beruvchilar"},
                   {"Ref_Key":"{{K9010}}","Code":"9010","Description":"Sotish tushumi"}]}
                   """,
+            "Catalog_Контрагенты" when query.Contains("Description eq 'Ishonch Savdo'") => $$"""{"value":[{"Ref_Key":"{{P1}}"}]}""",
+            "Catalog_Контрагенты" when query.Contains("Description eq") => """{"value":[]}""",
             "Catalog_Контрагенты" => $$"""
                   {"value":[{"Ref_Key":"{{P1}}","Description":"Ishonch Savdo","ИНН":"302222222","Parent@navigationLinkUrl":"x"},
                   {"Ref_Key":"{{P2}}","Description":"Artamonov Trade","ИНН":"303333333"}]}
@@ -696,6 +807,7 @@ sealed class FakeTelegram : HttpMessageHandler
 sealed class FakeRunner : IOneCQueryRunner
 {
     public List<string> Registers { get; init; } = ["Хозрасчетный"];
+    public List<string> Codes { get; init; } = ["5010", "4010", "6010", "9010"];
     public List<(string Text, IReadOnlyList<QueryParam> Params)> Queries { get; } = [];
     public int RegisterCalls;
 
@@ -710,7 +822,11 @@ sealed class FakeRunner : IOneCQueryRunner
         Queries.Add((text, parameters));
         static IReadOnlyList<object?> R(params object?[] v) => v;
         QueryTable t;
-        if (text.Contains("ОстаткиИОбороты"))
+        if (text.Contains("РАЗЛИЧНЫЕ")) t = new(["Код"], Codes.Select(c => R(c)).ToList());
+        else if (text.Contains("Регистратор")) t = new(["Период", "Документ", "Счет", "Дт", "Кт"],
+            [R(new DateTime(2026, 10, 3), "Реализация товаров 0000-000012 от 03.10.2026", "4010", 700m, 0m),
+             R(new DateTime(2026, 10, 9), "Поступление на р/с 0000-000040 от 09.10.2026", "4010", 0m, 500m)]);
+        else if (text.Contains("ОстаткиИОбороты"))
             t = new(["Код", "Наименование", "НачДт", "НачКт", "ОбДт", "ОбКт", "КонДт", "КонКт"],
             [
                 R("5010", "Kassa", 100m, 0m, 500m, 550m, 50m, 0m),
