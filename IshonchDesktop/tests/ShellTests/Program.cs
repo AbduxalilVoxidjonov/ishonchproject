@@ -223,6 +223,13 @@ Console.WriteLine("Tekshiruv, akt sverka, jurnal, yozish ruxsati");
     Check(!Ok(Reply("""{"id":15,"method":"telegram.digest","args":{"time":"25:99"}}""", a)), "noto'g'ri vaqt rad");
     Check(Ok(Reply("""{"id":16,"method":"telegram.digest","args":{"time":""}}""", a)) && a.Log.Last() == "digest::False", "dayjestni o'chirish");
     Check(Ok(Reply("""{"id":17,"method":"telegram.digestNow"}""", a)) && a.Log.Last() == "digestNow", "telegram.digestNow");
+    Check(Ok(Reply("""{"id":18,"method":"reminders.save","args":{"reminder":{"title":" QQS hisoboti ","repeat":"monthly","day":20,"notifyDaysBefore":3}}}""", a))
+          && a.Log.Last() == "rem:QQS hisoboti:monthly:20", "reminders.save");
+    Check(!Ok(Reply("""{"id":19,"method":"reminders.save","args":{"reminder":{"title":"x","repeat":"daily","day":1}}}""", a)), "noto'g'ri takrorlanish rad");
+    Check(!Ok(Reply("""{"id":20,"method":"reminders.save","args":{"reminder":{"title":"x","repeat":"monthly","day":32}}}""", a)), "noto'g'ri kun rad");
+    Check(Ok(Reply("""{"id":21,"method":"reminders.remove","args":{"id":"abc"}}""", a)) && a.Log.Last() == "remdel:abc", "reminders.remove");
+    var rt = Reply("""{"id":22,"method":"rates.get"}""", a);
+    Check(Ok(rt) && rt.GetProperty("result")[0].GetProperty("code").GetString() == "USD", "rates.get");
 }
 
 {
@@ -325,6 +332,12 @@ sealed class FakeActions(List<BaseEntry> bases) : IShellActions
     public bool AllowWrite { get; set; }
     public string Digest { get; set; } = "";
     public IntegrationsDto GetIntegrations() => new(true, "/v", 12, true, "-100123", AllowWrite, Digest, true);
+    public List<IshonchCore.Planner.Reminder> Rem { get; } = [];
+    public RemindersDto GetReminders() => new(Rem, []);
+    public RemindersDto SaveReminder(IshonchCore.Planner.Reminder r) { Rem.Add(r); Log.Add($"rem:{r.Title}:{r.Repeat}:{r.Day}"); return GetReminders(); }
+    public RemindersDto RemoveReminder(string id) { Log.Add("remdel:" + id); return GetReminders(); }
+    public Task<IReadOnlyList<IshonchCore.Planner.CurrencyRate>> RatesAsync(CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<IshonchCore.Planner.CurrencyRate>>([new("USD", "AQSH dollari", 12850m, -1m, "29.11.2026")]);
     public void SaveDigest(string time, bool weekdaysOnly) { Digest = time; Log.Add($"digest:{time}:{weekdaysOnly}"); }
     public Task<TelegramTestDto> SendDigestNowAsync(CancellationToken ct) { Log.Add("digestNow"); return Task.FromResult(new TelegramTestDto(true, "ok")); }
 

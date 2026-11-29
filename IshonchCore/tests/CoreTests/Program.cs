@@ -276,12 +276,36 @@ Console.WriteLine("Solishtirish: bank va soliq ↔ 1C");
           && bt.Rows.Any(r => (string)r["status"]! == "Faylda yo'q"), "bank: mos, 1C da yo'q, ko'chirmada yo'q");
 }
 
+Console.WriteLine("Eslatmalar va kurslar");
+{
+    var vat = new IshonchCore.Planner.Reminder { Id = "a", Title = "QQS", Repeat = "monthly", Day = 20, NotifyDaysBefore = 3 };
+    Check(vat.Next(new DateOnly(2026, 12, 1)) == new DateOnly(2026, 12, 21), "oylik: 20-dekabr yakshanba → 21-dekabr dushanba");
+    Check(vat.Next(new DateOnly(2026, 12, 22)) == new DateOnly(2027, 1, 20), "o'tgan bo'lsa — keyingi oy");
+    var q = new IshonchCore.Planner.Reminder { Title = "Choraklik", Repeat = "quarterly", Day = 15, ShiftWeekend = false };
+    Check(q.Next(new DateOnly(2026, 11, 29)) == new DateOnly(2027, 1, 15), "chorak: keyingi yanvar");
+    var y = new IshonchCore.Planner.Reminder { Title = "Yillik", Repeat = "yearly", Month = 2, Day = 31, ShiftWeekend = false };
+    Check(y.Next(new DateOnly(2026, 3, 1)) == new DateOnly(2027, 2, 28), "yillik: 31-fevral → oy oxiri");
+    var once = new IshonchCore.Planner.Reminder { Title = "Bir marta", Repeat = "once", Date = "2026-11-01" };
+    Check(once.Next(new DateOnly(2026, 11, 29)) is null && once.Validate() is null, "bir martalik o'tib ketgan → yo'q");
+    Check(new IshonchCore.Planner.Reminder { Title = "", Day = 5 }.Validate() is not null && new IshonchCore.Planner.Reminder { Title = "x", Day = 40 }.Validate() is not null, "noto'g'ri eslatma rad");
+    var due = IshonchCore.Planner.ReminderPlanner.DueForNotice([vat], new DateOnly(2026, 12, 18));
+    Check(due.Count == 1 && due[0].DaysLeft == 3 && IshonchCore.Planner.ReminderPlanner.NoticeText(due).Contains("3 kun qoldi"), "3 kun oldin Telegram eslatmasi");
+    Check(IshonchCore.Planner.ReminderPlanner.DueForNotice([vat], new DateOnly(2026, 12, 19)).Count == 0, "boshqa kunlarda eslatilmaydi");
+    var rates = IshonchCore.Planner.CbuRates.Parse("""[{"Ccy":"USD","CcyNm_UZ":"AQSH dollari","Rate":"12850.54","Diff":"-12.3","Date":"29.11.2026"},{"Ccy":"EUR","Rate":"x"}]""");
+    Check(rates.Count == 1 && rates[0].Rate == 12850.54m && rates[0].Diff == -12.3m, "CBU kurslari o'qiladi (buzuq qator tashlanadi)");
+}
+
 Console.WriteLine("Baza tekshiruvi va hamma firmalar");
 {
     Check(BaseChecks.IsValidInn("302222222") && BaseChecks.IsValidInn("31503860010028") && !BaseChecks.IsValidInn("12345") && !BaseChecks.IsValidInn("102222222"),
         "INN/JShShIR formati");
     Check(BaseChecks.NormalizeName("ООО «Ишонч Савдо»") == BaseChecks.NormalizeName("Ishonch Savdo MChJ"), "nom: kirill/lotin va MChJ/ООО farqisiz");
-    var cr = await BaseChecks.RunAsync(new AccountingReports(new ComAccountingData(new FakeRunner())), new DateOnly(2026, 10, 31));
+    var cr = await BaseChecks.RunAsync(new AccountingReports(new ComAccountingData(new FakeRunner { ManyPairs = true })), new DateOnly(2026, 10, 31));
+    var rare = cr.Items.FirstOrDefault(i => i.Key == "rare_pair");
+    Check(rare is { Level: "warn" } && rare.Rows!.Count == 1 && rare.Rows[0][0] == "9410", "yangi provodka juftligi (12 oyda uchramagan) topiladi");
+    Check(cr.Kpis is { Cash: 50m } && cr.Kpis.Tax == 0m, "asosiy ko'rsatkichlar (kassa) hisoblanadi");
+    Check(!(await BaseChecks.RunAsync(new AccountingReports(new ComAccountingData(new FakeRunner())), new DateOnly(2026, 10, 31))).Items.Any(i => i.Key == "rare_pair"),
+        "tarix kam bo'lsa (20 juftlikdan kam) — bu tekshiruv o'tkazib yuboriladi");
     Check(cr.Items.Any(i => i.Key == "party_inn" && i.Rows!.Count == 1) && cr.Items.Any(i => i.Key == "party_dup_inn") && cr.Items.Any(i => i.Key == "party_dup_name")
           && cr.Items.Any(i => i.Key == "party_no_inn"), "kontragentlar: noto'g'ri INN, bir xil INN, bir xil nom, INN siz");
     using var oc = new ODataClient(new OneCConnection("http://srv/b", "Админ", "123"), new Fake1C());
@@ -592,6 +616,8 @@ Console.WriteLine("Bank ko'chirmasi (1CClientBankExchange)");
         "chiqim: topilmagan kontragent ajratiladi");
     Check((decimal)t.Totals!["in"]! == 1_500_000m && (decimal)t.Totals["out"]! == 250_000.50m, "jami kirim/chiqim");
     Check(t.Notes.Any(n => n.Contains("1 ta to'lovning kontragenti")) && t.Notes.Any(n => n.Contains("hech narsa yozilmadi")), "izohlar: topilmaganlar va faqat ko'rish");
+    Check(NameMatch.Similarity("Янги Хамкор МЧЖ", "Yangi Hamkor") > 0.6 && NameMatch.Similarity("Green Market", "Silk Road") < 0.3, "nom o'xshashligi (translit, MChJ siz)");
+    Check(NameMatch.Best("ООО Ишонч Савдо", new[] { "Artamonov Trade", "Ishonch Savdo" }, x => x) is { Exact: true, Item: "Ishonch Savdo" }, "nom bo'yicha aniq moslik");
     var other = await new BankImportPreview(c).BuildAsync(st, "309999999");
     Check(other.Notes[0].StartsWith("DIQQAT") && other.Rows.All(r => r["_ready"] is false) && ((string)other.Rows[0]["match"]!).StartsWith("Boshqa firma"),
         "ko'chirma boshqa firmaniki (INN farq) → ogohlantirish, hech biri yozishga tayyor emas");
@@ -925,6 +951,7 @@ sealed class FakeRunner : IOneCQueryRunner
     public List<string> Registers { get; init; } = ["Хозрасчетный"];
     public List<string> Codes { get; init; } = ["5010", "4010", "6010", "9010"];
     public bool NoQuantity { get; init; }
+    public bool ManyPairs { get; init; }
     public List<(string Text, IReadOnlyList<QueryParam> Params)> Queries { get; } = [];
     public int RegisterCalls;
 
@@ -943,6 +970,10 @@ sealed class FakeRunner : IOneCQueryRunner
         else if (text.Contains("Справочник.Контрагенты")) t = new(["Наименование", "ИНН"],
             [R("Ishonch Savdo MChJ", "302222222"), R("ООО «Ишонч Савдо»", "302222223"), R("Filial", "302222222"), R("Ali Valiyev", ""), R("Xato", "12345")]);
         else if (text.Contains("ПЕРВЫЕ 1")) t = NoQuantity ? throw new OneCException("Поле не найдено \"Т.КоличествоОстатокДт\"") : new(["К"], [R(1m)]);
+        else if (text.Contains("ОборотыДтКт(") && ManyPairs) t = new(["СчетДт", "СчетКт", "Сумма"],
+            parameters.Any(p => p.Name == "Начало" && p.Value.StartsWith("2025"))
+                ? Enumerable.Range(0, 25).Select(i => R("50" + i.ToString("00"), "4010", 1m)).ToList()
+                : [R("5000", "4010", 5m), R("9410", "5010", 777m)]);
         else if (text.Contains("ОборотыДтКт(")) t = new(["СчетДт", "СчетКт", "Сумма"],
             [R("5010", "4010", 300m), R("6010", "5010", 200m), R("5010", "9010", 50m), R("5110", "4010", 900m)]);
         else if (text.Contains("КАК Объект")) t = new(["Счет", "Объект", "Количество", "Сумма"],

@@ -194,10 +194,10 @@ public sealed class ODataAccountingData(ODataClient client) : IAccountingData
     {
         var src = await SourceAsync(ct);
         var accs = await AccountsAsync(ct);
-        var keys = await KeysAsync(prefixes, ct);
+        var keys = prefixes.Count == 0 ? null : await KeysAsync(prefixes, ct);
         var rows = await client.QueryPathAsync($"{src.Register}/DrCrTurnovers(StartPeriod={Start(period.From)},EndPeriod={End(period.To)})", ct: ct);
         string Code(string key) => accs.TryGetValue(key, out var a) ? a.Code : "?";
-        return rows.Where(r => keys.Contains(r.Get("AccountDr_Key")) || keys.Contains(r.Get("AccountCr_Key")))
+        return rows.Where(r => keys is null || keys.Contains(r.Get("AccountDr_Key")) || keys.Contains(r.Get("AccountCr_Key")))
             .GroupBy(r => (dr: Code(r.Get("AccountDr_Key")), cr: Code(r.Get("AccountCr_Key"))))
             .Select(g => new CorrTurnover(g.Key.dr, g.Key.cr, g.Sum(r => Money(r, "Turnover"))))
             .Where(c => c.Amount != 0).ToList();

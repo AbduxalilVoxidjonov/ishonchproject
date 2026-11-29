@@ -21,7 +21,10 @@ public sealed record CheckItem(string Key, string Level, string Title, string De
     IReadOnlyList<string>? Columns = null, IReadOnlyList<IReadOnlyList<string>>? Rows = null);
 
 /// <summary>Bitta baza bo'yicha tekshiruv.</summary>
-public sealed record CheckReport(DateOnly Date, string Source, string Chart, IReadOnlyList<CheckItem> Items, decimal MoneyBalance)
+/// <summary>Asosiy ko'rsatkichlar sanaga: kassa, bank, debitorlik, kreditorlik, to'lanmagan soliqlar (manfiy — ortiqcha to'langan).</summary>
+public sealed record CheckKpis(decimal Cash, decimal Bank, decimal Receivables, decimal Payables, decimal Tax);
+
+public sealed record CheckReport(DateOnly Date, string Source, string Chart, IReadOnlyList<CheckItem> Items, decimal MoneyBalance, CheckKpis? Kpis = null)
 {
     public int Errors => Items.Count(i => i.Level == CheckLevel.Error);
     public int Warnings => Items.Count(i => i.Level == CheckLevel.Warn);
@@ -48,6 +51,7 @@ public static class BaseChecks
         var accounts = (await data.TurnoversAsync(month, ct)).ToList();
 
         // 1. ОСВ balansi
+        decimal recvTotal = 0, payTotal = 0;
         decimal cd = accounts.Sum(a => a.CloseDr), cc = accounts.Sum(a => a.CloseCr), td = accounts.Sum(a => a.TurnDr), tc = accounts.Sum(a => a.TurnCr);
         if (cd != cc || td != tc)
             items.Add(new("trial_unbalanced", CheckLevel.Error, "ОСВ balanslanmagan",
@@ -103,6 +107,7 @@ public static class BaseChecks
             var debtors = parties.Where(p => p.net > 0).OrderByDescending(p => p.net).ToList();
             var creditors = parties.Where(p => p.net < 0).OrderBy(p => p.net).ToList();
             decimal recv = debtors.Sum(p => p.net), pay = -creditors.Sum(p => p.net);
+            (recvTotal, payTotal) = (recv, pay);
             items.Add(new("debts_total", CheckLevel.Info, $"Debitorlik {M(recv)} · kreditorlik {M(pay)}",
                 $"Bizga qarzdor: {debtors.Count} ta, biz qarzdormiz: {creditors.Count} ta kontragent.",
                 ["Kontragent", "Bizga qarz"], debtors.Take(5).Select(p => R(p.party, M(p.net))).ToList()));
@@ -133,7 +138,29 @@ public static class BaseChecks
         else if (tax < 0)
             items.Add(new("tax_overpaid", CheckLevel.Info, $"Soliq ortiqcha to'langan: {M(-tax)}", "Keyingi to'lovga hisoblash yoki qaytarish so'rash mumkin."));
 
-        // 8. Kontragentlar ma'lumotnomasi: INN/JShShIR to'g'riligi va dublikatlar
+        // 8. Yangi provodka juftliklari: shu oyda bor, oldingi 12 oyda bo'lmagan Dt/Kt (xato hisob tanlangan bo'lishi mumkin)
+        try
+        {
+            var history = new Period(month.From.AddYears(-1), month.From.AddDays(-1));
+            var before = (await data.CorrTurnoversAsync(history, [], ct)).Select(c => (c.Dr, c.Cr)).ToHashSet();
+            if (before.Count >= 20)
+            {
+                var fresh = (await data.CorrTurnoversAsync(month, [], ct))
+                    .Where(c => c.Amount != 0 && c.Dr.Length > 0 && c.Cr.Length > 0 && !before.Contains((c.Dr, c.Cr)))
+                    .GroupBy(c => (c.Dr, c.Cr)).Select(g => (g.Key.Dr, g.Key.Cr, Sum: g.Sum(c => c.Amount)))
+                    .OrderByDescending(x => x.Sum).ToList();
+                if (fresh.Count > 0)
+                    items.Add(new("rare_pair", CheckLevel.Warn, $"Yangi provodka juftliklari — {fresh.Count} ta",
+                        "Bu oy paydo bo'lgan, oldingi 12 oyda umuman uchramagan Dt/Kt juftliklari. Ko'pincha noto'g'ri hisob yoki operatsiya turi tanlangan; to'g'ri bo'lsa — e'tibor bermang.",
+                        ["Dt", "Kt", "Summa"], fresh.Take(MaxRows).Select(f => R(f.Dr, f.Cr, M(f.Sum))).ToList()));
+            }
+        }
+        catch (Exception e) when (e is ReportException or IshonchCore.OneC.OneCException)
+        {
+            items.Add(new("rare_pair", CheckLevel.Info, "Provodkalar profili tekshirilmadi", e.Message));
+        }
+
+        // 9. Kontragentlar ma'lumotnomasi: INN/JShShIR to'g'riligi va dublikatlar
         try
         {
             items.AddRange(PartyChecks(await data.PartiesAsync(ct)));
@@ -146,9 +173,11 @@ public static class BaseChecks
         if (!items.Any(i => i.Level is CheckLevel.Error or CheckLevel.Warn))
             items.Add(new("all_ok", CheckLevel.Ok, "Jiddiy muammo topilmadi", "Tekshirilgan qoidalar bo'yicha raqamlar joyida."));
 
-        var money = accounts.Where(a => ChartPlan.Matches(a.Code, plan.Money)).Sum(a => a.CloseDr - a.CloseCr);
+        decimal Bal(IReadOnlyList<string> prefixes) => accounts.Where(a => ChartPlan.Matches(a.Code, prefixes)).Sum(a => a.CloseDr - a.CloseCr);
+        var money = Bal(plan.Money);
+        var kpis = new CheckKpis(Bal(plan.Cash), Bal(plan.Bank), recvTotal, payTotal, tax);
         return new CheckReport(date, data.Name, plan.Title,
-            items.OrderBy(i => CheckLevel.Rank(i.Level)).ToList(), money);
+            items.OrderBy(i => CheckLevel.Rank(i.Level)).ToList(), money, kpis);
     }
 
     static string M(decimal v) => ActDocument.Money(v);

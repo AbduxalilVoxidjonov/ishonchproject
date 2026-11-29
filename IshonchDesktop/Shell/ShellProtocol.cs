@@ -38,6 +38,10 @@ public sealed record IntegrationsDto(bool AiConfigured, string KnowledgePath, in
 /// <summary>«Hamma firmalar» tekshiruvi: nechta baza bor, nechtasida 1C login saqlangan, oxirgi natija.</summary>
 public sealed record BatchInfoDto(int Total, int Ready, bool Running, string? LastDate, IReadOnlyList<BatchCheckRow> LastRows);
 
+public sealed record UpcomingDto(string Id, string Title, string Due, int DaysLeft, string Note);
+
+public sealed record RemindersDto(IReadOnlyList<IshonchCore.Planner.Reminder> All, IReadOnlyList<UpcomingDto> Upcoming);
+
 /// <summary>Saqlangan fayl (Hujjatlar\Ishonch\…): papka avtomatik ochiladi.</summary>
 public sealed record SavedFileDto(string Path, string Name, bool SentToTelegram);
 
@@ -122,6 +126,12 @@ public interface IShellActions
     void SaveDigest(string time, bool weekdaysOnly);
     /// <summary>Dayjestni hozir yuborish (hamma firmalar tekshiruvi + Telegram).</summary>
     Task<TelegramTestDto> SendDigestNowAsync(CancellationToken ct);
+    /// <summary>Barcha eslatmalar va 45 kun ichidagi muddatlar.</summary>
+    RemindersDto GetReminders();
+    /// <summary>Qo'shish yoki o'zgartirish (Id bo'sh — yangi). Tekshirilgan.</summary>
+    RemindersDto SaveReminder(IshonchCore.Planner.Reminder r);
+    RemindersDto RemoveReminder(string id);
+    Task<IReadOnlyList<IshonchCore.Planner.CurrencyRate>> RatesAsync(CancellationToken ct);
 }
 
 public static class ShellProtocol
@@ -446,6 +456,25 @@ public static class ShellProtocol
             }
             case "telegram.digestNow":
                 return await a.SendDigestNowAsync(ct);
+            case "reminders.list":
+                return a.GetReminders();
+            case "reminders.save":
+            {
+                if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("reminder", out var rem) || rem.ValueKind != JsonValueKind.Object)
+                    throw new ShellException("Eslatma ko'rsatilmagan.");
+                IshonchCore.Planner.Reminder r;
+                try { r = rem.Deserialize<IshonchCore.Planner.Reminder>(Json) ?? throw new ShellException("Eslatma o'qilmadi."); }
+                catch (JsonException) { throw new ShellException("Eslatma o'qilmadi."); }
+                r.Title = (r.Title ?? "").Trim();
+                r.Note = (r.Note ?? "").Trim();
+                if (r.Validate() is { } err) throw new ShellException(err);
+                if (r.Id is { Length: > 40 }) throw new ShellException("ID noto'g'ri.");
+                return a.SaveReminder(r);
+            }
+            case "reminders.remove":
+                return a.RemoveReminder(Str(args, "id"));
+            case "rates.get":
+                return await a.RatesAsync(ct);
             case "write.set":
                 a.SetAllowWrite(Bool(args, "allow"));
                 return a.GetIntegrations();

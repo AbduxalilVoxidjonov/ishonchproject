@@ -108,6 +108,15 @@ public sealed class BankImportPreview(ODataClient client)
 
     internal static async Task<Dictionary<string, (string Name, string Key)>> PartiesByInn(ODataClient client, CancellationToken ct)
     {
+        var map = new Dictionary<string, (string Name, string Key)>(StringComparer.Ordinal);
+        foreach (var p in await PartiesAll(client, ct))
+            if (p.Inn.Length > 0) map.TryAdd(p.Inn, (p.Name, p.Key));
+        return map;
+    }
+
+    /// <summary>Barcha kontragentlar (o'chirishga belgilanganlarsiz): nom, INN, kalit.</summary>
+    internal static async Task<List<(string Name, string Inn, string Key)>> PartiesAll(ODataClient client, CancellationToken ct)
+    {
         IReadOnlyList<ODataRow> rows;
         try { rows = await client.QueryAsync("Catalog_Контрагенты", top: 0, select: "Ref_Key,Description,ИНН", ct: ct); }
         catch (OneCException e) when (e.StatusCode is 400 or 404 or 500)
@@ -115,15 +124,14 @@ public sealed class BankImportPreview(ODataClient client)
             // «ИНН» maydoni boshqacha nomlangan bo'lishi mumkin — hammasini olib qidiramiz
             rows = await client.QueryAsync("Catalog_Контрагенты", top: 0, ct: ct);
         }
-        var map = new Dictionary<string, (string Name, string Key)>(StringComparer.Ordinal);
+        var list = new List<(string Name, string Inn, string Key)>();
         foreach (var r in rows)
         {
             if (r.Fields.TryGetValue("DeletionMark", out var del) && del.ValueKind == System.Text.Json.JsonValueKind.True) continue;
             var innField = r.Fields.Keys.FirstOrDefault(k => k is "ИНН" or "INN" || k.StartsWith("ИНН", StringComparison.Ordinal));
-            var inn = innField is null ? "" : r.Get(innField).Trim();
-            if (inn.Length > 0) map.TryAdd(inn, (r.Get("Description"), r.Get("Ref_Key")));
+            list.Add((r.Get("Description"), innField is null ? "" : r.Get(innField).Trim(), r.Get("Ref_Key")));
         }
-        return map;
+        return list;
     }
 
     /// <summary>Kirim: pul bizning hisobga tushgan (yoki hisob raqami yo'q bo'lsa — qabul qiluvchi INN biz).</summary>
@@ -148,9 +156,22 @@ public sealed class BankImportPreview(ODataClient client)
         return acc.Length > 0 ? acc : st.Accounts.Count == 1 ? st.Accounts[0] : "";
     }
 
+    /// <summary>INN bo'yicha topilmadi: nom bo'yicha taklif (avtomatik bog'lanmaydi — buxgalter 1C da INN ni to'g'rilaydi).</summary>
+    static string Suggest(string name, string inn, List<(string Name, string Inn, string Key)> all)
+    {
+        var best = NameMatch.Best(name, all, p => p.Name);
+        if (best is not { } b) return "Yo'q — yangi kontragent";
+        var innText = b.Item.Inn.Length > 0 ? $"INN {b.Item.Inn}" : "INN kiritilmagan";
+        return b.Exact
+            ? $"INN bo'yicha yo'q; nomi bo'yicha bor: «{b.Item.Name}» ({innText}) — 1C da INN ni tekshiring"
+            : $"Yo'q; o'xshash: «{b.Item.Name}» ({innText}, {b.Score:P0})";
+    }
+
     public async Task<ReportTable> BuildAsync(BankStatement st, string ourInn, CancellationToken ct = default)
     {
-        var parties = await PartiesByInnAsync(ct);
+        var all = await PartiesAll(client, ct);
+        var parties = new Dictionary<string, (string Name, string Key)>(StringComparer.Ordinal);
+        foreach (var p in all) if (p.Inn.Length > 0) parties.TryAdd(p.Inn, (p.Name, p.Key));
         var rows = new List<IReadOnlyDictionary<string, object?>>();
         int incoming = 0, outgoing = 0, missing = 0, foreign = 0;
         var foreignInns = new HashSet<string>();
@@ -170,7 +191,7 @@ public sealed class BankImportPreview(ODataClient client)
                 ["date"] = l.Date?.ToString("yyyy-MM-dd") ?? "", ["number"] = l.Number, ["dir"] = isIn ? "Kirim" : "Chiqim",
                 ["in"] = isIn ? l.Amount : 0m, ["out"] = isIn ? 0m : l.Amount,
                 ["party"] = found ?? name, ["inn"] = inn,
-                ["match"] = other is not null ? $"Boshqa firma (INN {other})" : found is null ? "Yo'q — yangi kontragent" : "Topildi",
+                ["match"] = other is not null ? $"Boshqa firma (INN {other})" : found is not null ? "Topildi" : Suggest(name, inn, all),
                 ["purpose"] = l.Purpose,
                 ["_line"] = index,
                 ["_ready"] = found is not null && other is null,

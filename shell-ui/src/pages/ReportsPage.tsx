@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle, CheckCircle2, ClipboardCopy, Cpu, FileUp, Receipt, ShieldCheck, KeyRound, Loader2, Play, PlugZap, Save, Scale, Send, Wallet, Landmark, BookOpen,
-  ListChecks, Handshake, FileText, FileSpreadsheet, GitCompare, Search, Hourglass, TrendingUp, Package, Building2, type LucideIcon,
+  Handshake, FileText, FileSpreadsheet, GitCompare, Search, Hourglass, TrendingUp, Package, Building2, type LucideIcon,
 } from 'lucide-react';
 import { bridge } from '../lib/bridge';
 import { formatCell, monthRange, toTsv } from '../lib/format';
-import type { BaseInfo, CheckReport, DocFormat, Integrations, OneCInfo, OneCMode, OneCTest, ReportKind, ReportTable, SavedFile } from '../lib/types';
+import type { BaseInfo, DocFormat, Integrations, OneCInfo, OneCMode, OneCTest, ReportKind, ReportTable, SavedFile } from '../lib/types';
 import { Button, Card, PageHeader, cx } from '../components/ui';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import { CheckView } from '../components/CheckView';
 
-type TabId = ReportKind | 'checks' | 'act' | 'compare' | 'bankImport' | 'receipts';
+type TabId = ReportKind | 'act' | 'compare' | 'bankImport' | 'receipts';
 
 type Kind = { id: TabId; title: string; hint: string; icon: LucideIcon; singleDate?: boolean; file?: 'bank' | 'receipts' | 'compare'; group: 'report' | 'tool' };
 
@@ -24,7 +23,6 @@ const kinds: Kind[] = [
   { id: 'sales', title: 'Sotuv', hint: 'Xaridorlar bo\'yicha sotuv: ulush, ABC, oldingi davr bilan solishtirish', icon: TrendingUp, group: 'report' },
   { id: 'stock', title: 'Ombor', hint: 'Tovar va materiallar qoldig\'i: miqdor, summa, manfiylar', icon: Package, singleDate: true, group: 'report' },
   { id: 'fixedAssets', title: 'Asosiy vositalar', hint: 'Asosiy vositalar boshlang\'ich qiymati', icon: Building2, singleDate: true, group: 'report' },
-  { id: 'checks', title: 'Tekshiruv', hint: 'Raqamlar tekshiruvi: ОСВ balansi, manfiy kassa/bank, ombor, qarzlar, soliqlar', icon: ListChecks, singleDate: true, group: 'tool' },
   { id: 'act', title: 'Akt sverka', hint: 'Kontragent bilan solishtirma dalolatnoma — Word yoki Excel', icon: Handshake, group: 'tool' },
   { id: 'compare', title: 'Solishtirish', hint: 'Bank ko\'chirmasi yoki soliq hisob-fakturalari (ESF) ↔ 1C hujjatlari: mos, farqli, 1C da yo\'q', icon: GitCompare, file: 'compare', group: 'tool' },
   { id: 'bankImport', title: 'Bank importi', hint: 'Bank-klient fayli (1CClientBankExchange) — 1C bilan solishtirib ko\'rish', icon: FileUp, file: 'bank', group: 'tool' },
@@ -54,7 +52,6 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
   const [writing, setWriting] = useState(false);
   const [range, setRange] = useState(() => monthRange(-1));
   const [table, setTable] = useState<ReportTable | null>(null);
-  const [check, setCheck] = useState<CheckReport | null>(null);
   const [party, setParty] = useState('');
   const [parties, setParties] = useState<string[]>([]);
   const [saving, setSaving] = useState<DocFormat | null>(null);
@@ -79,7 +76,7 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
     }
   }, [selected]);
 
-  useEffect(() => { setTable(null); setCheck(null); setError(null); setInfo(null); setParty(''); setParties([]); void loadInfo(); }, [loadInfo]);
+  useEffect(() => { setTable(null); setError(null); setInfo(null); setParty(''); setParties([]); void loadInfo(); }, [loadInfo]);
 
   // Akt sverka uchun kontragentlar (qarzi borlar) — tab ochilganda bir marta
   useEffect(() => {
@@ -106,11 +103,6 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
     setRunning(true);
     setError(null);
     try {
-      if (kind === 'checks') {
-        setTable(null);
-        setCheck(await bridge.call<CheckReport>('checks.run', { id: selected.id, date: range.to }));
-        return;
-      }
       if (kind === 'act') {
         if (!party.trim()) throw new Error('Kontragentni tanlang.');
         setTable(await bridge.call<ReportTable>('act.run', { id: selected.id, from: range.from, to: range.to, party: party.trim() }));
@@ -135,7 +127,6 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
       setTable(await bridge.call<ReportTable>('report.run', { id: selected.id, kind, from, to: range.to, ...(kind === 'accountAnalysis' ? { account: account.trim() } : {}) }));
     } catch (e) {
       setTable(null);
-      setCheck(null);
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setRunning(false);
@@ -177,7 +168,7 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
                       role="tab"
                       aria-selected={kind === k.id}
                       title={k.hint}
-                      onClick={() => { setKind(k.id); setTable(null); setCheck(null); setFile(null); setError(null); }}
+                      onClick={() => { setKind(k.id); setTable(null); setFile(null); setError(null); }}
                       className={cx(
                         'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium',
                         kind === k.id ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',
@@ -262,7 +253,7 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
             disabled={running || (!ready && current.file !== 'receipts') || (current.file ? !file : !range.to || (!current.singleDate && !range.from)) || (kind === 'act' && !party.trim())
               || (kind === 'accountAnalysis' && !/^[0-9A-Za-z]{1,6}(\.[0-9A-Za-z]{1,4}){0,3}$/.test(account.trim()))}
             className={cx('ml-auto', running && '[&>svg]:animate-spin')}>
-            {running ? 'Olinmoqda…' : current.file === 'compare' ? 'Solishtirish' : current.file ? 'Ko\'rib chiqish' : kind === 'checks' ? 'Tekshirish' : 'Shakllantirish'}
+            {running ? 'Olinmoqda…' : current.file === 'compare' ? 'Solishtirish' : current.file ? 'Ko\'rib chiqish' : 'Shakllantirish'}
           </Button>
         </div>
         {!ready && current.file !== 'receipts' && <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">Avval «1C ulanish» da shu baza uchun login va parolni kiriting.</p>}
@@ -329,8 +320,6 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
         </div>
       )}
 
-      {check && kind === 'checks' && <CheckView report={check} />}
-
       {table && (
         <ReportView
           table={table}
@@ -349,9 +338,9 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
           } : undefined}
         />
       )}
-      {!table && !check && !error && !running && ready && (
+      {!table && !error && !running && ready && (
         <div className="grid flex-1 place-items-center text-sm text-slate-400">
-          {kind === 'checks' ? 'Sanani tanlab, «Tekshirish» ni bosing.' : kind === 'act' ? 'Kontragent va davrni tanlab, «Shakllantirish» ni bosing.' : 'Hisobot va davrni tanlab, «Shakllantirish» ni bosing.'}
+          {kind === 'act' ? 'Kontragent va davrni tanlab, «Shakllantirish» ni bosing.' : 'Hisobot va davrni tanlab, «Shakllantirish» ni bosing.'}
         </div>
       )}
     </div>

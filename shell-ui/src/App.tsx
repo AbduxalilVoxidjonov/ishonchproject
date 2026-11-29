@@ -14,6 +14,7 @@ import { AiPage } from './pages/AiPage';
 import { UnsellablePage } from './pages/UnsellablePage';
 import { ChecksPage } from './pages/ChecksPage';
 import { JournalPage } from './pages/JournalPage';
+import { TodayPage } from './pages/TodayPage';
 
 // Brauzer xotirasi faqat shu kompyuterdagi kichik qulayliklar uchun (mavzu, oxirgi bo'lim); bo'lmasa ham ishlaydi.
 const store = {
@@ -174,6 +175,7 @@ export default function App() {
               onCopy={(t) => void copy(t)}
             />
           )}
+          {section === 'today' && <TodayPage selected={selected} onPickBase={() => setSection('bases')} onNotify={toast} />}
           {section === 'reports' && (
             <ReportsPage selected={selected} onPickBase={() => setSection('bases')} onCopy={(t) => void copy(t)} onNotify={toast} />
           )}
