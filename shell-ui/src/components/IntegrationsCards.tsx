@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, KeyRound, Loader2, PenLine, Send, Sparkles } from 'lucide-react';
+import { BookOpen, Bot, ClipboardCopy, KeyRound, Loader2, PenLine, Send, Sparkles } from 'lucide-react';
 import { bridge } from '../lib/bridge';
-import type { Integrations, TelegramTest } from '../lib/types';
+import type { Integrations, McpInfo, TelegramTest } from '../lib/types';
 import { Button, Card, cx } from './ui';
 
 const inputCls =
@@ -54,6 +54,9 @@ export function IntegrationsCards() {
   }, setTgStatus);
 
   const [writeStatus, setWriteStatus] = useState<Status>(null);
+  const [mcp, setMcp] = useState<McpInfo | null>(null);
+  const [mcpStatus, setMcpStatus] = useState<Status>(null);
+  useEffect(() => { bridge.call<McpInfo>('mcp.info').then(setMcp).catch(() => undefined); }, []);
   const [digestTime, setDigestTime] = useState('');
   const [weekdays, setWeekdays] = useState(true);
   const [digestStatus, setDigestStatus] = useState<Status>(null);
@@ -100,6 +103,32 @@ export function IntegrationsCards() {
           {info?.aiConfigured && <Button onClick={() => void run('ai', async () => { setInfo(await bridge.call<Integrations>('ai.save', { apiKey: '' })); setAiStatus({ tone: 'ok', text: 'Kalit o\'chirildi.' }); }, setAiStatus)}>Kalitni o'chirish</Button>}
         </div>
         <StatusLine s={aiStatus} />
+      </Card>
+
+      <Card className="p-5">
+        <h2 className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white"><Bot className="h-4 w-4 text-violet-500" /> AI ilovalarini ulash (MCP)</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          Claude Desktop, Cursor va boshqa AI ilovalari Ishonch vositalaridan (hisobotlar, tekshiruv, akt sverka, 1C o'qish) foydalanadi —
+          API kaliti kerak emas, o'z obunangiz ishlatiladi. Faqat o'qiydi; Ishonch ochiq bo'lishi kerak. {mcp ? `${mcp.readyBases} ta bazada 1C login saqlangan.` : ''}
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button variant="primary" icon={busy === 'mcp' ? Loader2 : Bot} disabled={busy !== null || !mcp?.claudeInstalled}
+            title={mcp?.claudeInstalled ? '' : 'Claude Desktop o\'rnatilmagan'}
+            onClick={() => void run('mcp', async () => {
+              const r = await bridge.call<TelegramTest>('mcp.connectClaude');
+              setMcpStatus({ tone: 'ok', text: r.message });
+              setMcp(await bridge.call<McpInfo>('mcp.info'));
+            }, setMcpStatus)}>
+            {mcp?.claudeConnected ? 'Claude Desktop — qayta ulash' : 'Claude Desktop ga ulash'}
+          </Button>
+          {mcp && (
+            <Button icon={ClipboardCopy} onClick={() => void bridge.call('clipboard.copy', { text: mcp.manualConfig }).then(() => setMcpStatus({ tone: 'ok', text: 'Sozlama nusxalandi — AI ilovasining MCP sozlamasiga qo\'ying.' }))}>
+              Boshqa ilova uchun sozlama
+            </Button>
+          )}
+        </div>
+        {mcp && <p className="mt-2 text-xs text-slate-400">{mcp.running ? 'MCP server ishlayapti.' : 'MCP server ishlamayapti.'} {mcp.claudeConnected ? 'Claude Desktop ga ulangan.' : ''}</p>}
+        <StatusLine s={mcpStatus} />
       </Card>
 
       <Card className="p-5">

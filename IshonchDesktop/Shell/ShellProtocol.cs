@@ -38,6 +38,9 @@ public sealed record IntegrationsDto(bool AiConfigured, string KnowledgePath, in
 /// <summary>«Hamma firmalar» tekshiruvi: nechta baza bor, nechtasida 1C login saqlangan, oxirgi natija.</summary>
 public sealed record BatchInfoDto(int Total, int Ready, bool Running, string? LastDate, IReadOnlyList<BatchCheckRow> LastRows);
 
+/// <summary>MCP (AI ilovalari ulanishi) holati.</summary>
+public sealed record McpInfoDto(bool Running, bool ClaudeInstalled, bool ClaudeConnected, string ManualConfig, int ReadyBases);
+
 public sealed record UpcomingDto(string Id, string Title, string Due, int DaysLeft, string Note);
 
 public sealed record RemindersDto(IReadOnlyList<IshonchCore.Planner.Reminder> All, IReadOnlyList<UpcomingDto> Upcoming);
@@ -132,6 +135,9 @@ public interface IShellActions
     RemindersDto SaveReminder(IshonchCore.Planner.Reminder r);
     RemindersDto RemoveReminder(string id);
     Task<IReadOnlyList<IshonchCore.Planner.CurrencyRate>> RatesAsync(CancellationToken ct);
+    McpInfoDto GetMcpInfo();
+    /// <summary>Claude Desktop sozlamasiga «ishonch» MCP serverini qo'shish.</summary>
+    string ConnectClaudeDesktop();
 }
 
 public static class ShellProtocol
@@ -473,6 +479,10 @@ public static class ShellProtocol
             }
             case "reminders.remove":
                 return a.RemoveReminder(Str(args, "id"));
+            case "mcp.info":
+                return a.GetMcpInfo();
+            case "mcp.connectClaude":
+                return new TelegramTestDto(true, a.ConnectClaudeDesktop());
             case "rates.get":
                 return await a.RatesAsync(ct);
             case "write.set":

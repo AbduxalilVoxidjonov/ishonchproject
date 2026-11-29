@@ -27,7 +27,7 @@ namespace IshonchDesktop.Shell;
 /// <see cref="ShellProtocol"/> orqali gaplashadi. Tashqi tomonga eski HomeControl dagi hodisalarni chiqaradi,
 /// shuning uchun MainForm dagi tab/panel ochish mantiqi o'zgarmaydi.
 /// </summary>
-public sealed class ShellHost : UserControl, IShellActions, IUpdateView
+public sealed class ShellHost : UserControl, IShellActions, IUpdateView, IshonchCore.Ai.IMcpHost
 {
     /// <summary>Sahifa manzili: haqiqiy internetda yo'q nom, so'rovlar exe ichidagi fayllardan javob oladi.</summary>
     public const string Origin = "https://ishonch.shell/";
@@ -70,6 +70,7 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         Controls.Add(view);
         HandleCreated += async (_, _) => await InitAsync();
         HandleCreated += (_, _) => StartIdleTimer();
+        HandleCreated += (_, _) => StartMcp();
         // Markirovka panellari yangi kod qo'shsa — sahifa ro'yxatni yangilaydi (istalgan oqimdan keladi)
         Marking.UnsellableStore.Changed += OnUnsellableChanged;
         Disposed += (_, _) =>
@@ -1098,6 +1099,74 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
 
     public Task<IReadOnlyList<IshonchCore.Planner.CurrencyRate>> RatesAsync(CancellationToken ct) =>
         (rates ??= new IshonchCore.Planner.CbuRates(new HttpClient())).GetAsync(ct);
+
+    // ---- MCP (Claude Desktop va boshqa AI ilovalari) ----
+
+    IshonchCore.Ai.McpServer? mcp;
+    readonly CancellationTokenSource mcpStop = new();
+    bool mcpRunning;
+
+    void StartMcp()
+    {
+        mcp = new IshonchCore.Ai.McpServer(this, AppInfo.Text);
+        mcpRunning = true;
+        Disposed += (_, _) => mcpStop.Cancel();
+        _ = Task.Run(async () =>
+        {
+            try { await McpPipe.ServeAsync((line, ct) => OnUi(() => mcp.HandleAsync(line, ct)), mcpStop.Token); }
+            catch (Exception e) { Log.Error("MCP server", e); }
+            finally { mcpRunning = false; }
+        });
+    }
+
+    /// <summary>Ishni UI oqimida bajaradi (1C ulanishlari lug'ati shu oqimga tegishli).</summary>
+    Task<T> OnUi<T>(Func<Task<T>> f)
+    {
+        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            BeginInvoke(async () =>
+            {
+                try { tcs.SetResult(await f()); }
+                catch (Exception e) { tcs.SetException(e); }
+            });
+        }
+        catch (InvalidOperationException e) { tcs.SetException(e); } // oyna yopilgan
+        return tcs.Task;
+    }
+
+    IReadOnlyList<IshonchCore.Ai.McpBase> IshonchCore.Ai.IMcpHost.Bases() =>
+        ReadyBases().Select(b => new IshonchCore.Ai.McpBase(b.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), b.Firm, b.Db)).ToList();
+
+    async Task<IAssistantTools> IshonchCore.Ai.IMcpHost.ToolsForAsync(IshonchCore.Ai.McpBase? mb, CancellationToken ct)
+    {
+        var kb = await KnowledgeAsync(ct);
+        if (mb is null) return new OneCAssistantTools(null, kb);
+        var b = FindBase(int.Parse(mb.Id, System.Globalization.CultureInfo.InvariantCulture)) ?? throw new ShellException("Baza topilmadi.");
+        var conn = Connect(b);
+        return new OneCAssistantTools(conn.Client, kb, conn.Reports);
+    }
+
+    void IshonchCore.Ai.IMcpHost.Called(IshonchCore.Ai.McpBase? b, string tool, bool ok)
+    {
+        Log.Write($"MCP: {tool} {(b is null ? "" : b.Db)} {(ok ? "ok" : "xato")}");
+        journal.Append("mcp", b is null ? "" : $"{b.Firm} ({b.Db})", "AI ilovasi (MCP): " + tool, ok ? "done" : "failed");
+    }
+
+    public McpInfoDto GetMcpInfo()
+    {
+        var path = McpPipe.ClaudeConfigPath;
+        var connected = false;
+        try { connected = File.Exists(path) && File.ReadAllText(path).Contains("\"ishonch\"", StringComparison.Ordinal); } catch (IOException) { }
+        return new McpInfoDto(mcpRunning, Directory.Exists(Path.GetDirectoryName(path)), connected, McpPipe.ManualConfig, ReadyBases().Count);
+    }
+
+    public string ConnectClaudeDesktop()
+    {
+        var m = McpPipe.ConnectClaudeDesktop();
+        journal.Append("settings", "", "Claude Desktop ga MCP ulandi", "done", McpPipe.ClaudeConfigPath);
+        return m;
+    }
 
     public void SetAllowWrite(bool allow)
     {

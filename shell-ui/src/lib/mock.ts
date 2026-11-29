@@ -178,6 +178,8 @@ export function createMock(): Bridge {
       { code: 'USD', name: 'AQSH dollari', rate: 12850.54, diff: -12.3, date: '29.11.2026' }, { code: 'EUR', name: 'Yevro', rate: 13410.2, diff: 8.1, date: '29.11.2026' },
       { code: 'RUB', name: 'Rossiya rubli', rate: 142.6, diff: 0.4, date: '29.11.2026' }, { code: 'CNY', name: 'Xitoy yuani', rate: 1772.9, diff: 0, date: '29.11.2026' },
     ],
+    'mcp.info': () => ({ running: true, claudeInstalled: true, claudeConnected: false, manualConfig: '{ "mcpServers": { "ishonch": { "command": "C:\\\\Ishonch\\\\Ishonch.exe", "args": ["--mcp"] } } }', readyBases: 6 }),
+    'mcp.connectClaude': () => ({ ok: true, message: 'Claude Desktop ga qo\'shildi. Claude Desktop ni to\'liq yopib qayta oching.' }),
     'report.excel': () => ({ path: 'C:\\Users\\buxgalter\\Documents\\Ishonch\\Hisobotlar\\hisobot.xlsx', name: 'hisobot.xlsx', sentToTelegram: false }),
     'write.set': (a) => {
       integrations.allowWrite = !!a.allow;

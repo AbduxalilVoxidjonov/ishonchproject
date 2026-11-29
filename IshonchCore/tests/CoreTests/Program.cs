@@ -295,6 +295,35 @@ Console.WriteLine("Eslatmalar va kurslar");
     Check(rates.Count == 1 && rates[0].Rate == 12850.54m && rates[0].Diff == -12.3m, "CBU kurslari o'qiladi (buzuq qator tashlanadi)");
 }
 
+Console.WriteLine("MCP server");
+{
+    var host = new FakeMcpHost();
+    var mcp = new McpServer(host, "1.0");
+    async Task<JsonElement> Rpc(string json) => JsonDocument.Parse((await mcp.HandleAsync(json))!).RootElement.Clone();
+    var init = await Rpc("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"claude"}}}""");
+    Check(init.GetProperty("result").GetProperty("protocolVersion").GetString() == "2025-06-18" && init.GetProperty("result").GetProperty("instructions").GetString()!.Contains("o'zing tanlama"),
+        "initialize: versiya va qoidalar");
+    Check(await mcp.HandleAsync("""{"jsonrpc":"2.0","method":"notifications/initialized"}""") is null, "bildirishnomaga javob yo'q");
+    var list = await Rpc("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
+    var tools = list.GetProperty("result").GetProperty("tools").EnumerateArray().ToList();
+    var debts = tools.First(t => t.GetProperty("name").GetString() == "debts");
+    Check(tools.Count == 10 && debts.GetProperty("inputSchema").GetProperty("required").EnumerateArray().Any(r => r.GetString() == "base")
+          && tools.All(t => t.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()), "tools/list: list_bases + 9 vosita, «base» majburiy, faqat o'qish");
+    var lb = await Rpc("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_bases","arguments":{}}}""");
+    Check(lb.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!.Contains("Green Market"), "list_bases");
+    var amb = await Rpc("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"debts","arguments":{"base":"Market","date":"2026-10-31"}}}""");
+    Check(amb.GetProperty("result").GetProperty("isError").GetBoolean() && amb.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!.StartsWith("ambiguous_base"),
+        "noaniq baza — tanlamaydi, nomzodlarni qaytaradi");
+    var ok = await Rpc("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"debts","arguments":{"base":"1","date":"2026-10-31"}}}""");
+    Check(!ok.GetProperty("result").GetProperty("isError").GetBoolean() && ok.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!.Contains("Artamonov")
+          && host.Calls.Last() == "1:debts:True", "vosita bazaning 1C ulanishi bilan ishlaydi, jurnalga yoziladi");
+    var bad = await Rpc("""{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"debts","arguments":{"base":"1","date":"31.10.2026"}}}""");
+    Check(bad.GetProperty("result").GetProperty("isError").GetBoolean(), "vosita xatosi isError bilan");
+    var nf = await Rpc("""{"jsonrpc":"2.0","id":7,"method":"foo/bar"}""");
+    Check(nf.GetProperty("error").GetProperty("code").GetInt32() == -32601, "noma'lum metod -32601");
+    Check((await Rpc("not json")).GetProperty("error").GetProperty("code").GetInt32() == -32700, "buzuq JSON -32700");
+}
+
 Console.WriteLine("Baza tekshiruvi va hamma firmalar");
 {
     Check(BaseChecks.IsValidInn("302222222") && BaseChecks.IsValidInn("31503860010028") && !BaseChecks.IsValidInn("12345") && !BaseChecks.IsValidInn("102222222"),
@@ -1013,6 +1042,15 @@ sealed class FailingRunner(Exception error) : IOneCQueryRunner
     public Task<IReadOnlyList<string>> AccountingRegistersAsync(CancellationToken ct) => Task.FromException<IReadOnlyList<string>>(error);
     public Task<QueryTable> QueryAsync(string text, IReadOnlyList<QueryParam> parameters, CancellationToken ct) => Task.FromException<QueryTable>(error);
     public void Dispose() { }
+}
+
+sealed class FakeMcpHost : IMcpHost
+{
+    public List<string> Calls { get; } = [];
+    public IReadOnlyList<McpBase> Bases() => [new("1", "Green Market MChJ", "baza01"), new("2", "Market Plus", "baza02"), new("3", "Oltin Zargar", "baza03")];
+    public Task<IAssistantTools> ToolsForAsync(McpBase? b, CancellationToken ct) =>
+        Task.FromResult<IAssistantTools>(new OneCAssistantTools(null, null, new AccountingReports(new ComAccountingData(new FakeRunner()))));
+    public void Called(McpBase? b, string tool, bool ok) => Calls.Add($"{b?.Id}:{tool}:{ok}");
 }
 
 sealed class CrashingTools : IAssistantTools
