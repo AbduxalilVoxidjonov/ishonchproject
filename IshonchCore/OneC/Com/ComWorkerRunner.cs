@@ -93,8 +93,17 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
             if (process is null || process.HasExited)
             {
                 Start();
-                var hello = await ExchangeAsync(new { op = "connect", progId = "", connection }, ct);
-                ConnectedWith = hello.TryGetProperty("info", out var info) ? info.GetString() : null;
+                try
+                {
+                    var hello = await ExchangeAsync(new { op = "connect", progId = "", connection }, ct);
+                    ConnectedWith = hello.TryGetProperty("info", out var info) ? info.GetString() : null;
+                }
+                catch
+                {
+                    // Ulanmagan worker qolmasin: keyingi so'rov yangi jarayon bilan qayta ulanadi
+                    Kill();
+                    throw;
+                }
             }
             return await ExchangeAsync(request, ct);
         }

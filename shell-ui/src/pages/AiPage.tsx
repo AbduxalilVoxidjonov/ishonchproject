@@ -30,7 +30,7 @@ const suggestions = [
 
 const newId = () => 'c-' + Math.random().toString(36).slice(2, 10);
 
-export function AiPage({ selected, onOpenSettings }: { selected: BaseInfo | null; onOpenSettings: () => void }) {
+export function AiPage({ active, selected, onOpenSettings }: { active: boolean; selected: BaseInfo | null; onOpenSettings: () => void }) {
   const [integrations, setIntegrations] = useState<Integrations | null>(null);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState('');
@@ -39,10 +39,14 @@ export function AiPage({ selected, onOpenSettings }: { selected: BaseInfo | null
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  useEffect(() => { bridge.call<Integrations>('settings.get').then(setIntegrations).catch(() => setIntegrations(null)); }, []);
+  // Sahifa ko'ringanda sozlamalar qayta o'qiladi (kalit yoki bilimlar papkasi o'zgargan, baza yuklangan bo'lishi mumkin)
+  useEffect(() => {
+    if (active) bridge.call<Integrations>('settings.get').then(setIntegrations).catch(() => setIntegrations(null));
+  }, [active]);
   // Baza almashsa — yangi suhbat (kontekst boshqa firma)
   useEffect(() => { setMessages([]); setConversation(newId()); }, [selected?.id]);
   useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' }); }, [messages, busy]);
+  useEffect(() => { if (active) inputRef.current?.focus(); }, [active]);
 
   const send = async (text: string) => {
     const q = text.trim();
@@ -96,7 +100,12 @@ export function AiPage({ selected, onOpenSettings }: { selected: BaseInfo | null
           <h1 className="text-lg font-semibold text-slate-900 dark:text-white">AI yordamchi</h1>
           <p className="truncate text-xs text-slate-500">
             {selected ? <><Database className="mr-1 inline h-3 w-3" />{selected.firm} · {selected.db}</> : 'Baza tanlanmagan — faqat umumiy savollar'}
-            {integrations && <span className="ml-2"><BookOpen className="mr-1 inline h-3 w-3" />{integrations.knowledgeFiles > 0 ? `${integrations.knowledgeFiles} ta bilim fayli` : 'bilimlar bazasi ulanmagan'}</span>}
+            {integrations && (
+              <span className="ml-2"><BookOpen className="mr-1 inline h-3 w-3" />
+                {integrations.knowledgeFiles > 0 ? `${integrations.knowledgeFiles} ta bilim fayli`
+                  : integrations.knowledgePath ? 'bilimlar bazasi yuklanmoqda…' : 'bilimlar bazasi ulanmagan'}
+              </span>
+            )}
           </p>
         </div>
         <Button icon={RotateCcw} variant="ghost" className="ml-auto" onClick={reset} disabled={busy || messages.length === 0}>Yangi suhbat</Button>

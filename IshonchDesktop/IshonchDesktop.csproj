@@ -102,11 +102,13 @@
     <PropertyGroup>
       <ComWorkerProject>$(MSBuildProjectDirectory)/../IshonchComWorker/IshonchComWorker.csproj</ComWorkerProject>
       <ComWorkerOut>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)comworker/</ComWorkerOut>
+      <!-- Ishonch publish sozlamalari (win-x64, self-contained, single-file) net48 worker ga o'tmasin -->
+      <ComWorkerRemove>RuntimeIdentifier;SelfContained;PublishSingleFile;IncludeNativeLibrariesForSelfExtract;EnableCompressionInSingleFile;PublishTrimmed;PublishReadyToRun;TargetFramework;DebugType</ComWorkerRemove>
     </PropertyGroup>
-    <MSBuild Projects="$(ComWorkerProject)" Targets="Restore" Properties="MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
-    <MSBuild Projects="$(ComWorkerProject)" Targets="Build"
+    <MSBuild Projects="$(ComWorkerProject)" Targets="Restore" RemoveProperties="$(ComWorkerRemove)" Properties="MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
+    <MSBuild Projects="$(ComWorkerProject)" Targets="Build" RemoveProperties="$(ComWorkerRemove)"
              Properties="Configuration=Release;PlatformTarget=x86;IntermediateOutputPath=obj/x86/;OutDir=$(ComWorkerOut)x86/" />
-    <MSBuild Projects="$(ComWorkerProject)" Targets="Build"
+    <MSBuild Projects="$(ComWorkerProject)" Targets="Build" RemoveProperties="$(ComWorkerRemove)"
              Properties="Configuration=Release;PlatformTarget=x64;IntermediateOutputPath=obj/x64/;OutDir=$(ComWorkerOut)x64/" />
     <ItemGroup>
       <EmbeddedResource Include="$(ComWorkerOut)x86/IshonchComWorker.exe" LogicalName="comworker/x86/IshonchComWorker.exe" />

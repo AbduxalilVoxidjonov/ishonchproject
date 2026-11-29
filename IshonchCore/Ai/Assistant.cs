@@ -86,10 +86,13 @@ public sealed class Assistant(AnthropicClient client, IAssistantTools tools, Ass
                         results.Add(new BetaToolResultBlockParam { ToolUseID = tu.ID, Content = output });
                         calls.Add(new AssistantToolCall(tu.Name, input, false, null));
                     }
-                    catch (Exception e) when (e is ToolException or OneCException or ReportException)
+                    catch (Exception e) when (e is not OperationCanceledException)
                     {
-                        results.Add(new BetaToolResultBlockParam { ToolUseID = tu.ID, Content = "Xato: " + e.Message, IsError = true });
-                        calls.Add(new AssistantToolCall(tu.Name, input, true, e.Message));
+                        // Har qanday vosita xatosi — faqat shu vosita natijasi (model boshqa vositalar bilan davom etadi).
+                        // Kutilmagan turdagi xatoda turi ham ko'rsatiladi (tashxis uchun).
+                        var message = e is ToolException or OneCException or ReportException ? e.Message : $"{e.GetType().Name}: {e.Message}";
+                        results.Add(new BetaToolResultBlockParam { ToolUseID = tu.ID, Content = "Xato: " + message, IsError = true });
+                        calls.Add(new AssistantToolCall(tu.Name, input, true, message));
                     }
                 }
                 history.Add(new BetaUserMessageParam { Content = results });
