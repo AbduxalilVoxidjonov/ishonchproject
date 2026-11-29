@@ -11,26 +11,40 @@ public sealed class ComNotAvailableException(string message) : Exception(message
 
 /// <summary>
 /// IshonchComWorker jarayoni orqali 1C so'rovlari (protokol: IshonchComWorker/WorkerProtocol.cs).
-/// Birinchi so'rovda jarayon ishga tushadi va ulanadi; javob kelmasa (1C qotib qolsa) jarayon o'chiriladi.
+/// Birinchi so'rovda ulanadi: nomzodlar (bitlik × ProgID yoki to'g'ridan-to'g'ri comcntr.dll) tartib bilan sinaladi,
+/// har biriga yangi jarayon. Server boshqa versiya talab qilsa — faqat shu versiyadagi nomzodlar qoladi.
+/// Javob kelmasa (1C qotib qolsa) jarayon o'chiriladi; jarayon yiqilsa — sababi (chiqish kodi, stderr) aytiladi.
 /// </summary>
 public sealed class ComWorkerRunner : IOneCQueryRunner
 {
-    readonly Func<ProcessStartInfo> startInfo;
+    readonly IReadOnlyList<ComCandidate> candidates;
+    readonly Func<ComCandidate, ProcessStartInfo> startInfo;
+    readonly Action<ComCandidate>? onConnected;
     readonly string connection;
     readonly TimeSpan timeout;
     readonly SemaphoreSlim gate = new(1, 1);
+    readonly Queue<string> stderrTail = new();
     Process? process;
 
     static readonly JsonSerializerOptions Json = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
-    /// <param name="startInfo">Worker ni ishga tushirish (Windows da — exe; testda — soxta worker).</param>
+    /// <param name="candidates">Sinaladigan nomzodlar (<see cref="PlatformScan.Candidates"/>).</param>
+    /// <param name="startInfo">Nomzod bitligiga mos worker ni ishga tushirish (Windows da — exe; testda — soxta worker).</param>
     /// <param name="connection">1C ulanish satri — <see cref="ConnectionString"/>.</param>
-    public ComWorkerRunner(Func<ProcessStartInfo> startInfo, string connection, TimeSpan? timeout = null)
+    /// <param name="onConnected">Ishlagan nomzod — baza uchun eslab qolish uchun.</param>
+    public ComWorkerRunner(IReadOnlyList<ComCandidate> candidates, Func<ComCandidate, ProcessStartInfo> startInfo, string connection,
+        TimeSpan? timeout = null, Action<ComCandidate>? onConnected = null)
     {
+        this.candidates = candidates.Count > 0 ? candidates : throw new ComNotAvailableException("1C platformasi topilmadi (comcntr.dll yo'q). COM ishlamaydi — OData ishlatiladi.");
         this.startInfo = startInfo;
         this.connection = connection;
         this.timeout = timeout ?? TimeSpan.FromMinutes(3);
+        this.onConnected = onConnected;
     }
+
+    /// <summary>Bitta worker, ProgID lar worker ichida sinaladi (eski yo'l).</summary>
+    public ComWorkerRunner(Func<ProcessStartInfo> startInfo, string connection, TimeSpan? timeout = null)
+        : this([new ComCandidate("COMConnector", Environment.Is64BitProcess, "", "", null)], _ => startInfo(), connection, timeout) { }
 
     public static ComWorkerRunner ForExe(string workerExe, string connection, TimeSpan? timeout = null) =>
         new(() => new ProcessStartInfo(workerExe), connection, timeout);
@@ -38,12 +52,25 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
     /// <summary>Ulanishdan keyin: qaysi komponent ishladi (masalan «V83.COMConnector (32-bit)»).</summary>
     public string? ConnectedWith { get; private set; }
 
-    /// <summary>Server bazasi uchun ulanish satri: Srvr="…";Ref="…";Usr="…";Pwd="…"; (qo'shtirnoq ikkilanadi).</summary>
+    /// <summary>Ishlagan nomzod.</summary>
+    public ComCandidate? Connected { get; private set; }
+
+    /// <summary>Oxirgi ulanishda sinalgan nomzodlar va natijasi (diagnostika uchun).</summary>
+    public IReadOnlyList<string> Attempts => attempts;
+    readonly List<string> attempts = [];
+
+    /// <summary>
+    /// Ulanish satri. Server bazasi: Srvr="…";Ref="…"; fayl bazasi (server bo'sh, baza — papka yo'li): File="…";.
+    /// Usr/Pwd qo'shiladi; qo'shtirnoq ikkilanadi.
+    /// </summary>
     public static string ConnectionString(string server, string database, string user, string password)
     {
         static string Q(string v) => "\"" + (v ?? "").Replace("\"", "\"\"") + "\"";
-        if (string.IsNullOrWhiteSpace(server) || string.IsNullOrWhiteSpace(database)) throw new OneCException("COM uchun 1C server va baza nomi kerak.");
-        return $"Srvr={Q(server.Trim())};Ref={Q(database.Trim())};Usr={Q(user)};Pwd={Q(password)};";
+        var auth = $"Usr={Q(user)};Pwd={Q(password)};";
+        if (string.IsNullOrWhiteSpace(server) && !string.IsNullOrWhiteSpace(database) && (database.Contains('\\') || database.Contains('/') || database.Contains(':')))
+            return $"File={Q(database.Trim())};" + auth;
+        if (string.IsNullOrWhiteSpace(server) || string.IsNullOrWhiteSpace(database)) throw new OneCException("COM uchun 1C server va baza nomi (yoki fayl bazasi papkasi) kerak.");
+        return $"Srvr={Q(server.Trim())};Ref={Q(database.Trim())};" + auth;
     }
 
     public async Task<IReadOnlyList<string>> AccountingRegistersAsync(CancellationToken ct)
@@ -85,27 +112,27 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
         };
     }
 
+    /// <summary>Worker javobidagi xato (1C yoki COM) — turi bilan.</summary>
+    sealed class WorkerError(ComError error) : Exception(error.Message)
+    {
+        public ComError Error { get; } = error;
+    }
+
     async Task<JsonElement> SendAsync(object request, CancellationToken ct)
     {
         await gate.WaitAsync(ct);
         try
         {
-            if (process is null || process.HasExited)
+            if (process is null || process.HasExited) await ConnectAsync(ct);
+            try
             {
-                Start();
-                try
-                {
-                    var hello = await ExchangeAsync(new { op = "connect", progId = "", connection }, ct);
-                    ConnectedWith = hello.TryGetProperty("info", out var info) ? info.GetString() : null;
-                }
-                catch
-                {
-                    // Ulanmagan worker qolmasin: keyingi so'rov yangi jarayon bilan qayta ulanadi
-                    Kill();
-                    throw;
-                }
+                return await ExchangeAsync(request, ct);
             }
-            return await ExchangeAsync(request, ct);
+            catch (WorkerError e)
+            {
+                if (e.Error.Kind == ComErrorKind.ConnectionLost) Kill(); // keyingi so'rov qayta ulanadi
+                throw new OneCException(ComErrors.Explain(e.Error));
+            }
         }
         finally
         {
@@ -113,9 +140,56 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
         }
     }
 
-    void Start()
+    async Task ConnectAsync(CancellationToken ct)
     {
-        var psi = startInfo();
+        attempts.Clear();
+        var queue = new List<ComCandidate>(candidates);
+        Version? required = null;
+        ComError? lastSkip = null;
+        for (var i = 0; i < queue.Count && i < 12; i++)
+        {
+            var c = queue[i];
+            try
+            {
+                Start(c);
+                var hello = await ExchangeAsync(new { op = "connect", progId = c.ProgId, dll = c.Dll, connection }, ct);
+                ConnectedWith = hello.TryGetProperty("info", out var info) ? info.GetString() : c.Label;
+                Connected = c;
+                attempts.Add(c.Label + ": ulandi");
+                onConnected?.Invoke(c);
+                return;
+            }
+            catch (Exception e) when (e is WorkerError or ComNotAvailableException)
+            {
+                // Ulanmagan worker qolmasin
+                Kill();
+                var err = e is WorkerError w ? w.Error : new ComError(ComErrorKind.NotRegistered, e.Message, null);
+                attempts.Add(c.Label + ": " + err.Kind);
+                if (!err.TryNextCandidate) throw new OneCException(ComErrors.Explain(err));
+                lastSkip = err;
+                if (err.RequiredVersion is { } v && required is null)
+                {
+                    // Server aniq versiyani aytdi — faqat shu versiyadagi qolgan nomzodlar
+                    required = v;
+                    var keep = queue.Skip(i + 1).Where(x => x.Version is { } xv && xv.Major == v.Major && xv.Minor == v.Minor && xv.Build == v.Build
+                                                            && (v.Revision < 0 || xv.Revision == v.Revision)).ToList();
+                    queue = [.. queue.Take(i + 1), .. keep];
+                }
+            }
+            catch
+            {
+                Kill();
+                throw;
+            }
+        }
+        if (lastSkip is { Kind: ComErrorKind.VersionMismatch }) throw new OneCException(ComErrors.Explain(lastSkip));
+        throw new ComNotAvailableException("1C COM orqali ulanib bo'lmadi — sinalgan: " + string.Join("; ", attempts) +
+                                           (lastSkip is null ? "" : "\n" + ComErrors.Explain(lastSkip)));
+    }
+
+    void Start(ComCandidate c)
+    {
+        var psi = startInfo(c);
         psi.RedirectStandardInput = true;
         psi.RedirectStandardOutput = true;
         psi.RedirectStandardError = true;
@@ -123,6 +197,8 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
         psi.CreateNoWindow = true;
         psi.StandardInputEncoding = new UTF8Encoding(false);
         psi.StandardOutputEncoding = new UTF8Encoding(false);
+        psi.StandardErrorEncoding = new UTF8Encoding(false);
+        lock (stderrTail) stderrTail.Clear();
         try
         {
             process = Process.Start(psi) ?? throw new ComNotAvailableException("1C COM yordamchi jarayoni ishga tushmadi.");
@@ -131,14 +207,33 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
         {
             throw new ComNotAvailableException("1C COM yordamchi jarayoni ishga tushmadi: " + e.Message);
         }
-        _ = process.StandardError.ReadToEndAsync(); // bufer to'lib qolmasin
+        try { process.PriorityClass = ProcessPriorityClass.Normal; } catch { /* ruxsat yo'q — muhim emas */ }
+        var p = process;
+        _ = Task.Run(async () =>
+        {
+            // stderr — diagnostika: oxirgi 6 qator saqlanadi (bufer ham to'lib qolmaydi)
+            try
+            {
+                string? l;
+                while ((l = await p.StandardError.ReadLineAsync()) is not null)
+                    lock (stderrTail) { stderrTail.Enqueue(l); while (stderrTail.Count > 6) stderrTail.Dequeue(); }
+            }
+            catch { /* jarayon yopildi */ }
+        });
     }
 
     async Task<JsonElement> ExchangeAsync(object request, CancellationToken ct)
     {
         var p = process!;
-        await p.StandardInput.WriteLineAsync(JsonSerializer.Serialize(request, Json).AsMemory(), ct);
-        await p.StandardInput.FlushAsync(ct);
+        try
+        {
+            await p.StandardInput.WriteLineAsync(JsonSerializer.Serialize(request, Json).AsMemory(), ct);
+            await p.StandardInput.FlushAsync(ct);
+        }
+        catch (IOException)
+        {
+            throw Crashed(p);
+        }
 
         string? line;
         try
@@ -150,21 +245,39 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
             Kill();
             throw new OneCException($"1C COM orqali javob bermadi ({timeout.TotalSeconds:0} s) — jarayon to'xtatildi. Davrni qisqartirib qayta urinib ko'ring.");
         }
-        if (line is null)
-        {
-            Kill();
-            throw new ComNotAvailableException("1C COM yordamchi jarayoni kutilmaganda yopildi (1C platformasi yoki .NET Framework 4.8 ni tekshiring).");
-        }
+        if (line is null) throw Crashed(p);
 
         using var doc = JsonDocument.Parse(line);
         var root = doc.RootElement.Clone();
         if (root.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True) return root;
         var error = root.TryGetProperty("error", out var e) ? e.GetString() ?? "" : "";
-        if (error.StartsWith("CLASS_NOT_REGISTERED", StringComparison.Ordinal))
-            throw new ComNotAvailableException("1C COM komponenti (comcntr.dll) ro'yxatdan o'tmagan yoki bitligi mos emas. " +
-                                               "Sozlamalarda «COM ni ro'yxatdan o'tkazish» ni bosing yoki OData rejimini tanlang.");
-        throw new OneCException("1C (COM): " + error);
+        throw new WorkerError(ComErrors.Classify(error));
     }
+
+    /// <summary>Jarayon kutilmaganda yopildi: chiqish kodi va stderr bo'yicha sabab.</summary>
+    ComNotAvailableException Crashed(Process p)
+    {
+        int? code = null;
+        try { if (p.WaitForExit(1000)) code = p.ExitCode; } catch { /* allaqachon yo'q */ }
+        string tail;
+        lock (stderrTail) tail = string.Join(" | ", stderrTail);
+        Kill();
+        return new ComNotAvailableException("1C COM yordamchi jarayoni kutilmaganda yopildi" +
+                                            (code is { } c ? $" ({ExitCodeText(c)})" : "") + "." +
+                                            (tail.Length > 0 ? " Oxirgi xabarlar: " + tail : " 1C platformasi va .NET Framework 4.8 ni tekshiring."));
+    }
+
+    /// <summary>Windows NTSTATUS chiqish kodlari — eng ko'p uchraydiganlari.</summary>
+    public static string ExitCodeText(int code) => unchecked((uint)code) switch
+    {
+        0xC0000005 => "0xC0000005 — xotiraga noto'g'ri murojaat; odatda 1C COM komponenti yoki antivirus",
+        0xC000007B => "0xC000007B — 32/64-bit mos emas",
+        0xC0000135 => "0xC0000135 — kerakli DLL topilmadi (1C platformasi yoki .NET Framework)",
+        0xC0000374 => "0xC0000374 — xotira (heap) buzildi; 1C komponentida xato",
+        0xC0000409 => "0xC0000409 — stek buzildi",
+        0xE0434352 => "0xE0434352 — .NET istisnosi",
+        _ => $"kod 0x{unchecked((uint)code):X8}",
+    };
 
     void Kill()
     {

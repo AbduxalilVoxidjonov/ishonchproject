@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -417,8 +418,10 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         else
         {
             IOneCQueryRunner queries;
-            if (ComPlatform.Choose64() is bool is64)
-                queries = runner = ComWorkerRunner.ForExe(ComPlatform.WorkerPath(is64), ComWorkerRunner.ConnectionString(server, db, user, password));
+            var candidates = ComPlatform.Candidates(Remembered(p));
+            if (candidates.Count > 0)
+                queries = runner = new ComWorkerRunner(candidates, c => new ProcessStartInfo(ComPlatform.WorkerPath(c.Is64)),
+                    ComWorkerRunner.ConnectionString(server, db, user, password), onConnected: c => Remember(b, c));
             else
                 queries = new ComUnavailableRunner(ComPlatform.Status());
             var com = new ComAccountingData(queries);
@@ -430,6 +433,25 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
     }
 
     AccountingReports Reports(BaseEntry b) => Connect(b).Reports;
+
+    static ComCandidate? Remembered(OneCPrefs? p) =>
+        p is null || (p.ComProgId is not { Length: > 0 } && p.ComDll is not { Length: > 0 }) ? null
+            : new ComCandidate("oldin ishlagan", p.ComIs64, p.ComProgId ?? "", p.ComDll ?? "", Version.TryParse(p.ComVersion, out var v) ? v : null);
+
+    /// <summary>Ishlagan COM nomzodini baza sozlamasiga yozadi (keyingi ulanish tezroq bo'ladi).</summary>
+    void Remember(BaseEntry b, ComCandidate c)
+    {
+        void Save()
+        {
+            var p = Prefs(b);
+            if (p is null || (p.ComProgId == c.ProgId && p.ComDll == c.Dll && p.ComIs64 == c.Is64)) return;
+            p.ComProgId = c.ProgId; p.ComDll = c.Dll; p.ComIs64 = c.Is64; p.ComVersion = c.Version?.ToString();
+            settings.Save();
+            Log.Write($"COM: {b.ProfileKey} uchun ishlagan nomzod eslab qolindi — {c.Label}");
+        }
+        try { if (IsHandleCreated && InvokeRequired) BeginInvoke(Save); else Save(); }
+        catch (Exception e) when (e is InvalidOperationException or IOException) { /* keyingi safar */ }
+    }
 
     public async Task<OneCTestDto> TestOneCAsync(BaseEntry b, CancellationToken ct)
     {
@@ -449,6 +471,7 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
                     var reg = regs.FirstOrDefault(r => r.Contains("Хозрасчет", StringComparison.OrdinalIgnoreCase)) ?? regs.FirstOrDefault() ?? "(registr yo'q)";
                     comOk = true;
                     lines.Add($"COM ulandi: {c.Runner.ConnectedWith}. Hisobotlar uchun: {reg}.");
+                    if (c.Runner.Attempts.Count > 1) lines.Add("Sinalgan: " + string.Join("; ", c.Runner.Attempts) + ".");
                 }
                 catch (Exception e) when (e is ComNotAvailableException or OneCException)
                 {
@@ -483,7 +506,7 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         // Yangi ro'yxat — eski (COM siz) ulanishlar qayta yaratilsin
         foreach (var c in clients.Values) c.Dispose();
         clients.Clear();
-        return new OneCTestDto(ComPlatform.Choose64() is not null, message, 0);
+        return new OneCTestDto(ComPlatform.Installs().Count > 0, message, 0);
     }
 
     // ---- maxfiy qiymatlar (DPAPI) ----------------------------------------------------------------

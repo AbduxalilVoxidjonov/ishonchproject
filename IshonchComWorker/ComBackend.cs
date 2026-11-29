@@ -15,8 +15,17 @@ namespace Ishonch.ComWorker
         static readonly string[] ProgIds = { "V83.COMConnector", "V85.COMConnector", "V82.COMConnector" };
         object connection;
 
-        public string Connect(string progId, string connectionString)
+        public string Connect(string progId, string dll, string connectionString)
         {
+            var bits = " (" + (IntPtr.Size * 8) + "-bit)";
+            // To'g'ridan-to'g'ri DLL: ro'yxatdan o'tish shart emas
+            if (!string.IsNullOrEmpty(dll))
+            {
+                var connector = ComDirect.Create(dll);
+                connection = Call(connector, "Connect", connectionString);
+                return "comcntr.dll to'g'ridan-to'g'ri" + bits + ": " + dll;
+            }
+
             var ids = string.IsNullOrEmpty(progId) ? ProgIds : new[] { progId };
             Exception last = null;
             foreach (var id in ids)
@@ -27,7 +36,7 @@ namespace Ishonch.ComWorker
                 {
                     var connector = Activator.CreateInstance(type);
                     connection = Call(connector, "Connect", connectionString);
-                    return id + " (" + (IntPtr.Size * 8) + "-bit)";
+                    return id + bits;
                 }
                 catch (Exception e)
                 {
@@ -38,7 +47,7 @@ namespace Ishonch.ComWorker
                 }
             }
             if (last != null) throw last;
-            throw new COMException("CLASS_NOT_REGISTERED: 1C COM komponenti (V83.COMConnector) bu bitlikda (" + (IntPtr.Size * 8) + "-bit) topilmadi.",
+            throw new COMException("CLASS_NOT_REGISTERED: 1C COM komponenti (V83.COMConnector) bu bitlikda" + bits + " ro'yxatdan o'tmagan.",
                 unchecked((int)0x80040154));
         }
 

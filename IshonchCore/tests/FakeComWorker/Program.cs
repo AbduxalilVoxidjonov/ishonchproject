@@ -5,13 +5,17 @@ using Ishonch.ComWorker;
 
 // FAKE_MODE: ok (odatiy) · notregistered (komponent yo'q) · hang (so'rovda qotib qoladi) · loginfail (1C xatosi)
 //            failonce (FAKE_MARKER fayli yo'q bo'lsa — yaratadi va ulanishda xato beradi; keyingi jarayon ulanadi)
+//            directonly (ProgID ro'yxatdan o'tmagan, DLL yo'li bilan ulanadi) · needversion (faqat 8.3.24 DLL bilan ulanadi)
 var mode = Environment.GetEnvironmentVariable("FAKE_MODE") ?? "ok";
 return WorkerLoop.Run(Console.In, Console.Out, new FakeBackend(mode));
 
 sealed class FakeBackend(string mode) : IWorkerBackend
 {
-    public string Connect(string progId, string connection)
+    public string Connect(string progId, string dll, string connection)
     {
+        if (mode == "directonly" && string.IsNullOrEmpty(dll)) throw new System.Runtime.InteropServices.COMException("Класс не зарегистрирован", unchecked((int)0x80040154));
+        if (mode == "needversion" && !(dll ?? "").Contains("8.3.24"))
+            throw new InvalidOperationException("Версия клиента 8.3.22.1709 не соответствует версии сервера. Используйте версию 8.3.24.1500");
         if (mode == "notregistered") throw new System.Runtime.InteropServices.COMException("Класс не зарегистрирован", unchecked((int)0x80040154));
         if (mode == "loginfail") throw new InvalidOperationException("Идентификация пользователя не выполнена");
         if (mode == "failonce")
@@ -20,7 +24,7 @@ sealed class FakeBackend(string mode) : IWorkerBackend
             if (!System.IO.File.Exists(marker)) { System.IO.File.WriteAllText(marker, "1"); throw new InvalidOperationException("Сервер 1С:Предприятия не обнаружен"); }
         }
         if (!connection.Contains("Usr=\"Админ\"")) throw new InvalidOperationException("login kelmadi: " + connection);
-        return "V83.COMConnector (fake)";
+        return string.IsNullOrEmpty(dll) ? "V83.COMConnector (fake)" : "direct (fake): " + dll;
     }
 
     public string[] AccountingRegisters() => ["Хозрасчетный"];

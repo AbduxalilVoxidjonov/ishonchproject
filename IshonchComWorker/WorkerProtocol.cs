@@ -10,7 +10,7 @@ using System.Text;
 // Bu fayl worker (net48) va testdagi soxta worker (net10) da bir xil — protokol bir joyda.
 // Ishonch tomoni: IshonchCore/OneC/Com/ComWorkerRunner.cs.
 //
-// So'rovlar: {"op":"connect","progId":"","connection":"Srvr=…"} · {"op":"registers"} ·
+// So'rovlar: {"op":"connect","progId":"","dll":"C:\\…\\comcntr.dll","connection":"Srvr=…"} (dll bo'lsa — ro'yxatdan o'tmasdan) · {"op":"registers"} ·
 //            {"op":"query","text":"ВЫБРАТЬ…","params":[{"name":"Начало","type":"date","value":"2026-10-01T00:00:00"}]} · {"op":"quit"}
 // Javob:     {"ok":true,"error":null,"info":"V83.COMConnector","items":[…],"columns":[…],"rows":[["s:…","n:12.5","d:…","b:1","z:"]]}
 
@@ -29,6 +29,7 @@ namespace Ishonch.ComWorker
     {
         [DataMember(Name = "op")] public string Op { get; set; }
         [DataMember(Name = "progId")] public string ProgId { get; set; }
+        [DataMember(Name = "dll")] public string Dll { get; set; }
         [DataMember(Name = "connection")] public string Connection { get; set; }
         [DataMember(Name = "text")] public string Text { get; set; }
         [DataMember(Name = "params")] public WorkerParam[] Params { get; set; }
@@ -49,7 +50,7 @@ namespace Ishonch.ComWorker
     public interface IWorkerBackend
     {
         /// <summary>Ulanadi; qaysi COM komponent (ProgID) ishlatilganini qaytaradi.</summary>
-        string Connect(string progId, string connection);
+        string Connect(string progId, string dll, string connection);
         string[] AccountingRegisters();
         void Query(string text, WorkerParam[] parameters, out string[] columns, out List<string[]> rows);
     }
@@ -75,7 +76,7 @@ namespace Ishonch.ComWorker
                     switch (req.Op)
                     {
                         case "connect":
-                            res = new WorkerResponse { Ok = true, Info = backend.Connect(req.ProgId, req.Connection) };
+                            res = new WorkerResponse { Ok = true, Info = backend.Connect(req.ProgId, req.Dll, req.Connection) };
                             break;
                         case "registers":
                             res = new WorkerResponse { Ok = true, Items = backend.AccountingRegisters() };
@@ -116,8 +117,11 @@ namespace Ishonch.ComWorker
         {
             while (e is System.Reflection.TargetInvocationException && e.InnerException != null) e = e.InnerException;
             var hr = e.HResult;
-            var text = e.Message;
-            if (hr == unchecked((int)0x80040154)) text = "CLASS_NOT_REGISTERED: " + text;
+            var text = (e.Message ?? "").Trim();
+            if (hr == unchecked((int)0x80040154) || hr == unchecked((int)0x800401F3) || hr == unchecked((int)0x8002801D))
+                text = (text.StartsWith("CLASS_NOT_REGISTERED", StringComparison.Ordinal) || text.StartsWith("WRONG_BITNESS", StringComparison.Ordinal) ? "" : "CLASS_NOT_REGISTERED: ") + text;
+            // HRESULT oxirida — Ishonch tomonida xato turini aniqlash uchun (IshonchCore/OneC/Com/ComErrors.cs)
+            if (hr != 0 && hr != unchecked((int)0x80131500)) text += " [hr=0x" + hr.ToString("X8") + "]";
             return text;
         }
     }
