@@ -136,6 +136,8 @@ public interface IShellActions
     RemindersDto RemoveReminder(string id);
     Task<IReadOnlyList<IshonchCore.Planner.CurrencyRate>> RatesAsync(CancellationToken ct);
     McpInfoDto GetMcpInfo();
+    /// <summary>Qarz xatlari (Word): kind — "reminder" yoki "confirm"; minAmount ≥ 0.</summary>
+    Task<SavedFileDto> SaveDebtLettersAsync(BaseEntry b, DateOnly date, string kind, decimal minAmount, CancellationToken ct);
     /// <summary>Claude Desktop sozlamasiga «ishonch» MCP serverini qo'shish.</summary>
     string ConnectClaudeDesktop();
 }
@@ -479,6 +481,15 @@ public static class ShellProtocol
             }
             case "reminders.remove":
                 return a.RemoveReminder(Str(args, "id"));
+            case "letters.save":
+            {
+                var b = Base(args, a);
+                var kind = Str(args, "kind");
+                if (!IshonchCore.Office.DebtLetters.Kinds.Contains(kind)) throw new ShellException("Xat turi noto'g'ri.");
+                var min = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("minAmount", out var m) && m.ValueKind == JsonValueKind.Number && m.TryGetDecimal(out var v) ? v : 0m;
+                if (min < 0 || min > 1_000_000_000_000m) throw new ShellException("Summa chegarasi noto'g'ri.");
+                return await a.SaveDebtLettersAsync(b, Date(args, "date"), kind, min, ct);
+            }
             case "mcp.info":
                 return a.GetMcpInfo();
             case "mcp.connectClaude":

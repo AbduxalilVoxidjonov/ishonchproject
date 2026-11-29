@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle, CheckCircle2, ClipboardCopy, Cpu, FileUp, Receipt, ShieldCheck, KeyRound, Loader2, Play, PlugZap, Save, Scale, Send, Wallet, Landmark, BookOpen,
-  Handshake, FileText, FileSpreadsheet, GitCompare, Search, Hourglass, TrendingUp, Package, Building2, type LucideIcon,
+  Handshake, Mail, FileText, FileSpreadsheet, GitCompare, Search, Hourglass, TrendingUp, Package, Building2, type LucideIcon,
 } from 'lucide-react';
 import { bridge } from '../lib/bridge';
 import { formatCell, monthRange, toTsv } from '../lib/format';
@@ -9,7 +9,7 @@ import type { BaseInfo, DocFormat, Integrations, OneCInfo, OneCMode, OneCTest, R
 import { Button, Card, PageHeader, cx } from '../components/ui';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
-type TabId = ReportKind | 'act' | 'compare' | 'bankImport' | 'receipts';
+type TabId = ReportKind | 'act' | 'letters' | 'compare' | 'bankImport' | 'receipts';
 
 type Kind = { id: TabId; title: string; hint: string; icon: LucideIcon; singleDate?: boolean; file?: 'bank' | 'receipts' | 'compare'; group: 'report' | 'tool' };
 
@@ -24,6 +24,7 @@ const kinds: Kind[] = [
   { id: 'stock', title: 'Ombor', hint: 'Tovar va materiallar qoldig\'i: miqdor, summa, manfiylar', icon: Package, singleDate: true, group: 'report' },
   { id: 'fixedAssets', title: 'Asosiy vositalar', hint: 'Asosiy vositalar boshlang\'ich qiymati', icon: Building2, singleDate: true, group: 'report' },
   { id: 'act', title: 'Akt sverka', hint: 'Kontragent bilan solishtirma dalolatnoma — Word yoki Excel', icon: Handshake, group: 'tool' },
+  { id: 'letters', title: 'Qarz xatlari', hint: 'Har kontragentga alohida sahifa: qarz eslatmasi yoki qoldiqni tasdiqlash akti (Word)', icon: Mail, singleDate: true, group: 'tool' },
   { id: 'compare', title: 'Solishtirish', hint: 'Bank ko\'chirmasi yoki soliq hisob-fakturalari (ESF) ↔ 1C hujjatlari: mos, farqli, 1C da yo\'q', icon: GitCompare, file: 'compare', group: 'tool' },
   { id: 'bankImport', title: 'Bank importi', hint: 'Bank-klient fayli (1CClientBankExchange) — 1C bilan solishtirib ko\'rish', icon: FileUp, file: 'bank', group: 'tool' },
   { id: 'receipts', title: 'Soliq cheklari', hint: 'my.soliq.uz cheklari (Excel/CSV) — kunma-kun yig\'indi va tekshiruv', icon: Receipt, file: 'receipts', group: 'tool' },
@@ -58,6 +59,8 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
   const [actTelegram, setActTelegram] = useState(false);
   const [account, setAccount] = useState('5010');
   const [compareSource, setCompareSource] = useState<'esf' | 'bank'>('esf');
+  const [letterKind, setLetterKind] = useState<'reminder' | 'confirm'>('reminder');
+  const [minAmount, setMinAmount] = useState('1000000');
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -103,6 +106,11 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
     setRunning(true);
     setError(null);
     try {
+      if (kind === 'letters') {
+        const f = await bridge.call<SavedFile>('letters.save', { id: selected.id, date: range.to, kind: letterKind, minAmount: Number(minAmount) || 0 });
+        onNotify(`Saqlandi: ${f.name}`, 'success');
+        return;
+      }
       if (kind === 'act') {
         if (!party.trim()) throw new Error('Kontragentni tanlang.');
         setTable(await bridge.call<ReportTable>('act.run', { id: selected.id, from: range.from, to: range.to, party: party.trim() }));
@@ -227,6 +235,21 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
                 <datalist id="act-parties">{parties.map((p) => <option key={p} value={p} />)}</datalist>
               </label>
             )}
+          {kind === 'letters' && (
+            <>
+              <label className="text-sm">
+                <div className="mb-1.5 text-xs font-medium text-slate-500">Xat turi</div>
+                <select value={letterKind} onChange={(e) => setLetterKind(e.target.value as 'reminder' | 'confirm')} className={inputCls}>
+                  <option value="reminder">Qarz eslatmasi (debitorlarga)</option>
+                  <option value="confirm">Qoldiqni tasdiqlash akti (hammaga)</option>
+                </select>
+              </label>
+              <label className="text-sm">
+                <div className="mb-1.5 text-xs font-medium text-slate-500">Summadan katta (so'm)</div>
+                <input type="number" min={0} value={minAmount} onChange={(e) => setMinAmount(e.target.value)} className={cx(inputCls, 'w-36')} />
+              </label>
+            </>
+          )}
           {kind === 'accountAnalysis' && (
             <label className="text-sm">
               <div className="mb-1.5 text-xs font-medium text-slate-500">Hisob</div>
@@ -253,7 +276,7 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
             disabled={running || (!ready && current.file !== 'receipts') || (current.file ? !file : !range.to || (!current.singleDate && !range.from)) || (kind === 'act' && !party.trim())
               || (kind === 'accountAnalysis' && !/^[0-9A-Za-z]{1,6}(\.[0-9A-Za-z]{1,4}){0,3}$/.test(account.trim()))}
             className={cx('ml-auto', running && '[&>svg]:animate-spin')}>
-            {running ? 'Olinmoqda…' : current.file === 'compare' ? 'Solishtirish' : current.file ? 'Ko\'rib chiqish' : 'Shakllantirish'}
+            {running ? 'Olinmoqda…' : current.file === 'compare' ? 'Solishtirish' : current.file ? 'Ko\'rib chiqish' : kind === 'letters' ? 'Word yaratish' : 'Shakllantirish'}
           </Button>
         </div>
         {!ready && current.file !== 'receipts' && <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">Avval «1C ulanish» da shu baza uchun login va parolni kiriting.</p>}
