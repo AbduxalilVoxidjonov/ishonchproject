@@ -133,6 +133,117 @@ public sealed class ComAccountingData(IOneCQueryRunner runner) : IAccountingData
         return t.Rows.Select(r => new PartyBalance(Str(r[party]), Str(r[acc]), Dec(r[dr]), Dec(r[cr]))).ToList();
     }
 
+    public async Task<IReadOnlyList<CorrTurnover>> CorrTurnoversAsync(Period period, IReadOnlyList<string> prefixes, CancellationToken ct)
+    {
+        var reg = await RegisterAsync(ct);
+        var (_, ps) = AccountCondition(prefixes);
+        var either = "(" + string.Join(" ИЛИ ", ps.Select(p => $"Т.СчетДт.Код ПОДОБНО &{p.Name} ИЛИ Т.СчетКт.Код ПОДОБНО &{p.Name}")) + ")";
+        var t = await runner.QueryAsync($"""
+            ВЫБРАТЬ
+                ЕСТЬNULL(Т.СчетДт.Код, "") КАК СчетДт,
+                ЕСТЬNULL(Т.СчетКт.Код, "") КАК СчетКт,
+                СУММА(Т.СуммаОборот) КАК Сумма
+            ИЗ
+                РегистрБухгалтерии.{reg}.ОборотыДтКт(&Начало, &Конец, , , , , , ) КАК Т
+            ГДЕ
+                {either}
+            СГРУППИРОВАТЬ ПО
+                Т.СчетДт.Код,
+                Т.СчетКт.Код
+            """, [Date("Начало", Start(period.From)), Date("Конец", End(period.To)), .. ps], ct);
+        int dr = t.Index("СчетДт"), cr = t.Index("СчетКт"), sum = t.Index("Сумма");
+        return t.Rows.Select(r => new CorrTurnover(Str(r[dr]), Str(r[cr]), Dec(r[sum]))).Where(c => c.Amount != 0).ToList();
+    }
+
+    public async Task<IReadOnlyList<SubcontoBalance>> SubcontoBalancesAsync(DateOnly date, IReadOnlyList<string> prefixes, CancellationToken ct)
+    {
+        var reg = await RegisterAsync(ct);
+        var (cond, ps) = AccountCondition(prefixes);
+        var withQty = await HasQuantityAsync(reg, ct);
+        var qty = withQty ? "СУММА(ЕСТЬNULL(Т.КоличествоОстатокДт, 0) - ЕСТЬNULL(Т.КоличествоОстатокКт, 0))" : "0";
+        var t = await runner.QueryAsync($"""
+            ВЫБРАТЬ
+                ЕСТЬNULL(Т.Счет.Код, "") КАК Счет,
+                ПРЕДСТАВЛЕНИЕ(Т.Субконто1) КАК Объект,
+                {qty} КАК Количество,
+                СУММА(Т.СуммаОстатокДт - Т.СуммаОстатокКт) КАК Сумма
+            ИЗ
+                РегистрБухгалтерии.{reg}.Остатки(&Момент, {cond}, , ) КАК Т
+            СГРУППИРОВАТЬ ПО
+                Т.Счет.Код,
+                Т.Субконто1
+            """, [Date("Момент", Start(date.AddDays(1))), .. ps], ct);
+        int acc = t.Index("Счет"), item = t.Index("Объект"), q = t.Index("Количество"), sum = t.Index("Сумма");
+        return t.Rows.Select(r => new SubcontoBalance(Str(r[acc]), Str(r[item]), Dec(r[q]), Dec(r[sum]))).ToList();
+    }
+
+    bool? hasQuantity;
+
+    /// <summary>Registrda «Количество» resursi bormi (yo'q bo'lsa miqdor so'ralmaydi — so'rov xato bermasin).</summary>
+    async Task<bool> HasQuantityAsync(string reg, CancellationToken ct)
+    {
+        if (hasQuantity is { } h) return h;
+        try
+        {
+            await runner.QueryAsync($"""
+                ВЫБРАТЬ ПЕРВЫЕ 1
+                    Т.КоличествоОстатокДт КАК К
+                ИЗ
+                    РегистрБухгалтерии.{reg}.Остатки(, , , ) КАК Т
+                """, [], ct);
+            hasQuantity = true;
+        }
+        catch (OneCException)
+        {
+            hasQuantity = false;
+        }
+        return hasQuantity.Value;
+    }
+
+    public async Task<IReadOnlyList<PartyTurnover>> PartyTurnoversAsync(Period period, IReadOnlyList<string> prefixes, bool daily, CancellationToken ct)
+    {
+        var reg = await RegisterAsync(ct);
+        var (cond, ps) = AccountCondition(prefixes);
+        var t = await runner.QueryAsync($"""
+            ВЫБРАТЬ
+                ПРЕДСТАВЛЕНИЕ(Т.Субконто1) КАК Контрагент,
+                {(daily ? "Т.Период" : "NULL")} КАК Период,
+                СУММА(Т.СуммаОборотДт) КАК Дт,
+                СУММА(Т.СуммаОборотКт) КАК Кт
+            ИЗ
+                РегистрБухгалтерии.{reg}.Обороты(&Начало, &Конец, {(daily ? "День" : "")}, {cond}, , , , ) КАК Т
+            СГРУППИРОВАТЬ ПО
+                Т.Субконто1{(daily ? ",\n    Т.Период" : "")}
+            """, [Date("Начало", Start(period.From)), Date("Конец", End(period.To)), .. ps], ct);
+        int party = t.Index("Контрагент"), per = t.Index("Период"), dr = t.Index("Дт"), cr = t.Index("Кт");
+        return t.Rows.Select(r => new PartyTurnover(Str(r[party]), r[per] is DateTime d ? DateOnly.FromDateTime(d) : null, Dec(r[dr]), Dec(r[cr])))
+            .Where(p => p.Dr != 0 || p.Cr != 0).ToList();
+    }
+
+    public async Task<IReadOnlyList<PartyCard>> PartiesAsync(CancellationToken ct)
+    {
+        QueryTable t;
+        try
+        {
+            t = await runner.QueryAsync("""
+                ВЫБРАТЬ
+                    Т.Наименование КАК Наименование,
+                    Т.ИНН КАК ИНН
+                ИЗ
+                    Справочник.Контрагенты КАК Т
+                ГДЕ
+                    НЕ Т.ЭтоГруппа
+                    И НЕ Т.ПометкаУдаления
+                """, [], ct);
+        }
+        catch (OneCException e)
+        {
+            throw new ReportException("«Контрагенты» ma'lumotnomasi o'qilmadi (bu konfiguratsiyada INN maydoni boshqacha bo'lishi mumkin): " + e.Message);
+        }
+        int name = t.Index("Наименование"), inn = t.Index("ИНН");
+        return t.Rows.Select(r => new PartyCard(Str(r[name]), Str(r[inn]))).ToList();
+    }
+
     public async Task<IReadOnlyList<string>> AccountCodesAsync(CancellationToken ct)
     {
         var reg = await RegisterAsync(ct);

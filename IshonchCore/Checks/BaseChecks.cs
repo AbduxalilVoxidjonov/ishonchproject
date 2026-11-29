@@ -133,6 +133,16 @@ public static class BaseChecks
         else if (tax < 0)
             items.Add(new("tax_overpaid", CheckLevel.Info, $"Soliq ortiqcha to'langan: {M(-tax)}", "Keyingi to'lovga hisoblash yoki qaytarish so'rash mumkin."));
 
+        // 8. Kontragentlar ma'lumotnomasi: INN/JShShIR to'g'riligi va dublikatlar
+        try
+        {
+            items.AddRange(PartyChecks(await data.PartiesAsync(ct)));
+        }
+        catch (ReportException e)
+        {
+            items.Add(new("party_cards", CheckLevel.Info, "Kontragentlar ma'lumotnomasi tekshirilmadi", e.Message));
+        }
+
         if (!items.Any(i => i.Level is CheckLevel.Error or CheckLevel.Warn))
             items.Add(new("all_ok", CheckLevel.Ok, "Jiddiy muammo topilmadi", "Tekshirilgan qoidalar bo'yicha raqamlar joyida."));
 
@@ -142,6 +152,50 @@ public static class BaseChecks
     }
 
     static string M(decimal v) => ActDocument.Money(v);
+
+    /// <summary>
+    /// STIR (yuridik shaxs): 9 raqam, 2 yoki 3 bilan boshlanadi (yakka tartibdagi tadbirkorlar — 4..7 ham uchraydi);
+    /// JShShIR (jismoniy shaxs): 14 raqam. Bo'sh — alohida holat.
+    /// </summary>
+    public static bool IsValidInn(string inn)
+    {
+        var d = new string((inn ?? "").Where(c => !char.IsWhiteSpace(c)).ToArray());
+        if (d.Length == 0 || !d.All(char.IsAsciiDigit)) return false;
+        return d.Length switch { 9 => d[0] is >= '2' and <= '7', 14 => d[0] is >= '3' and <= '6', _ => false };
+    }
+
+    /// <summary>Nom solishtirish uchun: kichik harf, tashkiliy-huquqiy shakl (MChJ, OOO, YaTT, LLC…) va belgilarsiz, kirill → lotin.</summary>
+    public static string NormalizeName(string name)
+    {
+        var s = IshonchCore.Knowledge.KnowledgeBase.ToLatin((name ?? "").ToLowerInvariant().Replace('ё', 'е'));
+        foreach (var ch in "\"'`ʻʼ‘’«»“”.,;:()+№#%-_/\\") s = s.Replace(ch, ' ');
+        var stop = new HashSet<string> { "mchj", "ooo", "oao", "zao", "ao", "ajk", "yatt", "xk", "ip", "llc", "ltd", "chp", "ooo", "oaj", "qk", "dk", "uk" };
+        return string.Join(' ', s.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => !stop.Contains(w)));
+    }
+
+    static IEnumerable<CheckItem> PartyChecks(IReadOnlyList<PartyCard> parties)
+    {
+        var empty = parties.Where(p => string.IsNullOrWhiteSpace(p.Inn)).ToList();
+        var invalid = parties.Where(p => !string.IsNullOrWhiteSpace(p.Inn) && !IsValidInn(p.Inn)).ToList();
+        if (invalid.Count > 0)
+            yield return new("party_inn", CheckLevel.Warn, $"Noto'g'ri INN/JShShIR — {invalid.Count} ta kontragent",
+                "STIR 9 raqam (2/3 bilan boshlanadi), JShShIR 14 raqam. Noto'g'ri INN bilan ESF va soliq solishtiruvi ishlamaydi.",
+                ["Kontragent", "INN"], invalid.Take(MaxRows).Select(p => R(p.Name, p.Inn)).ToList());
+        if (empty.Count > 0)
+            yield return new("party_no_inn", CheckLevel.Info, $"INN kiritilmagan — {empty.Count} ta kontragent",
+                "Jismoniy shaxslar va chet el kontragentlari uchun bu odatiy bo'lishi mumkin.",
+                ["Kontragent"], empty.Take(MaxRows).Select(p => R(p.Name)).ToList());
+        var dupInn = parties.Where(p => IsValidInn(p.Inn)).GroupBy(p => p.Inn.Trim()).Where(g => g.Count() > 1).ToList();
+        if (dupInn.Count > 0)
+            yield return new("party_dup_inn", CheckLevel.Warn, $"Bir xil INN li kontragentlar — {dupInn.Count} guruh",
+                "Bir xil INN har doim xato emas (masalan filial). Ortiqchasini 1C da: Администрирование → Поиск и удаление дублей.",
+                ["INN", "Kartalar"], dupInn.Take(MaxRows).Select(g => R(g.Key, string.Join(" | ", g.Select(p => p.Name)))).ToList());
+        var dupName = parties.GroupBy(p => NormalizeName(p.Name)).Where(g => g.Key.Length > 2 && g.Count() > 1 && g.Select(p => p.Inn.Trim()).Distinct().Count() > 1).ToList();
+        if (dupName.Count > 0)
+            yield return new("party_dup_name", CheckLevel.Info, $"Nomi bir xil, INN i boshqa kontragentlar — {dupName.Count} guruh",
+                "Bitta firma ikki marta kiritilgan bo'lishi mumkin (lotin/kirill yoki MChJ/ООО farqi).",
+                ["Nom", "Kartalar (INN)"], dupName.Take(MaxRows).Select(g => R(g.First().Name, string.Join(" | ", g.Select(p => $"{p.Name} ({(p.Inn.Length > 0 ? p.Inn : "INN yo'q")})")))).ToList());
+    }
     static IReadOnlyList<string> R(params string[] v) => v;
 
     /// <summary>Bitta baza natijasi — Excel uchun varaq.</summary>

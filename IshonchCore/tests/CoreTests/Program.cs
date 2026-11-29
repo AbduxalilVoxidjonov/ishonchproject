@@ -184,8 +184,60 @@ Console.WriteLine("Hisoblar rejasi, akt sverka, Excel/Word");
     await Throws<ReportException>(() => new AccountingReports(oc).StatementAsync(oct, "Yo'q Firma"), "akt (OData): kontragent topilmadi", "topilmadi");
 }
 
+Console.WriteLine("Qo'shimcha hisobotlar (COM)");
+{
+    var runner = new FakeRunner();
+    var rep = new AccountingReports(new ComAccountingData(runner));
+    var an = await rep.AccountAnalysisAsync(oct, "5010");
+    var corr = an.Rows.ToDictionary(r => (string)r["corr"]!, r => ((decimal)r["dr"]!, (decimal)r["cr"]!));
+    Check(corr["4010"] == (300m, 0m) && corr["6010"] == (0m, 200m) && corr["9010"] == (50m, 0m) && !corr.ContainsKey("5110"), "hisob tahlili: Dt/Kt korrespondensiya, begona juftlik yo'q");
+    Check(runner.Queries.Last(q => q.Text.Contains("ОборотыДтКт")).Params.Any(p => p.Value == "5010%"), "hisob tahlili: maska parametr orqali");
+    await Throws<ReportException>(() => rep.AccountAnalysisAsync(oct, "50; ВЫБРАТЬ"), "noto'g'ri hisob kodi rad", "Hisob kodi");
+    Check(AccountingReports.IsAccountCode("60.01") && AccountingReports.IsAccountCode("5010") && !AccountingReports.IsAccountCode("50%"), "hisob kodi formati");
+
+    var stock = await rep.StockAsync(new DateOnly(2026, 10, 31));
+    Check(stock.Rows.Count == 2 && (string?)stock.Rows[1].GetValueOrDefault(ReportTable.ToneKey) == "warn" && (decimal)stock.Rows[0]["price"]! == 12m
+          && stock.Notes.Any(n => n.StartsWith("1 ta pozitsiyada manfiy")), "ombor: nol qatorsiz, manfiy ajratiladi, o'rtacha narx");
+    var noQty = new AccountingReports(new ComAccountingData(new FakeRunner { NoQuantity = true }));
+    await noQty.StockAsync(new DateOnly(2026, 10, 31));
+    Check(true, "«Количество» resursi yo'q bazada ham ombor hisoboti ishlaydi");
+
+    var sales = await rep.SalesAsync(oct);
+    Check((string)sales.Rows[0]["party"]! == "Ishonch Savdo" && (decimal)sales.Rows[0]["sum"]! == 800m && (string)sales.Rows[0]["abc"]! == "A"
+          && (string)sales.Rows[0]["change"]! == "+100%" && (string)sales.Rows[1]["change"]! == "yangi", "sotuv: ABC, oldingi davr bilan solishtirish");
+    Check(sales.Notes.Any(n => n.Contains("Eski Mijoz")), "sotuv: yo'qolgan xaridorlar aytiladi");
+
+    var aging = await rep.DebtAgingAsync(new DateOnly(2026, 10, 31));
+    var isav = aging.Rows.First(r => (string)r["party"]! == "Ishonch Savdo");
+    Check((decimal)isav["debt"]! == 600m && (decimal)isav["d30"]! == 400m && (decimal)isav["d90"]! == 200m && (decimal)isav["d90p"]! == 0m
+          && (string)isav["days"]! == "82", "qarz muddati: FIFO (oxirgi jo'natishlardan taqsimlanadi), eng eski kun");
+    Check(aging.Notes.Any(n => n.Contains("avans")), "qarz muddati: xaridor avansi alohida aytiladi");
+}
+
+Console.WriteLine("AI vositalari: hisobotlar, tekshiruv, akt");
+{
+    var tools = new OneCAssistantTools(null, null, new AccountingReports(new ComAccountingData(new FakeRunner())));
+    Dictionary<string, JsonElement> In(string json) => JsonDocument.Parse(json).RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone());
+    var sales = await tools.RunAsync("report", In("""{"kind":"sales","from":"2026-10-01","to":"2026-10-31"}"""), CancellationToken.None);
+    Check(sales.Contains("ABC") && sales.Contains("Ishonch Savdo"), "report: sotuv");
+    var an = await tools.RunAsync("report", In("""{"kind":"account_analysis","account":"5010","from":"2026-10-01","to":"2026-10-31"}"""), CancellationToken.None);
+    Check(an.Contains("Hisob tahlili"), "report: hisob tahlili");
+    await Throws<ToolException>(() => tools.RunAsync("report", In("""{"kind":"salary"}"""), CancellationToken.None), "report: noma'lum tur", "noma'lum");
+    var chk = await tools.RunAsync("check_base", In("""{"date":"2026-10-31"}"""), CancellationToken.None);
+    Check(chk.Contains("\"errors\"") && chk.Contains("ОСВ"), "check_base");
+    var st = await tools.RunAsync("party_statement", In("""{"party":"Ishonch Savdo","from":"2026-10-01","to":"2026-10-31"}"""), CancellationToken.None);
+    Check(st.Contains("\"closing\":300") && st.Contains("Реализация"), "party_statement");
+    Check(tools.Specs.Select(t => t.Name).Distinct().Count() == tools.Specs.Count, "vosita nomlari takrorlanmaydi");
+}
+
 Console.WriteLine("Baza tekshiruvi va hamma firmalar");
 {
+    Check(BaseChecks.IsValidInn("302222222") && BaseChecks.IsValidInn("31503860010028") && !BaseChecks.IsValidInn("12345") && !BaseChecks.IsValidInn("102222222"),
+        "INN/JShShIR formati");
+    Check(BaseChecks.NormalizeName("ООО «Ишонч Савдо»") == BaseChecks.NormalizeName("Ishonch Savdo MChJ"), "nom: kirill/lotin va MChJ/ООО farqisiz");
+    var cr = await BaseChecks.RunAsync(new AccountingReports(new ComAccountingData(new FakeRunner())), new DateOnly(2026, 10, 31));
+    Check(cr.Items.Any(i => i.Key == "party_inn" && i.Rows!.Count == 1) && cr.Items.Any(i => i.Key == "party_dup_inn") && cr.Items.Any(i => i.Key == "party_dup_name")
+          && cr.Items.Any(i => i.Key == "party_no_inn"), "kontragentlar: noto'g'ri INN, bir xil INN, bir xil nom, INN siz");
     using var oc = new ODataClient(new OneCConnection("http://srv/b", "Админ", "123"), new Fake1C());
     var r = await BaseChecks.RunAsync(new AccountingReports(oc), new DateOnly(2026, 10, 31));
     Check(r.Items.Any(i => i.Key == "cash_days" && i.Level == CheckLevel.Error && i.Rows!.Count == 1), "kassada manfiy kun → xato, jadvali bilan");
@@ -290,6 +342,24 @@ Console.WriteLine("COM nomzodlari: ro'yxatdan o'tmasdan, versiya talabi");
         Check(r.Attempts.Count == 1, "faqat bitta urinish");
     }
 
+    var licMarker = Path.Combine(Path.GetTempPath(), "ishonch-lic-" + Guid.NewGuid().ToString("N"));
+    var freed = 0;
+    using (var r = new ComWorkerRunner([ComCandidate.Direct(I("8.3.24.1500", true))], c =>
+    {
+        var psi = new ProcessStartInfo("dotnet") { ArgumentList = { fakeDll } };
+        psi.Environment["FAKE_MODE"] = "licenseonce";
+        psi.Environment["FAKE_MARKER"] = licMarker;
+        return psi;
+    }, ComWorkerRunner.ConnectionString("srv", "b", "Админ", "1"), freeLicenses: () => ++freed))
+    {
+        await r.AccountingRegistersAsync(CancellationToken.None);
+        Check(freed == 1 && r.IsOpen, "litsenziya band → o'z bo'sh ulanishlarimiz yopilib, bir marta qayta urinadi");
+        Check(!r.IsBusy && r.CloseIfIdle() && !r.IsOpen, "bo'sh ulanish yopiladi (litsenziya bo'shaydi)");
+        await r.AccountingRegistersAsync(CancellationToken.None);
+        Check(r.IsOpen, "yopilgandan keyin keyingi so'rov qayta ulanadi");
+    }
+    File.Delete(licMarker);
+
     Check(ComErrors.Classify("Класс не зарегистрирован [hr=0x80040154]").Kind == ComErrorKind.NotRegistered, "xato: ro'yxatdan o'tmagan (HRESULT)");
     Check(ComErrors.Classify("Идентификация пользователя не выполнена").Kind == ComErrorKind.AuthFailed, "xato: login");
     Check(ComErrors.Classify("Не обнаружено свободной лицензии!").Kind == ComErrorKind.License, "xato: litsenziya");
@@ -392,7 +462,7 @@ Console.WriteLine("AI yordamchi (soxta Anthropic server)");
 
     var first = JsonDocument.Parse(api.Bodies[0]).RootElement;
     Check(first.GetProperty("model").GetString() == "claude-opus-5-5", "model: claude-opus-5-5");
-    Check(first.GetProperty("tools").GetArrayLength() == 6 && first.GetProperty("output_config").GetProperty("effort").GetString() == "medium", "6 vosita, effort medium");
+    Check(first.GetProperty("tools").GetArrayLength() == 9 && first.GetProperty("output_config").GetProperty("effort").GetString() == "medium", "9 vosita, effort medium");
     Check(first.GetProperty("fallbacks").ValueKind != JsonValueKind.Undefined && api.Betas[0].Contains("server-side-fallback-2026-07-01"), "fallbacks + beta sarlavha");
     Check(first.GetProperty("system").ToString().Contains("Farg`Ona Ishonch Savdo") && first.GetProperty("system").ToString().Contains("2026-11-29"), "tizim ko'rsatmasida firma va sana");
 
@@ -808,6 +878,7 @@ sealed class FakeRunner : IOneCQueryRunner
 {
     public List<string> Registers { get; init; } = ["Хозрасчетный"];
     public List<string> Codes { get; init; } = ["5010", "4010", "6010", "9010"];
+    public bool NoQuantity { get; init; }
     public List<(string Text, IReadOnlyList<QueryParam> Params)> Queries { get; } = [];
     public int RegisterCalls;
 
@@ -823,6 +894,20 @@ sealed class FakeRunner : IOneCQueryRunner
         static IReadOnlyList<object?> R(params object?[] v) => v;
         QueryTable t;
         if (text.Contains("РАЗЛИЧНЫЕ")) t = new(["Код"], Codes.Select(c => R(c)).ToList());
+        else if (text.Contains("Справочник.Контрагенты")) t = new(["Наименование", "ИНН"],
+            [R("Ishonch Savdo MChJ", "302222222"), R("ООО «Ишонч Савдо»", "302222223"), R("Filial", "302222222"), R("Ali Valiyev", ""), R("Xato", "12345")]);
+        else if (text.Contains("ПЕРВЫЕ 1")) t = NoQuantity ? throw new OneCException("Поле не найдено \"Т.КоличествоОстатокДт\"") : new(["К"], [R(1m)]);
+        else if (text.Contains("ОборотыДтКт(")) t = new(["СчетДт", "СчетКт", "Сумма"],
+            [R("5010", "4010", 300m), R("6010", "5010", 200m), R("5010", "9010", 50m), R("5110", "4010", 900m)]);
+        else if (text.Contains("КАК Объект")) t = new(["Счет", "Объект", "Количество", "Сумма"],
+            [R("2910", "Shakar", 10m, 120m), R("2910", "Un", -2m, -30m), R("1010", "Mix", 0m, 0m)]);
+        else if (text.Contains("КАК Контрагент") && text.Contains(".Обороты(") && text.Contains("Т.Период КАК Период")) t = new(["Контрагент", "Период", "Дт", "Кт"],
+            [R("Ishonch Savdo", new DateTime(2026, 10, 25), 400m, 0m), R("Ishonch Savdo", new DateTime(2026, 8, 10), 500m, 0m),
+             R("Ishonch Savdo", new DateTime(2026, 6, 1), 300m, 0m), R("Artamonov Trade", new DateTime(2026, 10, 30), 50m, 0m)]);
+        else if (text.Contains("КАК Контрагент") && text.Contains(".Обороты(")) t = new(["Контрагент", "Период", "Дт", "Кт"],
+            parameters.Any(p => p.Name == "Начало" && p.Value.StartsWith("2026-10"))
+                ? [R("Ishonch Savdo", null, 800m, 100m), R("Artamonov Trade", null, 150m, 0m), R("Green", null, 50m, 0m)]
+                : [R("Ishonch Savdo", null, 400m, 0m), R("Eski Mijoz", null, 90m, 0m)]);
         else if (text.Contains("Регистратор")) t = new(["Период", "Документ", "Счет", "Дт", "Кт"],
             [R(new DateTime(2026, 10, 3), "Реализация товаров 0000-000012 от 03.10.2026", "4010", 700m, 0m),
              R(new DateTime(2026, 10, 9), "Поступление на р/с 0000-000040 от 09.10.2026", "4010", 0m, 500m)]);

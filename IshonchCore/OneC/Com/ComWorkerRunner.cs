@@ -20,6 +20,7 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
     readonly IReadOnlyList<ComCandidate> candidates;
     readonly Func<ComCandidate, ProcessStartInfo> startInfo;
     readonly Action<ComCandidate>? onConnected;
+    readonly Func<int>? freeLicenses;
     readonly string connection;
     readonly TimeSpan timeout;
     readonly SemaphoreSlim gate = new(1, 1);
@@ -33,8 +34,9 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
     /// <param name="connection">1C ulanish satri — <see cref="ConnectionString"/>.</param>
     /// <param name="onConnected">Ishlagan nomzod — baza uchun eslab qolish uchun.</param>
     public ComWorkerRunner(IReadOnlyList<ComCandidate> candidates, Func<ComCandidate, ProcessStartInfo> startInfo, string connection,
-        TimeSpan? timeout = null, Action<ComCandidate>? onConnected = null)
+        TimeSpan? timeout = null, Action<ComCandidate>? onConnected = null, Func<int>? freeLicenses = null)
     {
+        this.freeLicenses = freeLicenses;
         this.candidates = candidates.Count > 0 ? candidates : throw new ComNotAvailableException("1C platformasi topilmadi (comcntr.dll yo'q). COM ishlamaydi — OData ishlatiladi.");
         this.startInfo = startInfo;
         this.connection = connection;
@@ -51,6 +53,50 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
 
     /// <summary>Ulanishdan keyin: qaysi komponent ishladi (masalan «V83.COMConnector (32-bit)»).</summary>
     public string? ConnectedWith { get; private set; }
+
+    /// <summary>Oxirgi so'rov vaqti (bo'sh turgan ulanishlarni yopish uchun).</summary>
+    public DateTime LastUsed { get; private set; } = DateTime.Now;
+
+    /// <summary>Hozir so'rov bajarilmoqda.</summary>
+    public bool IsBusy => gate.CurrentCount == 0;
+
+    /// <summary>1C ga ulangan worker jarayoni bor (1C litsenziyasini band qilib turibdi).</summary>
+    public bool IsOpen => process is { HasExited: false };
+
+    /// <summary>
+    /// Bo'sh turgan bo'lsa — 1C dan uziladi (worker yopiladi, litsenziya bo'shaydi). Keyingi so'rov qayta ulanadi.
+    /// Band bo'lsa — hech narsa qilmaydi. Yopilgan bo'lsa true.
+    /// </summary>
+    public bool CloseIfIdle()
+    {
+        if (!gate.Wait(0)) return false;
+        try
+        {
+            if (!IsOpen) return false;
+            Quit();
+            return true;
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    void Quit()
+    {
+        if (process is { HasExited: false } p)
+        {
+            try
+            {
+                p.StandardInput.WriteLine("{\"op\":\"quit\"}");
+                p.StandardInput.Flush();
+                if (!p.WaitForExit(2000)) p.Kill(entireProcessTree: true);
+            }
+            catch { /* yopilmoqda */ }
+        }
+        process?.Dispose();
+        process = null;
+    }
 
     /// <summary>Ishlagan nomzod.</summary>
     public ComCandidate? Connected { get; private set; }
@@ -121,9 +167,21 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
     async Task<JsonElement> SendAsync(object request, CancellationToken ct)
     {
         await gate.WaitAsync(ct);
+        LastUsed = DateTime.Now;
         try
         {
-            if (process is null || process.HasExited) await ConnectAsync(ct);
+            if (process is null || process.HasExited)
+            {
+                try
+                {
+                    await ConnectAsync(ct);
+                }
+                catch (OneCException e) when (e.Message.StartsWith(LicensePrefix, StringComparison.Ordinal) && freeLicenses?.Invoke() > 0)
+                {
+                    // O'zimizning bo'sh turgan boshqa 1C ulanishlarimiz yopildi — bir marta qayta urinamiz
+                    await ConnectAsync(ct);
+                }
+            }
             try
             {
                 return await ExchangeAsync(request, ct);
@@ -136,9 +194,12 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
         }
         finally
         {
+            LastUsed = DateTime.Now;
             gate.Release();
         }
     }
+
+    static readonly string LicensePrefix = ComErrors.Explain(new ComError(ComErrorKind.License, "", null)).Split('\n')[0];
 
     async Task ConnectAsync(CancellationToken ct)
     {
@@ -288,18 +349,7 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
 
     public void Dispose()
     {
-        if (process is { HasExited: false } p)
-        {
-            try
-            {
-                p.StandardInput.WriteLine("{\"op\":\"quit\"}");
-                p.StandardInput.Flush();
-                if (!p.WaitForExit(2000)) p.Kill(entireProcessTree: true);
-            }
-            catch { /* yopilmoqda */ }
-        }
-        process?.Dispose();
-        process = null;
+        Quit();
         gate.Dispose();
     }
 }

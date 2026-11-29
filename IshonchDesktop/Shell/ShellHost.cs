@@ -69,6 +69,7 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         view.DefaultBackgroundColor = Color.FromArgb(248, 250, 252);
         Controls.Add(view);
         HandleCreated += async (_, _) => await InitAsync();
+        HandleCreated += (_, _) => StartIdleTimer();
         // Markirovka panellari yangi kod qo'shsa — sahifa ro'yxatni yangilaydi (istalgan oqimdan keladi)
         Marking.UnsellableStore.Changed += OnUnsellableChanged;
         Disposed += (_, _) =>
@@ -436,8 +437,13 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
             IOneCQueryRunner queries;
             var candidates = ComPlatform.Candidates(Remembered(p));
             if (candidates.Count > 0)
-                queries = runner = new ComWorkerRunner(candidates, c => new ProcessStartInfo(ComPlatform.WorkerPath(c.Is64)),
-                    ComWorkerRunner.ConnectionString(server, db, user, password), onConnected: c => Remember(b, c));
+                queries = runner = new ComWorkerRunner(candidates, c =>
+                    {
+                        MakeRoomForCom(b.ProfileKey);
+                        return new ProcessStartInfo(ComPlatform.WorkerPath(c.Is64));
+                    },
+                    ComWorkerRunner.ConnectionString(server, db, user, password), onConnected: c => Remember(b, c),
+                    freeLicenses: () => FreeIdleCom(except: b.ProfileKey));
             else
                 queries = new ComUnavailableRunner(ComPlatform.Status());
             var com = new ComAccountingData(queries);
@@ -449,6 +455,47 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
     }
 
     AccountingReports Reports(BaseEntry b) => Connect(b).Reports;
+
+    // ---- 1C litsenziyalarini tejash: bir vaqtda ochiq COM ulanishlar soni va bo'sh turganlarni yopish ----
+
+    /// <summary>Bir vaqtda ochiq COM ulanishlar: 4 ta (operativ xotira 6 GB dan kam bo'lsa — 2 ta).</summary>
+    static int MaxOpenCom => GC.GetGCMemoryInfo().TotalAvailableMemoryBytes < 6L * 1024 * 1024 * 1024 ? 2 : 4;
+
+    /// <summary>Bo'sh turgan COM ulanish shuncha vaqtdan keyin yopiladi (1C litsenziyasi bo'shaydi).</summary>
+    static readonly TimeSpan ComIdle = TimeSpan.FromMinutes(10);
+
+    System.Windows.Forms.Timer? idleTimer;
+
+    void StartIdleTimer()
+    {
+        idleTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
+        idleTimer.Tick += (_, _) =>
+        {
+            foreach (var (key, c) in clients.ToList())
+                if (c.Runner is { IsOpen: true, IsBusy: false } r && DateTime.Now - r.LastUsed > ComIdle && r.CloseIfIdle())
+                    Log.Write($"COM: {key} — {ComIdle.TotalMinutes:0} daqiqa ishlatilmadi, 1C dan uzildi");
+        };
+        idleTimer.Start();
+        Disposed += (_, _) => idleTimer.Dispose();
+    }
+
+    /// <summary>Yangi COM ulanishdan oldin: limitga yetgan bo'lsa — eng uzoq ishlatilmagan bo'sh ulanish yopiladi.</summary>
+    void MakeRoomForCom(string forKey)
+    {
+        var open = clients.Where(kv => kv.Key != forKey && kv.Value.Runner is { IsOpen: true }).ToList();
+        foreach (var (key, c) in open.Where(kv => !kv.Value.Runner!.IsBusy).OrderBy(kv => kv.Value.Runner!.LastUsed).Take(Math.Max(0, open.Count - MaxOpenCom + 1)))
+            if (c.Runner!.CloseIfIdle()) Log.Write($"COM: {key} yopildi (bir vaqtda {MaxOpenCom} tadan ko'p ulanish ochilmaydi)");
+    }
+
+    /// <summary>1C «litsenziya yo'q» dedi: o'zimizning boshqa bo'sh ulanishlarimizni yopamiz. Nechtasi yopilgani.</summary>
+    int FreeIdleCom(string except)
+    {
+        var n = 0;
+        foreach (var (key, c) in clients.ToList())
+            if (key != except && c.Runner is { IsOpen: true, IsBusy: false } r && r.CloseIfIdle()) n++;
+        if (n > 0) Log.Write($"COM: litsenziya yetmadi — o'zimizning {n} ta bo'sh ulanish yopildi");
+        return n;
+    }
 
     static ComCandidate? Remembered(OneCPrefs? p) =>
         p is null || (p.ComProgId is not { Length: > 0 } && p.ComDll is not { Length: > 0 }) ? null
@@ -702,7 +749,7 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         var statement = BankStatementParser.Parse(file);
         var table = await new BankImportPreview(Connect(b).Client).BuildAsync(statement, b.Inn, ct);
         Log.Write($"Bank importi (ko'rish) {b.Db}: {statement.Lines.Count} to'lov");
-        return table;
+        return Remember(b, table);
     }
 
     public async Task<ReportTable> CreateBankDocumentsAsync(BaseEntry b, byte[] file, IReadOnlyList<int> lines, CancellationToken ct)
@@ -716,7 +763,7 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
             Log.Write($"1C ga yozish {b.Db} qator {r.Line}: {r.Status} {r.Number} {r.Message}");
             journal.Append("1c.write", BaseName(b), $"Bank to'lovi #{r.Line + 1} → qoralama {r.Number}", r.Status, r.Message ?? "");
         }
-        return BankDocumentWriter.ToTable(statement, results);
+        return Remember(b, BankDocumentWriter.ToTable(statement, results));
     }
 
     public IReadOnlyList<UnsellableDto> ListUnsellable() =>
@@ -734,23 +781,28 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
     {
         var receipts = SoliqReceiptsParser.Parse(file, fileName);
         Log.Write($"Soliq cheklari (ko'rish): {receipts.Count} chek, {fileName}");
-        return SoliqReceiptsParser.DailySummary(receipts, ourInn);
+        return Remember(null, SoliqReceiptsParser.DailySummary(receipts, ourInn));
     }
 
-    public async Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, CancellationToken ct)
+    public async Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, string? account, CancellationToken ct)
     {
         var r = Reports(b);
         var started = DateTime.Now;
         var table = kind switch
         {
             "trialBalance" => await r.TrialBalanceAsync(period, ct),
+            "accountAnalysis" => await r.AccountAnalysisAsync(period, account ?? "", ct),
+            "aging" => await r.DebtAgingAsync(period.To, ct),
+            "sales" => await r.SalesAsync(period, ct),
+            "stock" => await r.StockAsync(period.To, ct),
+            "fixedAssets" => await r.FixedAssetsAsync(period.To, ct),
             "cash" => await r.DailyCashAsync(period, bank: false, ct),
             "bank" => await r.DailyCashAsync(period, bank: true, ct),
             "debts" => await r.DebtsAsync(period.To, ct),
             _ => throw new ShellException("Noma'lum hisobot: " + kind),
         };
         Log.Write($"Hisobot {kind} {b.Db} {period}: {table.Rows.Count} qator, {(DateTime.Now - started).TotalSeconds:0.0} s");
-        return table;
+        return Remember(b, table);
     }
 
     // ---- tekshiruvlar, akt sverka, jurnal ---------------------------------------------------------
@@ -861,7 +913,7 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
     {
         var t = await Reports(b).ActAsync(period, party, ct);
         // Natija jumlasida «Biz» o'rniga firma nomi
-        return t with { Notes = t.Notes.Select(n => n.Replace(" Biz oldidagi", $" {b.Firm} oldidagi").Replace("holatiga Biz ning", $"holatiga {b.Firm} ning")).ToList() };
+        return Remember(b, t with { Notes = t.Notes.Select(n => n.Replace(" Biz oldidagi", $" {b.Firm} oldidagi").Replace("holatiga Biz ning", $"holatiga {b.Firm} ning")).ToList() });
     }
 
     public async Task<SavedFileDto> SaveActAsync(BaseEntry b, Period period, string party, string format, bool telegram, CancellationToken ct)
@@ -882,6 +934,25 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
     }
 
     public IReadOnlyList<JournalEntry> Journal(int limit) => journal.Read(limit);
+
+    (BaseEntry? Base, ReportTable Table)? lastReport;
+
+    /// <summary>Sahifaga ketayotgan jadvalni eslab qoladi — «Excel» tugmasi uni qayta so'ramasdan saqlaydi.</summary>
+    ReportTable Remember(BaseEntry? b, ReportTable t)
+    {
+        lastReport = (b, t);
+        return t;
+    }
+
+    public SavedFileDto ExportLastReport()
+    {
+        if (lastReport is not { } last) throw new ShellException("Avval hisobotni shakllantiring.");
+        var (b, t) = last;
+        var name = $"{t.Title}{(b is null ? "" : " — " + b.Firm)} {DateTime.Now:yyyy-MM-dd HHmm}.xlsx";
+        var path = SaveFile(Path.Combine("Hisobotlar", ActDocument.SafeFileName(b?.Firm ?? "Umumiy")), name, XlsxWriter.Write([XlsxWriter.FromReport(t, "Hisobot")]));
+        journal.Append("export", b is null ? "" : BaseName(b), "Excel: " + t.Title, "done", path);
+        return new SavedFileDto(path, Path.GetFileName(path), false);
+    }
 
     public void SetAllowWrite(bool allow)
     {

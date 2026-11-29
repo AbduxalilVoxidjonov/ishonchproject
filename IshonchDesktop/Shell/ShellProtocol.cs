@@ -73,8 +73,10 @@ public interface IShellActions
     /// <summary>comcntr.dll ni ro'yxatdan o'tkazish (Windows administrator ruxsati bilan).</summary>
     Task<OneCTestDto> RegisterComAsync(CancellationToken ct);
     Task<OneCTestDto> TestOneCAsync(BaseEntry b, CancellationToken ct);
-    /// <summary>kind — <see cref="ShellProtocol.ReportKinds"/> dan biri; davr tekshirilgan.</summary>
-    Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, CancellationToken ct);
+    /// <summary>kind — <see cref="ShellProtocol.ReportKinds"/> dan biri; davr tekshirilgan; account — hisob tahlili uchun (tekshirilgan).</summary>
+    Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, string? account, CancellationToken ct);
+    /// <summary>Oxirgi ko'rsatilgan jadval (hisobot, akt, import natijasi) Excel ga.</summary>
+    SavedFileDto ExportLastReport();
 
     IntegrationsDto GetIntegrations();
     /// <summary>apiKey null — o'zgarmaydi, "" — o'chiriladi.</summary>
@@ -134,7 +136,7 @@ public static class ShellProtocol
     public static readonly IReadOnlySet<string> OneCModes = new HashSet<string>(StringComparer.Ordinal) { "auto", "com", "odata" };
 
     public static readonly IReadOnlySet<string> ReportKinds = new HashSet<string>(StringComparer.Ordinal)
-        { "trialBalance", "cash", "bank", "debts" };
+        { "trialBalance", "accountAnalysis", "cash", "bank", "debts", "aging", "sales", "stock", "fixedAssets" };
 
     /// <summary>Buferga nusxalanadigan matnning eng katta uzunligi (hisobot jadvali ham sig'sin).</summary>
     public const int MaxCopyLength = 2_000_000;
@@ -278,7 +280,17 @@ public static class ShellProtocol
                 var kind = OneOf(args, "kind", ReportKinds);
                 var period = new Period(Date(args, "from"), Date(args, "to"));
                 period.Validate();
-                return await a.RunReportAsync(b, kind, period, ct);
+                string? account = null;
+                if (kind == "accountAnalysis")
+                {
+                    account = Str(args, "account").Trim();
+                    if (!AccountingReports.IsAccountCode(account)) throw new ShellException("Hisob kodi noto'g'ri (masalan 5010 yoki 60.01).");
+                }
+                return await a.RunReportAsync(b, kind, period, account, ct);
+            }
+            case "report.excel":
+            {
+                return a.ExportLastReport();
             }
             case "settings.get":
                 return a.GetIntegrations();

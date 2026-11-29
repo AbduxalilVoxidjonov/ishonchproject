@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle, CheckCircle2, ClipboardCopy, Cpu, FileUp, Receipt, ShieldCheck, KeyRound, Loader2, Play, PlugZap, Save, Scale, Send, Wallet, Landmark, BookOpen,
-  ListChecks, Handshake, FileText, FileSpreadsheet, type LucideIcon,
+  ListChecks, Handshake, FileText, FileSpreadsheet, Search, Hourglass, TrendingUp, Package, Building2, type LucideIcon,
 } from 'lucide-react';
 import { bridge } from '../lib/bridge';
 import { formatCell, monthRange, toTsv } from '../lib/format';
@@ -12,15 +12,22 @@ import { CheckView } from '../components/CheckView';
 
 type TabId = ReportKind | 'checks' | 'act' | 'bankImport' | 'receipts';
 
-const kinds: { id: TabId; title: string; hint: string; icon: LucideIcon; singleDate?: boolean; file?: 'bank' | 'receipts' }[] = [
-  { id: 'checks', title: 'Tekshiruv', hint: 'Raqamlar tekshiruvi: ОСВ balansi, manfiy kassa/bank, ombor, qarzlar, soliqlar', icon: ListChecks, singleDate: true },
-  { id: 'trialBalance', title: 'ОСВ', hint: 'Aylanma-saldo vedomosti — barcha hisoblar', icon: BookOpen },
-  { id: 'cash', title: 'Kassa', hint: '50xx kunma-kun, manfiy kunlar', icon: Wallet },
-  { id: 'bank', title: 'Bank', hint: '51xx/52xx kunma-kun', icon: Landmark },
-  { id: 'debts', title: 'Qarzlar', hint: 'Debitor/kreditor kontragentlar bo\'yicha', icon: Scale, singleDate: true },
-  { id: 'act', title: 'Akt sverka', hint: 'Kontragent bilan solishtirma dalolatnoma — Word yoki Excel', icon: Handshake },
-  { id: 'bankImport', title: 'Bank importi', hint: 'Bank-klient fayli (1CClientBankExchange) — 1C bilan solishtirib ko\'rish', icon: FileUp, file: 'bank' },
-  { id: 'receipts', title: 'Soliq cheklari', hint: 'my.soliq.uz cheklari (Excel/CSV) — kunma-kun yig\'indi', icon: Receipt, file: 'receipts' },
+type Kind = { id: TabId; title: string; hint: string; icon: LucideIcon; singleDate?: boolean; file?: 'bank' | 'receipts'; group: 'report' | 'tool' };
+
+const kinds: Kind[] = [
+  { id: 'trialBalance', title: 'ОСВ', hint: 'Aylanma-saldo vedomosti — barcha hisoblar', icon: BookOpen, group: 'report' },
+  { id: 'accountAnalysis', title: 'Hisob tahlili', hint: 'Bitta hisob qaysi hisoblar bilan qancha aylanma qilgan (korrespondensiya)', icon: Search, group: 'report' },
+  { id: 'cash', title: 'Kassa', hint: 'Kassa kunma-kun, manfiy kunlar', icon: Wallet, group: 'report' },
+  { id: 'bank', title: 'Bank', hint: 'Bank hisoblari kunma-kun', icon: Landmark, group: 'report' },
+  { id: 'debts', title: 'Qarzlar', hint: 'Debitor/kreditor kontragentlar bo\'yicha', icon: Scale, singleDate: true, group: 'report' },
+  { id: 'aging', title: 'Qarz muddati', hint: 'Xaridorlar qarzi necha kundan beri to\'lanmagan (0–30, 31–60, 61–90, 90+)', icon: Hourglass, singleDate: true, group: 'report' },
+  { id: 'sales', title: 'Sotuv', hint: 'Xaridorlar bo\'yicha sotuv: ulush, ABC, oldingi davr bilan solishtirish', icon: TrendingUp, group: 'report' },
+  { id: 'stock', title: 'Ombor', hint: 'Tovar va materiallar qoldig\'i: miqdor, summa, manfiylar', icon: Package, singleDate: true, group: 'report' },
+  { id: 'fixedAssets', title: 'Asosiy vositalar', hint: 'Asosiy vositalar boshlang\'ich qiymati', icon: Building2, singleDate: true, group: 'report' },
+  { id: 'checks', title: 'Tekshiruv', hint: 'Raqamlar tekshiruvi: ОСВ balansi, manfiy kassa/bank, ombor, qarzlar, soliqlar', icon: ListChecks, singleDate: true, group: 'tool' },
+  { id: 'act', title: 'Akt sverka', hint: 'Kontragent bilan solishtirma dalolatnoma — Word yoki Excel', icon: Handshake, group: 'tool' },
+  { id: 'bankImport', title: 'Bank importi', hint: 'Bank-klient fayli (1CClientBankExchange) — 1C bilan solishtirib ko\'rish', icon: FileUp, file: 'bank', group: 'tool' },
+  { id: 'receipts', title: 'Soliq cheklari', hint: 'my.soliq.uz cheklari (Excel/CSV) — kunma-kun yig\'indi va tekshiruv', icon: Receipt, file: 'receipts', group: 'tool' },
 ];
 
 const toBase64 = (buf: ArrayBuffer) => {
@@ -51,6 +58,7 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
   const [parties, setParties] = useState<string[]>([]);
   const [saving, setSaving] = useState<DocFormat | null>(null);
   const [actTelegram, setActTelegram] = useState(false);
+  const [account, setAccount] = useState('5010');
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -116,7 +124,7 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
         return;
       }
       const from = current.singleDate ? range.to : range.from;
-      setTable(await bridge.call<ReportTable>('report.run', { id: selected.id, kind, from, to: range.to }));
+      setTable(await bridge.call<ReportTable>('report.run', { id: selected.id, kind, from, to: range.to, ...(kind === 'accountAnalysis' ? { account: account.trim() } : {}) }));
     } catch (e) {
       setTable(null);
       setCheck(null);
@@ -150,25 +158,29 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
 
       <Card className="mb-4 p-4">
         <div className="flex flex-wrap items-end gap-4">
-          <div>
-            <div className="mb-1.5 text-xs font-medium text-slate-500">Hisobot</div>
-            <div className="flex flex-wrap rounded-lg border border-slate-200 p-0.5 dark:border-slate-700" role="tablist">
-              {kinds.map((k) => (
-                <button
-                  key={k.id}
-                  role="tab"
-                  aria-selected={kind === k.id}
-                  title={k.hint}
-                  onClick={() => { setKind(k.id); setTable(null); setCheck(null); setFile(null); setError(null); }}
-                  className={cx(
-                    'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium',
-                    kind === k.id ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',
-                  )}
-                >
-                  <k.icon className="h-4 w-4" /> {k.title}
-                </button>
-              ))}
-            </div>
+          <div className="w-full space-y-2">
+            {(['report', 'tool'] as const).map((g) => (
+              <div key={g} className="flex flex-wrap items-center gap-2">
+                <div className="w-20 shrink-0 text-xs font-medium text-slate-500">{g === 'report' ? 'Hisobotlar' : 'Vositalar'}</div>
+                <div className="flex flex-wrap rounded-lg border border-slate-200 p-0.5 dark:border-slate-700" role="tablist" aria-label={g === 'report' ? 'Hisobotlar' : 'Vositalar'}>
+                  {kinds.filter((k) => k.group === g).map((k) => (
+                    <button
+                      key={k.id}
+                      role="tab"
+                      aria-selected={kind === k.id}
+                      title={k.hint}
+                      onClick={() => { setKind(k.id); setTable(null); setCheck(null); setFile(null); setError(null); }}
+                      className={cx(
+                        'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium',
+                        kind === k.id ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',
+                      )}
+                    >
+                      <k.icon className="h-4 w-4" /> {k.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
           </div>
 
           {current.file ? (
@@ -187,6 +199,12 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
                 <datalist id="act-parties">{parties.map((p) => <option key={p} value={p} />)}</datalist>
               </label>
             )}
+          {kind === 'accountAnalysis' && (
+            <label className="text-sm">
+              <div className="mb-1.5 text-xs font-medium text-slate-500">Hisob</div>
+              <input value={account} onChange={(e) => setAccount(e.target.value)} className={cx(inputCls, 'w-28')} placeholder="5010" maxLength={20} />
+            </label>
+          )}
           {!current.singleDate && (
               <label className="text-sm">
                 <div className="mb-1.5 text-xs font-medium text-slate-500">Dan</div>
@@ -204,7 +222,8 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
             </>
           )}
           <Button variant="primary" icon={running ? Loader2 : Play} onClick={() => void run()}
-            disabled={running || (!ready && current.file !== 'receipts') || (current.file ? !file : !range.to || (!current.singleDate && !range.from)) || (kind === 'act' && !party.trim())}
+            disabled={running || (!ready && current.file !== 'receipts') || (current.file ? !file : !range.to || (!current.singleDate && !range.from)) || (kind === 'act' && !party.trim())
+              || (kind === 'accountAnalysis' && !/^[0-9A-Za-z]{1,6}(\.[0-9A-Za-z]{1,4}){0,3}$/.test(account.trim()))}
             className={cx('ml-auto', running && '[&>svg]:animate-spin')}>
             {running ? 'Olinmoqda…' : current.file ? 'Ko\'rib chiqish' : kind === 'checks' ? 'Tekshirish' : 'Shakllantirish'}
           </Button>
@@ -279,6 +298,12 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify }: {
         <ReportView
           table={table}
           onCopy={() => onCopy(toTsv(table))}
+          onExcel={async () => {
+            try {
+              const f = await bridge.call<SavedFile>('report.excel');
+              onNotify(`Saqlandi: ${f.name}`, 'success');
+            } catch (e) { onNotify(e instanceof Error ? e.message : String(e), 'error'); }
+          }}
           onTelegram={telegram ? async () => {
             try {
               await bridge.call('telegram.send', { title: `${table.title} — ${selected.firm}`, text: telegramSummary(table), tsv: toTsv(table) });
@@ -427,7 +452,7 @@ function telegramSummary(t: ReportTable): string {
   return [...lines, '', ...t.notes.map((n) => '• ' + n)].join('\n');
 }
 
-function ReportView({ table, onCopy, onTelegram }: { table: ReportTable; onCopy: () => void; onTelegram?: () => Promise<void> }) {
+function ReportView({ table, onCopy, onExcel, onTelegram }: { table: ReportTable; onCopy: () => void; onExcel: () => Promise<void>; onTelegram?: () => Promise<void> }) {
   const [sending, setSending] = useState(false);
   const numeric = (k: string) => table.columns.find((c) => c.key === k)?.kind === 'money';
   return (
@@ -437,7 +462,8 @@ function ReportView({ table, onCopy, onTelegram }: { table: ReportTable; onCopy:
           <h2 className="font-semibold text-slate-900 dark:text-white">{table.title}</h2>
           <p className="text-xs text-slate-500">{table.subtitle} · {table.rows.length} qator</p>
         </div>
-        <Button icon={ClipboardCopy} onClick={onCopy} className="ml-auto" title="Jadvalni nusxalab, Excel'ga qo'yish (Ctrl+V)">Excel uchun nusxalash</Button>
+        <Button icon={ClipboardCopy} onClick={onCopy} className="ml-auto" title="Jadvalni nusxalab, Excel'ga qo'yish (Ctrl+V)">Nusxalash</Button>
+        <Button icon={FileSpreadsheet} onClick={() => void onExcel()} title="Hujjatlar\Ishonch\Hisobotlar ga .xlsx fayl sifatida saqlash">Excel fayl</Button>
         {onTelegram && (
           <Button icon={sending ? Loader2 : Send} disabled={sending} title="Jami va izohlar xabar, jadval CSV fayl bo'lib boradi"
             onClick={() => { setSending(true); void onTelegram().finally(() => setSending(false)); }}>
