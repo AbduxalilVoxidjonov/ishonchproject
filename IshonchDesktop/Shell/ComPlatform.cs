@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.Versioning;
+using IshonchCore.OneC.Com;
 using IshonchDesktop.Models;
 using Microsoft.Win32;
 
@@ -13,77 +14,136 @@ namespace IshonchDesktop.Shell;
 [SupportedOSPlatform("windows")]
 public static class ComPlatform
 {
-    public sealed record Install(Version Version, string ComDll, bool Is64);
-
     static readonly string[] ProgIds = ["V83.COMConnector", "V85.COMConnector", "V82.COMConnector"];
 
-    /// <summary>Program Files va Program Files (x86) dagi 1cv8\&lt;versiya&gt;\bin\comcntr.dll — eng yangisi birinchi.</summary>
-    public static IReadOnlyList<Install> Installs()
+    /// <summary>
+    /// Kompyuterdagi barcha 1C platformalari (comcntr.dll), bitligi PE sarlavhadan: Program Files va (x86) dagi 1cv8/1cv82,
+    /// %LOCALAPPDATA%\Programs\1cv8*, 1CEStart.cfg dagi InstalledLocation, «Программы и компоненты» (Uninstall) yozuvlari,
+    /// ro'yxatdan o'tgan COM yo'llari, ishlab turgan 1cv8 jarayonlari va har bir diskning ildizidagi 1cv8 papkalari.
+    /// </summary>
+    public static IReadOnlyList<PlatformInstall> Installs()
     {
-        var list = new List<Install>();
-        void Scan(string root, bool is64)
+        var roots = new List<string>();
+        foreach (var pf in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) })
+            if (pf.Length > 0) { roots.Add(Path.Combine(pf, "1cv8")); roots.Add(Path.Combine(pf, "1cv82")); }
+        var programs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs");
+        if (Directory.Exists(programs))
+            try { roots.AddRange(Directory.EnumerateDirectories(programs, "1cv8*")); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        foreach (var cfg in new[]
+                 {
+                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "1C", "1CEStart", "1CEStart.cfg"),
+                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "1C", "1CEStart", "1CEStart.cfg"),
+                 })
+            try { if (File.Exists(cfg)) roots.AddRange(PlatformScan.StartCfgLocations(File.ReadAllText(cfg))); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        roots.AddRange(UninstallLocations());
+        roots.AddRange(RegisteredDlls().Select(d => Path.GetDirectoryName(d)!));
+        roots.AddRange(RunningLocations());
+        foreach (var drive in SafeDrives())
+            foreach (var name in new[] { "1cv8", "1cv82", "1C", "Program Files\\1cv8" })
+                roots.Add(Path.Combine(drive, name));
+
+        var list = new List<PlatformInstall>();
+        foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            var dir = Path.Combine(root, "1cv8");
-            if (!Directory.Exists(dir)) return;
-            foreach (var v in Directory.EnumerateDirectories(dir))
-            {
-                var dll = Path.Combine(v, "bin", "comcntr.dll");
-                if (File.Exists(dll) && Version.TryParse(Path.GetFileName(v), out var ver)) list.Add(new Install(ver, dll, is64));
-            }
+            try { list.AddRange(PlatformScan.ScanRoot(root)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
-        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-        if (Environment.Is64BitOperatingSystem && !string.Equals(pf, pf86, StringComparison.OrdinalIgnoreCase)) Scan(pf, is64: true);
-        Scan(pf86, is64: !Environment.Is64BitOperatingSystem);
-        return list.OrderByDescending(i => i.Version).ThenByDescending(i => i.Is64).ToList();
+        return PlatformScan.Normalize(list);
     }
 
-    /// <summary>Shu bitlikda COMConnector ro'yxatdan o'tganmi (registrning 64/32 ko'rinishi).</summary>
-    public static bool IsRegistered(bool is64)
+    static IEnumerable<string> SafeDrives()
     {
-        try
-        {
-            using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, is64 ? RegistryView.Registry64 : RegistryView.Registry32);
-            using var classes = hklm.OpenSubKey(@"SOFTWARE\Classes");
-            foreach (var id in ProgIds)
-            {
-                using var clsid = classes?.OpenSubKey(id + @"\CLSID");
-                if (clsid?.GetValue("") is not string guid) continue;
-                using var server = classes?.OpenSubKey($@"CLSID\{guid}\InprocServer32");
-                if (server?.GetValue("") is string path && File.Exists(Environment.ExpandEnvironmentVariables(path))) return true;
-            }
-        }
-        catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException or IOException)
-        {
-            // registrni o'qib bo'lmadi — ro'yxatdan o'tmagan deb hisoblaymiz
-        }
-        return false;
+        try { return DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).Select(d => d.RootDirectory.FullName).ToList(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
 
-    /// <summary>Qaysi bitlikdagi worker ishlatiladi: ro'yxatdan o'tgan COM bo'yicha (64-bit afzal). null — hech biri yo'q.</summary>
-    public static bool? Choose64()
+    /// <summary>Uninstall registridagi 1C:Предприятие yozuvlarining InstallLocation papkalari.</summary>
+    static IEnumerable<string> UninstallLocations()
     {
-        if (Environment.Is64BitOperatingSystem && IsRegistered(is64: true)) return true;
-        if (IsRegistered(is64: false)) return false;
-        return null;
+        var result = new List<string>();
+        foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+        foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
+        {
+            try
+            {
+                using var root = RegistryKey.OpenBaseKey(hive, view);
+                using var un = root.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall");
+                if (un is null) continue;
+                foreach (var name in un.GetSubKeyNames())
+                {
+                    using var k = un.OpenSubKey(name);
+                    var display = k?.GetValue("DisplayName") as string ?? "";
+                    if (!display.Contains("1C:Предприятие", StringComparison.OrdinalIgnoreCase) && !display.Contains("1C:Enterprise", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (k?.GetValue("InstallLocation") is string loc && loc.Length > 0) result.Add(loc);
+                }
+            }
+            catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException or IOException) { }
+        }
+        return result;
     }
+
+    /// <summary>Ishlab turgan 1cv8/1cv8c/1cv8s jarayonlarining bin papkalari.</summary>
+    static IEnumerable<string> RunningLocations()
+    {
+        var result = new List<string>();
+        foreach (var name in new[] { "1cv8", "1cv8c", "1cv8s" })
+        foreach (var p in Process.GetProcessesByName(name))
+        {
+            try { if (p.MainModule?.FileName is { } f) result.Add(Path.GetDirectoryName(f)!); }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { } // boshqa foydalanuvchi / bitlik
+            finally { p.Dispose(); }
+        }
+        return result;
+    }
+
+    /// <summary>Ro'yxatdan o'tgan COMConnector lar: ProgID → CLSID → InprocServer32 (64 va 32-bit registr ko'rinishlari).</summary>
+    static IEnumerable<(string ProgId, bool Is64, string Dll)> Registrations()
+    {
+        var result = new List<(string, bool, string)>();
+        foreach (var is64 in Environment.Is64BitOperatingSystem ? new[] { true, false } : [false])
+        {
+            try
+            {
+                using var hklm = RegistryKey.OpenBaseKey(RegistryHive.ClassesRoot, is64 ? RegistryView.Registry64 : RegistryView.Registry32);
+                foreach (var id in ProgIds)
+                {
+                    using var clsid = hklm.OpenSubKey(id + @"\CLSID");
+                    if (clsid?.GetValue("") is not string guid) continue;
+                    using var server = hklm.OpenSubKey($@"CLSID\{guid}\InprocServer32");
+                    if (server?.GetValue("") is string path && File.Exists(Environment.ExpandEnvironmentVariables(path)))
+                        result.Add((id, is64, Environment.ExpandEnvironmentVariables(path)));
+                }
+            }
+            catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+            {
+                // registrni o'qib bo'lmadi — ro'yxatdan o'tmagan deb hisoblaymiz
+            }
+        }
+        return result;
+    }
+
+    static IEnumerable<string> RegisteredDlls() => Registrations().Select(r => r.Dll);
+
+    public static bool IsRegistered(bool is64) => Registrations().Any(r => r.Is64 == is64);
+
+    /// <summary>Ulanish nomzodlari (baza uchun oldin ishlagan nomzod birinchi).</summary>
+    public static IReadOnlyList<ComCandidate> Candidates(ComCandidate? remembered = null) =>
+        PlatformScan.Candidates(Installs(), Registrations().Select(r => ComCandidate.Registered(r.ProgId, r.Is64)).ToList(),
+            remembered, os64: Environment.Is64BitOperatingSystem);
 
     /// <summary>Foydalanuvchiga ko'rsatiladigan holat.</summary>
     public static string Status()
     {
         var installs = Installs();
-        if (installs.Count == 0) return "1C platformasi topilmadi (Program Files\\1cv8). COM ishlamaydi — OData ishlatiladi.";
+        if (installs.Count == 0) return "1C platformasi topilmadi (comcntr.dll yo'q). COM ishlamaydi — OData ishlatiladi.";
         var newest = installs[0];
-        var reg64 = Environment.Is64BitOperatingSystem && IsRegistered(true);
-        var reg32 = IsRegistered(false);
-        var registered = (reg64, reg32) switch
-        {
-            (true, true) => "COM ro'yxatdan o'tgan (64 va 32-bit)",
-            (true, false) => "COM ro'yxatdan o'tgan (64-bit)",
-            (false, true) => "COM ro'yxatdan o'tgan (32-bit)",
-            _ => "COM ro'yxatdan o'TMAGAN — «COM ni ro'yxatdan o'tkazish» ni bosing",
-        };
-        return $"1C {newest.Version} ({(newest.Is64 ? "64" : "32")}-bit) o'rnatilgan. {registered}.";
+        var regs = Registrations().ToList();
+        var registered = regs.Count == 0
+            ? "COM ro'yxatdan o'tmagan — muammo emas: comcntr.dll to'g'ridan-to'g'ri yuklanadi (administrator kerak emas)"
+            : "COM ro'yxatdan o'tgan (" + string.Join(", ", regs.Select(r => (r.Is64 ? "64" : "32") + "-bit").Distinct()) + ")";
+        var others = installs.Count > 1 ? $" Jami {installs.Count} ta platforma topildi." : "";
+        return $"1C {newest.Version} ({(newest.Is64 ? "64" : "32")}-bit) o'rnatilgan.{others} {registered}.";
     }
 
     /// <summary>Exe ichidagi workerni %LOCALAPPDATA%\Ishonch\comworker\&lt;versiya&gt;\ ga chiqaradi (bor bo'lsa — o'zi).</summary>

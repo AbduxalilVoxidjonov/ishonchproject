@@ -196,6 +196,11 @@ public sealed class OneCPrefs
     public string ComServer { get; set; } = "";
     /// <summary>COM uchun serverdagi baza nomi (bo'sh — baza manzilidagi nom).</summary>
     public string ComBase { get; set; } = "";
+    /// <summary>Oxirgi marta ishlagan COM nomzodi (keyingi safar birinchi sinaladi): ProgID yoki comcntr.dll yo'li va bitligi.</summary>
+    public string? ComProgId { get; set; }
+    public string? ComDll { get; set; }
+    public bool ComIs64 { get; set; }
+    public string? ComVersion { get; set; }
 }
 
 /// <summary>Bitta bazaning E-POS i: Communicator manzili va unga biriktirilgan fiskal modul.</summary>

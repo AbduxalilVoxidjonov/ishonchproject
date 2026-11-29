@@ -172,6 +172,73 @@ Console.WriteLine("COM worker protokoli (soxta worker, haqiqiy protokol kodi)");
     }
 }
 
+Console.WriteLine("COM nomzodlari: ro'yxatdan o'tmasdan, versiya talabi");
+{
+    var fakeDll = typeof(FakeRunner).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().First(m => m.Key == "FakeComWorker").Value!;
+    ComWorkerRunner Many(string mode, IReadOnlyList<ComCandidate> cs, Action<ComCandidate>? ok = null) => new(cs, c =>
+    {
+        var psi = new ProcessStartInfo("dotnet") { ArgumentList = { fakeDll } };
+        psi.Environment["FAKE_MODE"] = mode;
+        return psi;
+    }, ComWorkerRunner.ConnectionString("srv", "baza01", "Админ", "1"), onConnected: ok);
+    PlatformInstall I(string v, bool x64) => new(Version.Parse(v), $@"C:\Program Files{(x64 ? "" : " (x86)")}\1cv8\{v}\bin\comcntr.dll", x64);
+
+    ComCandidate? remembered = null;
+    using (var r = Many("directonly", [ComCandidate.Registered("V83.COMConnector", true), ComCandidate.Direct(I("8.3.24.1500", true))], c => remembered = c))
+    {
+        await r.AccountingRegistersAsync(CancellationToken.None);
+        Check(r.ConnectedWith!.StartsWith("direct") && remembered?.Dll.Contains("8.3.24") == true && r.Attempts.Count == 2,
+            "ProgID ro'yxatdan o'tmagan → comcntr.dll to'g'ridan-to'g'ri, ishlagani eslab qolinadi");
+    }
+    using (var r = Many("needversion", [ComCandidate.Direct(I("8.3.25.1000", true)), ComCandidate.Direct(I("8.3.23.100", true)), ComCandidate.Direct(I("8.3.24.1500", false))]))
+    {
+        await r.AccountingRegistersAsync(CancellationToken.None);
+        Check(r.Connected?.Version == Version.Parse("8.3.24.1500") && r.Attempts.Count == 2, "server talab qilgan versiyaga to'g'ridan-to'g'ri o'tadi (oraliqdagilar tashlanadi)");
+    }
+    using (var r = Many("needversion", [ComCandidate.Direct(I("8.3.22.1709", true))]))
+        await Throws<OneCException>(() => r.AccountingRegistersAsync(CancellationToken.None), "kerakli versiya o'rnatilmagan → aniq xabar", "8.3.24.1500");
+    using (var r = Many("loginfail", [ComCandidate.Direct(I("8.3.24.1500", true)), ComCandidate.Direct(I("8.3.23.1", true))]))
+    {
+        await Throws<OneCException>(() => r.AccountingRegistersAsync(CancellationToken.None), "login xatosida boshqa nomzod sinalmaydi", "parol");
+        Check(r.Attempts.Count == 1, "faqat bitta urinish");
+    }
+
+    Check(ComErrors.Classify("Класс не зарегистрирован [hr=0x80040154]").Kind == ComErrorKind.NotRegistered, "xato: ro'yxatdan o'tmagan (HRESULT)");
+    Check(ComErrors.Classify("Идентификация пользователя не выполнена").Kind == ComErrorKind.AuthFailed, "xato: login");
+    Check(ComErrors.Classify("Не обнаружено свободной лицензии!").Kind == ComErrorKind.License, "xato: litsenziya");
+    Check(ComErrors.Classify("Начало сеанса с информационной базой запрещено. Установлена блокировка").Kind == ComErrorKind.BaseLocked, "xato: baza bloklangan");
+    var vm = ComErrors.Classify("Версия клиента не соответствует версии сервера. Используйте версию 8.3.24.1500");
+    Check(vm.Kind == ComErrorKind.VersionMismatch && vm.RequiredVersion == Version.Parse("8.3.24.1500") && vm.TryNextCandidate, "xato: versiya talabi o'qiladi");
+    Check(!ComErrors.Classify("Поле не найдено \"Т.Счет\"").BaseLevel, "so'rov xatosi bazani «buzilgan» qilmaydi");
+
+    var cfg = "DefaultVersionObject=1\r\nInstalledLocation=C:\\Program Files\\1cv8\r\nInstalledLocation=D:\\1C\\8.3\r\nInstalledLocation=C:\\Program Files\\1cv8\r\n";
+    Check(PlatformScan.StartCfgLocations(cfg).SequenceEqual([@"C:\Program Files\1cv8", @"D:\1C\8.3"]), "1CEStart.cfg: InstalledLocation qatorlari (takrorsiz)");
+
+    var pe = Path.Combine(Path.GetTempPath(), "ishonch-pe-" + Guid.NewGuid().ToString("N"));
+    var bytes = new byte[0x100];
+    bytes[0] = (byte)'M'; bytes[1] = (byte)'Z'; bytes[0x3C] = 0x80;
+    bytes[0x80] = (byte)'P'; bytes[0x81] = (byte)'E'; bytes[0x84] = 0x64; bytes[0x85] = 0x86;
+    File.WriteAllBytes(pe, bytes);
+    Check(PlatformScan.PeIs64(pe) == true, "PE sarlavha: x64");
+    bytes[0x84] = 0x4C; bytes[0x85] = 0x01;
+    File.WriteAllBytes(pe, bytes);
+    Check(PlatformScan.PeIs64(pe) == false, "PE sarlavha: x86");
+    File.WriteAllText(pe, "emas");
+    Check(PlatformScan.PeIs64(pe) is null, "PE emas → null");
+    File.Delete(pe);
+
+    var installs = PlatformScan.Normalize([I("8.3.22.1", false), I("8.3.24.1500", true), I("8.3.24.1500", false), I("8.3.24.1500", true)]);
+    Check(installs.Count == 3 && installs[0].Is64 && installs[0].Version.Build == 24, "o'rnatmalar: takrorsiz, yangisi va 64-bit birinchi");
+    var mem = ComCandidate.Direct(I("8.3.22.1", false));
+    var cands = PlatformScan.Candidates(installs, [ComCandidate.Registered("V83.COMConnector", false)], remembered: mem);
+    Check(cands[0] == mem && cands[1].ProgId == "V83.COMConnector" && cands.Count == 4, "tartib: eslab qolingan → ro'yxatdagi → to'g'ridan-to'g'ri DLL (takrorsiz)");
+    var only = PlatformScan.Candidates(installs, [], required: Version.Parse("8.3.24.1500"));
+    Check(only.Count == 2 && only.All(c => c.Version!.Build == 24), "talab qilingan versiya — faqat shu nomzodlar");
+    Check(PlatformScan.Candidates(installs, [], os64: false).All(c => !c.Is64), "32-bit Windows da 64-bit nomzod yo'q");
+    Check(ComWorkerRunner.ConnectionString("", @"D:\Bazalar\Firma1", "Админ", "") == "File=\"D:\\Bazalar\\Firma1\";Usr=\"Админ\";Pwd=\"\";", "fayl bazasi: File=…");
+    Check(ComWorkerRunner.ExitCodeText(unchecked((int)0xC000007B)).Contains("32/64"), "chiqish kodi tushuntiriladi");
+}
+
 Console.WriteLine("Avtomatik rejim (COM → OData)");
 {
     var fake = new Fake1C();
