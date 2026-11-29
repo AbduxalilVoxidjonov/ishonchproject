@@ -19,7 +19,8 @@ namespace IshonchDesktop.Shell;
 public sealed record BaseDto(int Id, int? No, string Firm, string Inn, string Accountant, string Db, string Server,
     string Sector, string Url, int? PinOrder);
 
-public sealed record AppDto(string Name, string Version, string SupportPhone, string SupportTelegram, string DataFolder);
+/// <param name="Platform">"windows" yoki "mac" — macOS da Windows ga xos bo'limlar (1C oynasi, markirovka panellari) ko'rsatilmaydi.</param>
+public sealed record AppDto(string Name, string Version, string SupportPhone, string SupportTelegram, string DataFolder, string Platform = "windows");
 
 public sealed record UpdateDto(bool Checking, string? Banner);
 

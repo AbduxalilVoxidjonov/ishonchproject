@@ -26,6 +26,8 @@ export interface AppInfo {
   supportPhone: string;
   supportTelegram: string;
   dataFolder: string;
+  /** "windows" yoki "mac": macOS da Windows ga xos bo'limlar ko'rsatilmaydi. */
+  platform: 'windows' | 'mac';
 }
 
 export interface ShellState {

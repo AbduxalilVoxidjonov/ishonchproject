@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Ishonch — macOS versiyasi. Interfeys (shell-ui) va mantiq (ShellService, IshonchCore) Windows bilan bir xil;
+    oyna — Photino (macOS WKWebView). 1C ga faqat OData orqali ulanadi (COM — Windows da).
+    Ishga tushirish: dotnet run (IshonchMac papkasida); .app: IshonchMac/build-app.sh
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Ishonch</AssemblyName>
+    <RootNamespace>IshonchMac</RootNamespace>
+    <Version>0.15.0</Version>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Photino.NET" Version="4.0.16" />
+    <ProjectReference Include="..\IshonchCore\IshonchCore.csproj" />
+  </ItemGroup>
+
+  <!-- Windows loyihasidan umumiy (platformasiz) fayllar -->
+  <ItemGroup>
+    <Compile Include="..\IshonchDesktop\Shell\ShellProtocol.cs" Link="Shared\ShellProtocol.cs" />
+    <Compile Include="..\IshonchDesktop\Shell\ShellService.cs" Link="Shared\ShellService.cs" />
+    <Compile Include="..\IshonchDesktop\Shell\McpPipe.cs" Link="Shared\McpPipe.cs" />
+    <Compile Include="..\IshonchDesktop\Models\AppInfo.cs" Link="Shared\AppInfo.cs" />
+    <Compile Include="..\IshonchDesktop\Models\BaseEntry.cs" Link="Shared\BaseEntry.cs" />
+    <Compile Include="..\IshonchDesktop\Models\BaseStore.cs" Link="Shared\BaseStore.cs" />
+    <Compile Include="..\IshonchDesktop\Models\Paths.cs" Link="Shared\Paths.cs" />
+    <Compile Include="..\IshonchDesktop\Marking\UnsellableStore.cs" Link="Shared\UnsellableStore.cs" />
+    <EmbeddedResource Include="..\IshonchDesktop\Shell\wwwroot\**" LogicalName="shell/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\IshonchDesktop\Data\bases.json" LogicalName="bases.json" />
+  </ItemGroup>
+
+</Project>
