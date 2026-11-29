@@ -206,6 +206,14 @@ public sealed partial class KnowledgeBase
         return (start > 0 ? "…" : "") + flat.Substring(start, len) + (start + len < flat.Length ? "…" : "");
     }
 
+    /// <summary>Matnni kirilldan lotinga o'giradi (qolgan belgilar o'zgarmaydi) — nomlarni solishtirish uchun.</summary>
+    public static string ToLatin(string text)
+    {
+        var sb = new StringBuilder(text.Length);
+        foreach (var ch in text) sb.Append(Translit.TryGetValue(char.ToLowerInvariant(ch), out var lat) ? lat : ch.ToString());
+        return sb.ToString();
+    }
+
     /// <summary>Rus va o'zbek kirill alifbosidan lotinga (o'zbek lotin imlosiga yaqin).</summary>
     private static readonly Dictionary<char, string> Translit = new()
     {

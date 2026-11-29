@@ -9,14 +9,14 @@ interface Msg { role: 'user' | 'assistant' | 'error'; text: string; tools?: Assi
 
 const toolNames: Record<string, string> = {
   trial_balance: 'ОСВ', daily_cash: 'Kassa/bank kunma-kun', debts: 'Qarzlar', list_1c_objects: '1C obyektlari',
-  query_1c: '1C so\'rov', search_knowledge: 'Bilimlar bazasi',
+  query_1c: '1C so\'rov', search_knowledge: 'Bilimlar bazasi', report: 'Hisobot', check_base: 'Baza tekshiruvi', party_statement: 'Akt sverka',
 };
 
 function toolLabel(t: AssistantToolCall) {
   let detail = '';
   try {
     const a = JSON.parse(t.input) as Record<string, string>;
-    detail = a.from && a.to ? `${a.from} — ${a.to}` : a.date ?? a.query ?? a.object ?? a.account ?? '';
+    detail = [a.kind, a.party, a.account, a.from && a.to ? `${a.from} — ${a.to}` : a.date, a.query ?? a.object].filter(Boolean).join(' · ');
   } catch { /* kirish JSON emas */ }
   return `${toolNames[t.name] ?? t.name}${detail ? ': ' + detail : ''}`;
 }
@@ -25,6 +25,8 @@ const suggestions = [
   'O\'tgan oy ОСВ ni tahlil qil: balans to\'g\'rimi, qaysi hisoblarda katta aylanma?',
   'Bugungi holatga kimga qancha qarzmiz va kimdan qancha olishimiz kerak?',
   'Shu oy kassada manfiy qoldiqli kunlar bormi?',
+  'Bazani tekshir: bugungi holatda qanday xatolar bor?',
+  'Qaysi xaridorlarning qarzi 90 kundan oshgan?',
   'Реализация товаров hujjati qanday o\'tkaziladi va qanday provodka beradi?',
 ];
 

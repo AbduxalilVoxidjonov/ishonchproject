@@ -39,15 +39,32 @@ public sealed class OneCAssistantTools(ODataClient? client, KnowledgeBase? knowl
             "1C dagi aylanma-saldo vedomosti (ОСВ) davr uchun: har hisob bo'yicha boshlang'ich qoldiq, aylanma va yakuniy qoldiq Dt/Kt, jami va balans tekshiruvi.",
             new Dictionary<string, object> { ["from"] = DateProp, ["to"] = DateProp }, ["from", "to"]),
         new("daily_cash",
-            "Kassa (50xx) yoki bank (51xx/52xx) hisoblari kunma-kun: kun boshi, kirim, chiqim, kun oxiri; manfiy qoldiqli kunlar belgilanadi.",
+            "Kassa yoki bank hisoblari kunma-kun: kun boshi, kirim, chiqim, kun oxiri; manfiy qoldiqli kunlar belgilanadi.",
             new Dictionary<string, object>
             {
                 ["from"] = DateProp, ["to"] = DateProp,
                 ["account"] = new Dictionary<string, object> { ["type"] = "string", ["enum"] = new[] { "kassa", "bank" } },
             }, ["from", "to", "account"]),
         new("debts",
-            "Kontragentlar bo'yicha debitor va kreditor qarzlar sanaga (4010, 4310, 6010, 6310): bizga qarz (Dt), bizning qarz (Kt), sof.",
+            "Kontragentlar bo'yicha debitor va kreditor qarzlar sanaga (hisoblar rejaga qarab: BHMS 4010/4310/6010/6310 yoki 62/60/76): bizga qarz (Dt), bizning qarz (Kt), sof.",
             new Dictionary<string, object> { ["date"] = DateProp }, ["date"]),
+        new("report",
+            "Tayyor hisobotlar (qo'shimcha): account_analysis — bitta hisob korrespondensiyasi (account kerak, from/to); aging — xaridorlar qarzi muddati FIFO, 0–30/31–60/61–90/90+ kun (date); " +
+            "sales — xaridorlar bo'yicha sotuv, ulush, ABC va oldingi davr bilan solishtirish (from/to); stock — ombor qoldig'i miqdor va summa, manfiylar (date); " +
+            "fixed_assets — asosiy vositalar (date). Raqamlarni o'zing yig'ishdan oldin shu hisobotlardan foydalan.",
+            new Dictionary<string, object>
+            {
+                ["kind"] = new Dictionary<string, object> { ["type"] = "string", ["enum"] = new[] { "account_analysis", "aging", "sales", "stock", "fixed_assets" } },
+                ["from"] = DateProp, ["to"] = DateProp, ["date"] = DateProp,
+                ["account"] = new Dictionary<string, object> { ["type"] = "string", ["description"] = "Hisob kodi, masalan 5010 yoki 60.01 (faqat account_analysis)" },
+            }, ["kind"]),
+        new("check_base",
+            "Bazaning raqamlar tekshiruvi sanaga (AI siz qoidalar): ОСВ balansi, kassa/bankda manfiy qoldiq va manfiy kunlar, ombordagi kredit qoldiq, " +
+            "qarzlar jamlanishi, kontragentsiz qoldiq, hisobdor shaxslar, soliqlar. «Bazada xato bormi?» savollari uchun.",
+            new Dictionary<string, object> { ["date"] = DateProp }, ["date"]),
+        new("party_statement",
+            "Bitta kontragent bilan o'zaro hisob-kitob (akt sverka ma'lumoti): boshlang'ich qoldiq, hujjatlar bo'yicha Dt/Kt, oxirgi qoldiq. party — 1C dagi aniq nomi (debts natijasidan oling).",
+            new Dictionary<string, object> { ["party"] = new Dictionary<string, object> { ["type"] = "string" }, ["from"] = DateProp, ["to"] = DateProp }, ["party", "from", "to"]),
         new("list_1c_objects",
             "Bazada OData orqali nashr qilingan 1C obyektlari ro'yxati (ma'lumotnomalar, hujjatlar, registrlar). query_1c dan oldin aniq nomni bilish uchun.",
             new Dictionary<string, object>
@@ -81,6 +98,37 @@ public sealed class OneCAssistantTools(ODataClient? client, KnowledgeBase? knowl
                 return Table(await Reports().DailyCashAsync(Period(input), account == "bank", ct));
             case "debts":
                 return Table(await Reports().DebtsAsync(Date(input, "date"), ct));
+            case "report":
+                return Str(input, "kind") switch
+                {
+                    "account_analysis" => Table(await Reports().AccountAnalysisAsync(Period(input), Str(input, "account"), ct)),
+                    "aging" => Table(await Reports().DebtAgingAsync(Date(input, "date"), ct)),
+                    "sales" => Table(await Reports().SalesAsync(Period(input), ct)),
+                    "stock" => Table(await Reports().StockAsync(Date(input, "date"), ct)),
+                    "fixed_assets" => Table(await Reports().FixedAssetsAsync(Date(input, "date"), ct)),
+                    var k => throw new ToolException($"kind: noma'lum hisobot «{k}» (account_analysis, aging, sales, stock, fixed_assets)."),
+                };
+            case "check_base":
+            {
+                var r = await IshonchCore.Checks.BaseChecks.RunAsync(Reports(), Date(input, "date"), ct);
+                return Limit(JsonSerializer.Serialize(new
+                {
+                    date = r.Date.ToString("yyyy-MM-dd"), chart = r.Chart, source = r.Source, errors = r.Errors, warnings = r.Warnings,
+                    items = r.Items.Select(i => new { i.Level, i.Title, i.Detail, i.Columns, i.Rows }),
+                }, Json));
+            }
+            case "party_statement":
+            {
+                var party = Str(input, "party");
+                if (party.Length is 0 or > 300) throw new ToolException("party: kontragent nomi kerak.");
+                var st = await Reports().StatementAsync(Period(input), party, ct);
+                return Limit(JsonSerializer.Serialize(new
+                {
+                    party = st.Party, opening = st.Opening, turnDr = st.TurnDr, turnCr = st.TurnCr, closing = st.Closing,
+                    note = "Musbat qoldiq — kontragent bizga qarz; manfiy — biz kontragentga qarzmiz.",
+                    lines = st.Lines.Take(300).Select(l => new { date = l.Date.ToString("yyyy-MM-dd"), l.Document, l.Account, l.Dr, l.Cr }),
+                }, Json), $"(akt kesildi: {st.Lines.Count} ta harakat)");
+            }
             case "list_1c_objects":
             {
                 var contains = Str(input, "contains");

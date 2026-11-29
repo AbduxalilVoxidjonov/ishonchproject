@@ -136,6 +136,16 @@ Console.WriteLine("Hisobotlar");
     Check(!Ok(fail) && Error(fail) == "Bazada buxgalteriya registri nashr qilinmagan", "hisobot xatosi o'z matni bilan");
 }
 
+{
+    var a = new FakeActions(bases);
+    Check(Ok(Reply("""{"id":1,"method":"report.run","args":{"id":2,"kind":"accountAnalysis","account":" 60.01 ","from":"2026-10-01","to":"2026-10-31"}}""", a))
+          && a.Log.Last().EndsWith(":60.01"), "hisob tahlili: hisob kodi uzatiladi");
+    Check(!Ok(Reply("""{"id":2,"method":"report.run","args":{"id":2,"kind":"accountAnalysis","account":"50%","from":"2026-10-01","to":"2026-10-31"}}""", a)), "hisob tahlili: noto'g'ri kod rad");
+    Check(Ok(Reply("""{"id":3,"method":"report.run","args":{"id":2,"kind":"sales","account":"x","from":"2026-10-01","to":"2026-10-31"}}""", a))
+          && a.Log.Last().EndsWith("31.10.2026"), "boshqa hisobotlarga hisob kodi uzatilmaydi");
+    Check(Ok(Reply("""{"id":4,"method":"report.excel"}""", a)) && a.Log.Last() == "excel", "report.excel");
+}
+
 Console.WriteLine("AI va Telegram");
 {
     var a = new FakeActions(bases);
@@ -348,11 +358,13 @@ sealed class FakeActions(List<BaseEntry> bases) : IShellActions
         return new ReportTable("Cheklar", "", [], [], null, []);
     }
 
-    public async Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, CancellationToken ct)
+    public SavedFileDto ExportLastReport() { Log.Add("excel"); return new("/tmp/r.xlsx", "r.xlsx", false); }
+
+    public async Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, string? account, CancellationToken ct)
     {
         await Task.Yield();
         if (Fail is not null) throw Fail;
-        Log.Add($"report:{b.Id}:{kind}:{period}");
+        Log.Add($"report:{b.Id}:{kind}:{period}{(account is null ? "" : ":" + account)}");
         return new ReportTable("Kassa", period.ToString(),
             [new("date", "Sana", ColumnKind.Date), new("close", "Kun oxiri", ColumnKind.Money)],
             [new Dictionary<string, object?> { ["date"] = "2026-10-02", ["close"] = -50.5m, [ReportTable.ToneKey] = "warn" }],

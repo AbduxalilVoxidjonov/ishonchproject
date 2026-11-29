@@ -6,7 +6,7 @@ namespace IshonchCore.Reports;
 /// Buxgalteriya hisobotlari (ОСВ, kassa/bank kunma-kun, debitor/kreditor) — har qanday manbadan (<see cref="IAccountingData"/>:
 /// OData yoki COM) bir xil jadval. Faqat o'qiydi.
 /// </summary>
-public sealed class AccountingReports(IAccountingData data)
+public sealed partial class AccountingReports(IAccountingData data)
 {
     public AccountingReports(ODataClient client) : this(new ODataAccountingData(client)) { }
 

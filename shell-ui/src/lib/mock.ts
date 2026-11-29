@@ -2,7 +2,7 @@
 // Haqiqiy dasturda ishlatilmaydi (WebView2 ichida bridge.ts haqiqiy ko'prikni tanlaydi).
 
 import type { Bridge, EventHandler } from './bridge';
-import type { BaseInfo, ReportTable, ShellState } from './types';
+import type { BaseInfo, ReportRow, ReportTable, ShellState } from './types';
 
 const firms = [
   ['Farg`Ona Ishonch Savdo', 'Abdullayev Sh.'],
@@ -142,6 +142,7 @@ export function createMock(): Bridge {
         notes: ['Hujjatlar O\'TKAZILMAGAN (qoralama): 1C da ochib, shartnoma va QQS ni tekshirib, «Провести» qiling.', 'Sinov rejimi — 1C ga hech narsa yozilmadi.'],
       };
     },
+    'report.excel': () => ({ path: 'C:\\Users\\buxgalter\\Documents\\Ishonch\\Hisobotlar\\hisobot.xlsx', name: 'hisobot.xlsx', sentToTelegram: false }),
     'write.set': (a) => {
       integrations.allowWrite = !!a.allow;
       journal.unshift({ time: now(), kind: 'settings', base: '', title: a.allow ? '1C ga yozishga ruxsat YOQILDI' : '1C ga yozishga ruxsat o\'chirildi', status: 'done', detail: '' });
@@ -319,6 +320,35 @@ function sampleReport(kind: string, from: string, to: string): ReportTable {
       totals: { date: 'Jami', open: rows[0].open, in: rows.reduce((s, r) => s + r.in, 0), out: rows.reduce((s, r) => s + r.out, 0), close: bal },
       notes: [neg ? `${neg} ta kunda kun oxiri qoldig'i manfiy — tekshiring.` : 'Manfiy qoldiqli kun yo\'q.', 'Sinov rejimi — namunaviy ma\'lumot.'],
     };
+  }
+  if (kind === 'accountAnalysis') {
+    const rows = [['4010', 'Xaridorlar', 24_500_000, 0], ['6010', 'Yetkazib beruvchilar', 0, 18_900_000], ['6710', 'Ish haqi', 0, 6_200_000]]
+      .map(([corr, name, dr, cr]) => ({ corr, name, dr, cr }));
+    return { title: 'Hisob tahlili: 5010 Kassa', subtitle: period, columns: [{ key: 'corr', title: 'Korr. hisob', kind: 'text' }, { key: 'name', title: 'Nomi', kind: 'text' }, m('dr', 'Dt aylanma'), m('cr', 'Kt aylanma')],
+      rows, totals: { corr: '', name: 'Jami', dr: 24_500_000, cr: 25_100_000 }, notes: ['Boshlang\'ich qoldiq: 1 200 000.00; oxirgi qoldiq: 600 000.00.', 'Sinov rejimi — namunaviy ma\'lumot.'] };
+  }
+  if (kind === 'aging') {
+    return { title: 'Debitorlik muddati (FIFO)', subtitle: `${to.split('-').reverse().join('.')} holatiga · 4010`,
+      columns: [{ key: 'party', title: 'Xaridor', kind: 'text' }, m('debt', 'Qarz'), m('d30', '0–30 kun'), m('d60', '31–60'), m('d90', '61–90'), m('d90p', '90+'), { key: 'days', title: 'Eng eski (kun)', kind: 'text' }],
+      rows: [{ party: 'Green Market', debt: 48_600_000, d30: 20_000_000, d60: 10_000_000, d90: 0, d90p: 18_600_000, days: '140', _tone: 'warn' },
+        { party: 'Navbahor Agro', debt: 12_000_000, d30: 12_000_000, d60: 0, d90: 0, d90p: 0, days: '12' }],
+      totals: { party: 'Jami: 2 ta', debt: 60_600_000, d30: 32_000_000, d60: 10_000_000, d90: 0, d90p: 18_600_000, days: '' },
+      notes: ['90 kundan oshgan: 18 600 000.00 (31%). Bu xaridorlarga akt sverka va qarz xati yuboring.', 'Sinov rejimi — namunaviy ma\'lumot.'] };
+  }
+  if (kind === 'sales') {
+    return { title: 'Sotuv — xaridorlar bo\'yicha (ABC)', subtitle: period,
+      columns: [{ key: 'party', title: 'Xaridor', kind: 'text' }, m('sum', 'Sotuv'), { key: 'share', title: 'Ulush', kind: 'text' }, { key: 'abc', title: 'ABC', kind: 'text' }, m('prev', 'Oldingi davr'), { key: 'change', title: 'O\'zgarish', kind: 'text' }],
+      rows: [{ party: 'Green Market', sum: 96_000_000, share: '64.0%', abc: 'A', prev: 80_000_000, change: '+20%' }, { party: 'Navbahor Agro', sum: 42_000_000, share: '28.0%', abc: 'B', prev: 45_000_000, change: '-7%' },
+        { party: 'Ishonch Pharm', sum: 12_000_000, share: '8.0%', abc: 'C', prev: 0, change: 'yangi' }],
+      totals: { party: 'Jami', sum: 150_000_000, share: '100%', abc: '', prev: 125_000_000, change: '' }, notes: ['Sinov rejimi — namunaviy ma\'lumot.'] };
+  }
+  if (kind === 'stock' || kind === 'fixedAssets') {
+    const rows: ReportRow[] = kind === 'stock'
+      ? [{ account: '2910', item: 'Shakar 50 kg', qty: '120', price: 650_000, amount: 78_000_000 }, { account: '2910', item: 'Un 1-nav', qty: '-4', price: 0, amount: -1_600_000, _tone: 'warn' as const }]
+      : [{ account: '0130', item: 'Kompyuter HP', qty: '3', price: 9_000_000, amount: 27_000_000 }, { account: '0150', item: 'Damas', qty: '1', price: 85_000_000, amount: 85_000_000 }];
+    return { title: kind === 'stock' ? 'Ombor qoldig\'i (tovar va materiallar)' : 'Asosiy vositalar', subtitle: `${to.split('-').reverse().join('.')} holatiga`,
+      columns: [{ key: 'account', title: 'Hisob', kind: 'text' }, { key: 'item', title: 'Nomenklatura', kind: 'text' }, { key: 'qty', title: 'Miqdor', kind: 'text' }, m('price', 'O\'rtacha narx'), m('amount', 'Summa')],
+      rows, totals: { account: '', item: 'Jami', qty: '', price: 0, amount: rows.reduce((s, r) => s + (r.amount as number), 0) }, notes: ['Sinov rejimi — namunaviy ma\'lumot.'] };
   }
   const parties: [string, string, number, number][] = [
     ['Green Market', '4010', 48_600_000, 0], ['Artamonov Trade', '6010', 0, 31_250_000], ['Navbahor Agro', '4010, 6010', 12_000_000, 4_500_000],

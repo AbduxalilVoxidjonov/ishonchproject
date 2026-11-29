@@ -66,7 +66,7 @@ export interface ColumnFilter {
 }
 
 /** Hisobot turlari (C#: ShellProtocol.ReportKinds → IshonchCore.Reports.AccountingReports). */
-export type ReportKind = 'trialBalance' | 'cash' | 'bank' | 'debts';
+export type ReportKind = 'trialBalance' | 'accountAnalysis' | 'cash' | 'bank' | 'debts' | 'aging' | 'sales' | 'stock' | 'fixedAssets';
 
 export interface ReportColumn {
   key: string;

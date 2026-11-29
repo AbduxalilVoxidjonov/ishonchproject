@@ -13,6 +13,18 @@ public sealed record DayTurnover(DateOnly Day, decimal In, decimal Out);
 /// <summary>Kontragent bo'yicha bitta hisobdagi qoldiq.</summary>
 public sealed record PartyBalance(string Party, string Account, decimal Dr, decimal Cr);
 
+/// <summary>Korrespondensiya: Dt hisob — Kt hisob — summa (hisob tahlili uchun).</summary>
+public sealed record CorrTurnover(string Dr, string Cr, decimal Amount);
+
+/// <summary>Hisob va birinchi subkonto (tovar, asosiy vosita…) bo'yicha qoldiq: miqdor va summa.</summary>
+public sealed record SubcontoBalance(string Account, string Item, decimal Qty, decimal Amount);
+
+/// <summary>Kontragent bo'yicha aylanma (Day — kunlik bo'lsa).</summary>
+public sealed record PartyTurnover(string Party, DateOnly? Day, decimal Dr, decimal Cr);
+
+/// <summary>Kontragent kartasi (ma'lumotnoma): nomi va INN/STIR yoki JShShIR.</summary>
+public sealed record PartyCard(string Name, string Inn);
+
 /// <summary>Akt sverka qatori: sana, hujjat (taqdimoti), hisob, Dt/Kt aylanma.</summary>
 public sealed record StatementLine(DateTime Date, string Document, string Account, decimal Dr, decimal Cr);
 
@@ -41,6 +53,18 @@ public interface IAccountingData
 
     /// <summary>Kodlari shu prefikslar bilan boshlanadigan hisoblar bo'yicha kontragentlar qoldig'i (kun oxiriga).</summary>
     Task<IReadOnlyList<PartyBalance>> PartyBalancesAsync(DateOnly date, IReadOnlyList<string> prefixes, CancellationToken ct);
+
+    /// <summary>Shu hisoblar ishtirok etgan korrespondensiyalar (Dt yoki Kt tomonda) — davr bo'yicha.</summary>
+    Task<IReadOnlyList<CorrTurnover>> CorrTurnoversAsync(Period period, IReadOnlyList<string> prefixes, CancellationToken ct);
+
+    /// <summary>Sanaga qoldiq: hisob × birinchi subkonto (miqdor — «Количество» resursi bo'lsa).</summary>
+    Task<IReadOnlyList<SubcontoBalance>> SubcontoBalancesAsync(DateOnly date, IReadOnlyList<string> prefixes, CancellationToken ct);
+
+    /// <summary>Kontragentlar (birinchi subkonto) bo'yicha davr aylanmasi; daily — kunma-kun.</summary>
+    Task<IReadOnlyList<PartyTurnover>> PartyTurnoversAsync(Period period, IReadOnlyList<string> prefixes, bool daily, CancellationToken ct);
+
+    /// <summary>«Контрагенты» ma'lumotnomasi (guruh va o'chirishga belgilanganlarsiz).</summary>
+    Task<IReadOnlyList<PartyCard>> PartiesAsync(CancellationToken ct);
 
     /// <summary>Bazadagi hisob kodlari (hisoblar rejasi uslubini aniqlash uchun).</summary>
     Task<IReadOnlyList<string>> AccountCodesAsync(CancellationToken ct);
@@ -157,6 +181,72 @@ public sealed class ODataAccountingData(ODataClient client) : IAccountingData
 
     public async Task<IReadOnlyList<string>> AccountCodesAsync(CancellationToken ct) =>
         (await AccountsAsync(ct)).Values.Select(a => a.Code).ToList();
+
+    public async Task<IReadOnlyList<CorrTurnover>> CorrTurnoversAsync(Period period, IReadOnlyList<string> prefixes, CancellationToken ct)
+    {
+        var src = await SourceAsync(ct);
+        var accs = await AccountsAsync(ct);
+        var keys = await KeysAsync(prefixes, ct);
+        var rows = await client.QueryPathAsync($"{src.Register}/DrCrTurnovers(StartPeriod={Start(period.From)},EndPeriod={End(period.To)})", ct: ct);
+        string Code(string key) => accs.TryGetValue(key, out var a) ? a.Code : "?";
+        return rows.Where(r => keys.Contains(r.Get("AccountDr_Key")) || keys.Contains(r.Get("AccountCr_Key")))
+            .GroupBy(r => (dr: Code(r.Get("AccountDr_Key")), cr: Code(r.Get("AccountCr_Key"))))
+            .Select(g => new CorrTurnover(g.Key.dr, g.Key.cr, g.Sum(r => Money(r, "Turnover"))))
+            .Where(c => c.Amount != 0).ToList();
+    }
+
+    public async Task<IReadOnlyList<SubcontoBalance>> SubcontoBalancesAsync(DateOnly date, IReadOnlyList<string> prefixes, CancellationToken ct)
+    {
+        var src = await SourceAsync(ct);
+        var accs = await AccountsAsync(ct);
+        var keys = await KeysAsync(prefixes, ct);
+        var rows = (await client.QueryPathAsync($"{src.Register}/Balance(Period={End(date)})", ct: ct)).Where(r => keys.Contains(r.Get("Account_Key"))).ToList();
+        var names = await NamesAsync(rows.Select(r => r.Get("ExtDimension1_Type")), ct);
+        return rows.Select(r =>
+        {
+            var item = r.Get("ExtDimension1");
+            return new SubcontoBalance(accs[r.Get("Account_Key")].Code, item.Length == 0 ? "" : names.TryGetValue(item, out var n) ? n : item,
+                Quantity(r, "BalanceDr") - Quantity(r, "BalanceCr"), Money(r, "BalanceDr") - Money(r, "BalanceCr"));
+        }).ToList();
+    }
+
+    public async Task<IReadOnlyList<PartyTurnover>> PartyTurnoversAsync(Period period, IReadOnlyList<string> prefixes, bool daily, CancellationToken ct)
+    {
+        var src = await SourceAsync(ct);
+        var keys = await KeysAsync(prefixes, ct);
+        var path = $"{src.Register}/BalanceAndTurnovers(StartPeriod={Start(period.From)},EndPeriod={End(period.To)}{(daily ? ",Periodicity='Day'" : "")})";
+        var rows = (await client.QueryPathAsync(path, ct: ct)).Where(r => keys.Contains(r.Get("Account_Key"))).ToList();
+        var names = await NamesAsync(rows.Select(r => r.Get("ExtDimension1_Type")), ct);
+        return rows.Select(r =>
+        {
+            var party = r.Get("ExtDimension1");
+            DateOnly? day = daily && TryDate(r, "Period", out var d) ? d : null;
+            return new PartyTurnover(party.Length == 0 ? "" : names.TryGetValue(party, out var n) ? n : party, day, Money(r, "TurnoverDr"), Money(r, "TurnoverCr"));
+        }).Where(p => p.Dr != 0 || p.Cr != 0).ToList();
+    }
+
+    public async Task<IReadOnlyList<PartyCard>> PartiesAsync(CancellationToken ct)
+    {
+        IReadOnlyList<ODataRow> rows;
+        try { rows = await client.QueryAsync("Catalog_Контрагенты", top: 0, ct: ct); }
+        catch (OneCException e) { throw new ReportException("«Контрагенты» ma'lumotnomasi OData orqali o'qilmadi: " + e.Message); }
+        return rows.Where(r => r.Get("IsFolder") != "true" && r.Get("DeletionMark") != "true")
+            .Select(r =>
+            {
+                var innField = r.Fields.Keys.FirstOrDefault(k => k is "ИНН" or "INN" || k.StartsWith("ИНН", StringComparison.Ordinal));
+                return new PartyCard(r.Get("Description"), innField is null ? "" : r.Get(innField));
+            }).ToList();
+    }
+
+    /// <summary>Miqdor resursi («Количество…»).</summary>
+    internal static decimal Quantity(ODataRow r, string suffix)
+    {
+        foreach (var (name, v) in r.Fields)
+            if (name.EndsWith(suffix, StringComparison.Ordinal) && (name.StartsWith("Количество", StringComparison.Ordinal) || name.StartsWith("Quantity", StringComparison.Ordinal))
+                && v.ValueKind == JsonValueKind.Number && v.TryGetDecimal(out var d))
+                return d;
+        return 0m;
+    }
 
     /// <summary>
     /// OData da hujjat (registrator) kesimi standart virtual jadvalda yo'q — harakatlar kunlik aylanma sifatida beriladi.

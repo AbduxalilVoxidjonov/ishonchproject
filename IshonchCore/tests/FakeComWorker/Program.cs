@@ -18,6 +18,11 @@ sealed class FakeBackend(string mode) : IWorkerBackend
             throw new InvalidOperationException("Версия клиента 8.3.22.1709 не соответствует версии сервера. Используйте версию 8.3.24.1500");
         if (mode == "notregistered") throw new System.Runtime.InteropServices.COMException("Класс не зарегистрирован", unchecked((int)0x80040154));
         if (mode == "loginfail") throw new InvalidOperationException("Идентификация пользователя не выполнена");
+        if (mode == "licenseonce")
+        {
+            var marker = Environment.GetEnvironmentVariable("FAKE_MARKER");
+            if (!System.IO.File.Exists(marker)) { System.IO.File.WriteAllText(marker, "1"); throw new InvalidOperationException("Не обнаружено свободной лицензии!"); }
+        }
         if (mode == "failonce")
         {
             var marker = Environment.GetEnvironmentVariable("FAKE_MARKER");
