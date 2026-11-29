@@ -471,6 +471,7 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         idleTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
         idleTimer.Tick += (_, _) =>
         {
+            _ = DigestIfDueAsync();
             foreach (var (key, c) in clients.ToList())
                 if (c.Runner is { IsOpen: true, IsBusy: false } r && DateTime.Now - r.LastUsed > ComIdle && r.CloseIfIdle())
                     Log.Write($"COM: {key} — {ComIdle.TotalMinutes:0} daqiqa ishlatilmadi, 1C dan uzildi");
@@ -598,7 +599,9 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         knowledgeLoadedFrom == settings.KnowledgePath ? knowledge?.FileCount ?? 0 : 0,
         Unprotect(settings.TelegramTokenProtected, TgEntropy) is not null,
         settings.TelegramChatId,
-        settings.AllowWrite);
+        settings.AllowWrite,
+        settings.DigestTime,
+        settings.DigestWeekdaysOnly);
 
     public async Task SaveAiAsync(string? apiKey, string? knowledgePath, CancellationToken ct)
     {
@@ -972,6 +975,70 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView
         var path = SaveFile(Path.Combine("Hisobotlar", ActDocument.SafeFileName(b?.Firm ?? "Umumiy")), name, XlsxWriter.Write([XlsxWriter.FromReport(t, "Hisobot")]));
         journal.Append("export", b is null ? "" : BaseName(b), "Excel: " + t.Title, "done", path);
         return new SavedFileDto(path, Path.GetFileName(path), false);
+    }
+
+    public void SaveDigest(string time, bool weekdaysOnly)
+    {
+        settings.DigestTime = time;
+        settings.DigestWeekdaysOnly = weekdaysOnly;
+        settings.Save();
+        journal.Append("settings", "", time.Length > 0 ? $"Kunlik Telegram dayjesti: {time}{(weekdaysOnly ? " (ish kunlari)" : "")}" : "Kunlik dayjest o'chirildi", "done");
+    }
+
+    bool digestRunning;
+
+    /// <summary>Har daqiqa: dayjest vaqti kelgan va bugun yuborilmagan bo'lsa — yuboradi (dastur ochiq bo'lishi kerak).</summary>
+    async Task DigestIfDueAsync()
+    {
+        if (digestRunning || batchCts is not null || settings.DigestTime.Length == 0) return;
+        if (!TimeOnly.TryParseExact(settings.DigestTime, "HH:mm", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var at)) return;
+        var now = DateTime.Now;
+        var today = now.ToString("yyyy-MM-dd");
+        if (settings.LastDigestDate == today || TimeOnly.FromDateTime(now) < at) return;
+        if (settings.DigestWeekdaysOnly && now.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) return;
+        settings.LastDigestDate = today; // xato bo'lsa ham bugun qayta-qayta urinmaydi
+        settings.Save();
+        try { await SendDigestNowAsync(CancellationToken.None); }
+        catch (Exception e) { Log.Error("Kunlik dayjest", e); journal.Append("telegram", "", "Kunlik dayjest yuborilmadi", "failed", e.Message); }
+    }
+
+    public async Task<TelegramTestDto> SendDigestNowAsync(CancellationToken ct)
+    {
+        if (digestRunning) throw new ShellException("Dayjest allaqachon tayyorlanmoqda.");
+        digestRunning = true;
+        try
+        {
+            using var tg = Telegram();
+            var chat = ChatId();
+            var date = DateOnly.FromDateTime(DateTime.Today);
+            var rows = await RunBatchChecksAsync(date, ct);
+            var text = DigestText(rows, date);
+            await tg.SendTextAsync(chat, text, ct);
+            await tg.SendFileAsync(chat, $"Hamma firmalar tekshiruvi {date:yyyy-MM-dd}.xlsx", BatchChecks.Excel(lastBatch, lastBatchDetails, date), "Batafsil — har firma alohida varaqda", ct);
+            journal.Append("telegram", "", $"Kunlik dayjest yuborildi — {rows.Count} baza", "done");
+            return new TelegramTestDto(true, $"Yuborildi: {rows.Count} baza.");
+        }
+        finally
+        {
+            digestRunning = false;
+        }
+    }
+
+    /// <summary>Dayjest matni: jami holat va muammoli firmalar (ko'pi bilan 15 ta).</summary>
+    internal static string DigestText(IReadOnlyList<BatchCheckRow> rows, DateOnly date)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"📋 Hamma firmalar tekshiruvi — {date:dd.MM.yyyy}");
+        sb.AppendLine($"Jami: {rows.Count} baza · xato: {rows.Count(r => r.Status == CheckLevel.Error)} · ogohlantirish: {rows.Count(r => r.Status == CheckLevel.Warn)} · " +
+                      $"joyida: {rows.Count(r => r.Status == CheckLevel.Ok)} · ulanmadi: {rows.Count(r => r.Status == "failed")}");
+        var bad = rows.Where(r => r.Status is CheckLevel.Error or "failed").OrderBy(r => r.Status == "failed").ThenByDescending(r => r.Errors).Take(15).ToList();
+        if (bad.Count > 0)
+        {
+            sb.AppendLine();
+            foreach (var r in bad)
+                sb.AppendLine(r.Status == "failed" ? $"⚪ {r.Firm}: ulanmadi — {r.Error}" : $"🔴 {r.Firm}: {r.TopIssue}{(r.Errors > 1 ? $" (+{r.Errors - 1})" : "")}");
+        }
+        return sb.ToString().TrimEnd();
     }
 
     public void SetAllowWrite(bool allow)

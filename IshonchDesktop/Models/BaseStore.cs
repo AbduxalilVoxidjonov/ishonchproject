@@ -135,6 +135,12 @@ public sealed class Settings
     public Dictionary<string, OneCPrefs> OneCByBase { get; set; } = new();
     /// <summary>«1C ga yozishga ruxsat» (bank importidan hujjat yaratish va h.k.). Odatiy — o'chiq.</summary>
     public bool AllowWrite { get; set; }
+    /// <summary>Kunlik Telegram dayjesti vaqti «HH:mm» (bo'sh — o'chiq): hamma firmalar tekshiruvi natijasi yuboriladi.</summary>
+    public string DigestTime { get; set; } = "";
+    /// <summary>Faqat ish kunlari (dushanba–juma).</summary>
+    public bool DigestWeekdaysOnly { get; set; } = true;
+    /// <summary>Oxirgi yuborilgan sana (bir kunda bir marta).</summary>
+    public string? LastDigestDate { get; set; }
 
     /// <summary>Har baza o'z E-POS Communicator i va fiskal moduli bilan ishlaydi (bir bazaning cheki boshqasinikiga ketmasin).</summary>
     public Dictionary<string, EposPrefs> EposByBase { get; set; } = new();

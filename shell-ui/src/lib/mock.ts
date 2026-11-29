@@ -62,7 +62,7 @@ export function createMock(): Bridge {
     ...Array.from({ length: 5 }, (_, i) => ({ code: `0104780001234${i}21Abc${i}`, firm: 'Green Market', inn: '301023857', db: 'baza04', warehouse: 'Asosiy sklad', name: 'Pivo Sarbast 0.5', product: 'Пиво Sarbast 0,5 л', reason: reasons[i % 3], time: `2026-10-0${i + 1} 1${i}:30` })),
     ...Array.from({ length: 3 }, (_, i) => ({ code: `0104600003355${i}21Xyz${i}`, firm: 'Oltin Zargar MChJ', inn: '301015938', db: 'baza03', warehouse: 'Do\'kon', name: 'Sigaret Pall Mall', product: '', reason: reasons[(i + 1) % 3], time: `2026-09-2${i} 09:15` })),
   ];
-  const integrations = { aiConfigured: true, knowledgePath: 'C:\\Users\\buxgalter\\Obsidian\\1c', knowledgeFiles: 1856, telegramConfigured: true, telegramChatId: '-1001234567890', allowWrite: false };
+  const integrations = { aiConfigured: true, knowledgePath: 'C:\\Users\\buxgalter\\Obsidian\\1c', knowledgeFiles: 1856, telegramConfigured: true, telegramChatId: '-1001234567890', allowWrite: false, digestTime: '', digestWeekdaysOnly: true };
   const journal: { time: string; kind: string; base: string; title: string; status: string; detail: string }[] = [];
   const now = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:00`; };
   let lastBatch: unknown[] = [];
@@ -156,6 +156,8 @@ export function createMock(): Bridge {
       ],
       totals: null, notes: ['Mos: 1 · Summa farqli: 1 · 1C da yo\'q: 1 · Faylda yo\'q: 1', 'Sinov rejimi — namunaviy ma\'lumot.'],
     }),
+    'telegram.digest': (a) => { integrations.digestTime = String(a.time ?? ''); integrations.digestWeekdaysOnly = !!a.weekdaysOnly; return { ...integrations }; },
+    'telegram.digestNow': async () => { await new Promise((r) => setTimeout(r, 800)); return { ok: true, message: 'Yuborildi: 6 baza.' }; },
     'report.excel': () => ({ path: 'C:\\Users\\buxgalter\\Documents\\Ishonch\\Hisobotlar\\hisobot.xlsx', name: 'hisobot.xlsx', sentToTelegram: false }),
     'write.set': (a) => {
       integrations.allowWrite = !!a.allow;

@@ -119,6 +119,9 @@ export interface Integrations {
   telegramChatId: string;
   /** «1C ga yozishga ruxsat» — o'chiq bo'lsa 1C ga hech narsa yozilmaydi. */
   allowWrite: boolean;
+  /** Kunlik Telegram dayjesti vaqti «HH:mm» ("" — o'chiq). */
+  digestTime: string;
+  digestWeekdaysOnly: boolean;
 }
 
 /** C#: ShellProtocol.DocFormats */
