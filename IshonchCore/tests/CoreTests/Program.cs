@@ -178,6 +178,18 @@ Console.WriteLine("Hisoblar rejasi, akt sverka, Excel/Word");
         Check(wb.Contains("name=\"Bir xil 2\"") && wb.Contains("name=\"a_b_c\""), "varaq nomlari: takrorsiz, taqiqlangan belgilarsiz");
     }
     Check(ActDocument.SafeFileName("A/B:C*?") == "A_B_C__", "fayl nomi xavfsiz");
+    var bal = new[] { new PartyBalance("A", "4010", 500m, 0m), new PartyBalance("A", "6010", 0m, 100m), new PartyBalance("B", "6010", 0m, 900m), new PartyBalance("C", "4010", 50m, 0m) };
+    var rem = DebtLetters.Select(bal, "reminder", 100m);
+    Check(rem.Count == 1 && rem[0].Name == "A" && rem[0].Net == 400m, "qarz xati (eslatma): faqat debitorlar, chegaradan yuqori");
+    Check(DebtLetters.Select(bal, "confirm", 0m).Count == 3, "tasdiqlash akti: debitor va kreditorlar");
+    var letters = DebtLetters.Docx("Biz MChJ", "301000100", new DateOnly(2026, 10, 31), "confirm", DebtLetters.Select(bal, "confirm", 0m));
+    using (var z = new System.IO.Compression.ZipArchive(new MemoryStream(letters)))
+    {
+        var xml = new StreamReader(z.GetEntry("word/document.xml")!.Open()).ReadToEnd();
+        System.Xml.Linq.XDocument.Parse(xml);
+        Check(xml.Split("w:type=\"page\"").Length == 3 && xml.Contains("Biz MChJ ning B oldidagi qarzi 900.00"), "Word: har kontragentga sahifa, yo'nalish to'g'ri");
+    }
+    await Throws<ReportException>(() => Task.FromResult(DebtLetters.Docx("x", "1", new DateOnly(2026, 1, 1), "reminder", [])), "bo'sh ro'yxat", "mos kontragent");
 
     using var oc = new ODataClient(new OneCConnection("http://srv/b", "Админ", "123"), new Fake1C());
     var ost = await new AccountingReports(oc).StatementAsync(oct, "Ishonch Savdo");

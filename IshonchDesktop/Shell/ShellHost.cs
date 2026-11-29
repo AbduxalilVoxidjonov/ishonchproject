@@ -1153,6 +1153,18 @@ public sealed class ShellHost : UserControl, IShellActions, IUpdateView, Ishonch
         journal.Append("mcp", b is null ? "" : $"{b.Firm} ({b.Db})", "AI ilovasi (MCP): " + tool, ok ? "done" : "failed");
     }
 
+    public async Task<SavedFileDto> SaveDebtLettersAsync(BaseEntry b, DateOnly date, string kind, decimal minAmount, CancellationToken ct)
+    {
+        var r = Reports(b);
+        var plan = await r.PlanAsync(ct);
+        var parties = DebtLetters.Select(await r.Data.PartyBalancesAsync(date, plan.Debts, ct), kind, minAmount);
+        var content = DebtLetters.Docx(b.Firm, b.Inn, date, kind, parties);
+        var name = $"{(kind == "reminder" ? "Qarz eslatmalari" : "Qoldiqni tasdiqlash")} {date:yyyy-MM-dd} ({parties.Count} ta).docx";
+        var path = SaveFile(Path.Combine("Qarz xatlari", ActDocument.SafeFileName(b.Firm)), name, content);
+        journal.Append("act", BaseName(b), $"Qarz xatlari: {parties.Count} ta ({(kind == "reminder" ? "eslatma" : "tasdiqlash")})", "done", path);
+        return new SavedFileDto(path, Path.GetFileName(path), false);
+    }
+
     public McpInfoDto GetMcpInfo()
     {
         var path = McpPipe.ClaudeConfigPath;

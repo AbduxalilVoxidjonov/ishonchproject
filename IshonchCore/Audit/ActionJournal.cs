@@ -19,7 +19,7 @@ public sealed class ActionJournal(string path, long maxBytes = 2 * 1024 * 1024)
 
     public void Append(string kind, string baseName, string title, string status, string detail = "")
     {
-        static string Cut(string s, int n) => (s ?? "").Length > n ? s[..n] + "…" : s ?? "";
+        static string Cut(string? s, int n) { s ??= ""; return s.Length > n ? s[..n] + "…" : s; }
         var e = new JournalEntry(DateTime.Now, kind, Cut(baseName, 200), Cut(title, 300), status, Cut(detail, 2000));
         var line = JsonSerializer.Serialize(e, Json) + "\n";
         lock (sync)
