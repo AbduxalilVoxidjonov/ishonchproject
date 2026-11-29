@@ -8,8 +8,15 @@ namespace IshonchDesktop;
 static class Program
 {
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
+        // AI ilovasi (Claude Desktop va h.k.) uchun MCP relay: oyna ochilmaydi, stdin/stdout ↔ ishlab turgan Ishonch
+        if (args.Contains("--mcp", StringComparer.OrdinalIgnoreCase))
+        {
+            Environment.ExitCode = Shell.McpPipe.RelayAsync().GetAwaiter().GetResult();
+            return;
+        }
+
         // Kutilmagan xatolar: Windows'ning «Continue/Quit» oynasi o'rniga jurnalga (va xatolar yig'uvchiga) yoziladi,
         // dastur ishlashda davom etadi
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);

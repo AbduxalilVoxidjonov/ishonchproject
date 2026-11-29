@@ -270,3 +270,12 @@ export interface UnsellableCode {
   reason: string;
   time: string;
 }
+
+/** C#: Shell.McpInfoDto — AI ilovalari (Claude Desktop va h.k.) ulanishi. */
+export interface McpInfo {
+  running: boolean;
+  claudeInstalled: boolean;
+  claudeConnected: boolean;
+  manualConfig: string;
+  readyBases: number;
+}

@@ -228,6 +228,7 @@ Console.WriteLine("Tekshiruv, akt sverka, jurnal, yozish ruxsati");
     Check(!Ok(Reply("""{"id":19,"method":"reminders.save","args":{"reminder":{"title":"x","repeat":"daily","day":1}}}""", a)), "noto'g'ri takrorlanish rad");
     Check(!Ok(Reply("""{"id":20,"method":"reminders.save","args":{"reminder":{"title":"x","repeat":"monthly","day":32}}}""", a)), "noto'g'ri kun rad");
     Check(Ok(Reply("""{"id":21,"method":"reminders.remove","args":{"id":"abc"}}""", a)) && a.Log.Last() == "remdel:abc", "reminders.remove");
+    Check(Ok(Reply("""{"id":23,"method":"mcp.info"}""", a)) && Ok(Reply("""{"id":24,"method":"mcp.connectClaude"}""", a)) && a.Log.Last() == "claude", "mcp.info / mcp.connectClaude");
     var rt = Reply("""{"id":22,"method":"rates.get"}""", a);
     Check(Ok(rt) && rt.GetProperty("result")[0].GetProperty("code").GetString() == "USD", "rates.get");
 }
@@ -338,6 +339,8 @@ sealed class FakeActions(List<BaseEntry> bases) : IShellActions
     public RemindersDto RemoveReminder(string id) { Log.Add("remdel:" + id); return GetReminders(); }
     public Task<IReadOnlyList<IshonchCore.Planner.CurrencyRate>> RatesAsync(CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<IshonchCore.Planner.CurrencyRate>>([new("USD", "AQSH dollari", 12850m, -1m, "29.11.2026")]);
+    public McpInfoDto GetMcpInfo() => new(true, true, false, "{}", 2);
+    public string ConnectClaudeDesktop() { Log.Add("claude"); return "ok"; }
     public void SaveDigest(string time, bool weekdaysOnly) { Digest = time; Log.Add($"digest:{time}:{weekdaysOnly}"); }
     public Task<TelegramTestDto> SendDigestNowAsync(CancellationToken ct) { Log.Add("digestNow"); return Task.FromResult(new TelegramTestDto(true, "ok")); }
 
