@@ -54,6 +54,14 @@ export function IntegrationsCards() {
   }, setTgStatus);
 
   const [writeStatus, setWriteStatus] = useState<Status>(null);
+  const [digestTime, setDigestTime] = useState('');
+  const [weekdays, setWeekdays] = useState(true);
+  const [digestStatus, setDigestStatus] = useState<Status>(null);
+  useEffect(() => { if (info) { setDigestTime(info.digestTime); setWeekdays(info.digestWeekdaysOnly); } }, [info?.digestTime, info?.digestWeekdaysOnly]); // eslint-disable-line react-hooks/exhaustive-deps
+  const saveDigest = (time: string) => run('digest', async () => {
+    setInfo(await bridge.call<Integrations>('telegram.digest', { time, weekdaysOnly: weekdays }));
+    setDigestStatus({ tone: 'ok', text: time ? `Har kuni soat ${time} da yuboriladi (dastur ochiq bo'lishi kerak).` : 'Kunlik dayjest o\'chirildi.' });
+  }, setDigestStatus);
   const setWrite = (allow: boolean) => run('write', async () => {
     setInfo(await bridge.call<Integrations>('write.set', { allow }));
     setWriteStatus({ tone: 'ok', text: allow ? 'Yoqildi: bank importidan qoralama hujjatlar yaratish mumkin.' : 'O\'chirildi: 1C ga hech narsa yozilmaydi.' });
@@ -113,6 +121,24 @@ export function IntegrationsCards() {
           </Button>
         </div>
         <StatusLine s={tgStatus} />
+
+        <div className="mt-5 border-t border-slate-200 pt-4 dark:border-slate-800">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Kunlik dayjest</h3>
+          <p className="mt-1 text-sm text-slate-500">Har kuni belgilangan soatda «Hamma firmalar» tekshiruvi bajariladi va natija (qisqa matn + Excel) shu chatga yuboriladi.</p>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <input type="time" value={digestTime} onChange={(e) => setDigestTime(e.target.value)} className={cx(inputCls, 'w-32 dark:[color-scheme:dark]')} />
+            <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+              <input type="checkbox" checked={weekdays} onChange={(e) => setWeekdays(e.target.checked)} className="h-4 w-4 accent-brand-600" /> Faqat ish kunlari
+            </label>
+            <Button onClick={() => void saveDigest(digestTime)} disabled={busy !== null || !info?.telegramConfigured || !digestTime}>Saqlash</Button>
+            {info?.digestTime && <Button variant="ghost" onClick={() => void saveDigest('')} disabled={busy !== null}>O'chirish</Button>}
+            <Button variant="ghost" icon={busy === 'digestNow' ? Loader2 : Send} disabled={busy !== null || !info?.telegramConfigured}
+              onClick={() => void run('digestNow', async () => { const r = await bridge.call<TelegramTest>('telegram.digestNow'); setDigestStatus({ tone: r.ok ? 'ok' : 'error', text: r.message }); }, setDigestStatus)}>
+              Hozir yuborish
+            </Button>
+          </div>
+          <StatusLine s={digestStatus} />
+        </div>
       </Card>
     </>
   );

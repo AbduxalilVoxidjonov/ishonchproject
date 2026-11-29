@@ -218,6 +218,11 @@ Console.WriteLine("Tekshiruv, akt sverka, jurnal, yozish ruxsati");
     var w = Reply("""{"id":12,"method":"write.set","args":{"allow":true}}""", a);
     Check(Ok(w) && w.GetProperty("result").GetProperty("allowWrite").GetBoolean() && a.Log.Last() == "write:True", "write.set → sozlamalar qaytadi");
     Check(Ok(Reply("""{"id":13,"method":"journal.list"}""", a)), "journal.list");
+    var dg = Reply("""{"id":14,"method":"telegram.digest","args":{"time":"08:30","weekdaysOnly":true}}""", a);
+    Check(Ok(dg) && a.Log.Last() == "digest:08:30:True" && dg.GetProperty("result").GetProperty("digestTime").GetString() == "08:30", "telegram.digest saqlanadi");
+    Check(!Ok(Reply("""{"id":15,"method":"telegram.digest","args":{"time":"25:99"}}""", a)), "noto'g'ri vaqt rad");
+    Check(Ok(Reply("""{"id":16,"method":"telegram.digest","args":{"time":""}}""", a)) && a.Log.Last() == "digest::False", "dayjestni o'chirish");
+    Check(Ok(Reply("""{"id":17,"method":"telegram.digestNow"}""", a)) && a.Log.Last() == "digestNow", "telegram.digestNow");
 }
 
 {
@@ -318,7 +323,10 @@ sealed class FakeActions(List<BaseEntry> bases) : IShellActions
     }
 
     public bool AllowWrite { get; set; }
-    public IntegrationsDto GetIntegrations() => new(true, "/v", 12, true, "-100123", AllowWrite);
+    public string Digest { get; set; } = "";
+    public IntegrationsDto GetIntegrations() => new(true, "/v", 12, true, "-100123", AllowWrite, Digest, true);
+    public void SaveDigest(string time, bool weekdaysOnly) { Digest = time; Log.Add($"digest:{time}:{weekdaysOnly}"); }
+    public Task<TelegramTestDto> SendDigestNowAsync(CancellationToken ct) { Log.Add("digestNow"); return Task.FromResult(new TelegramTestDto(true, "ok")); }
 
     public Task SaveAiAsync(string? apiKey, string? knowledgePath, CancellationToken ct)
     {

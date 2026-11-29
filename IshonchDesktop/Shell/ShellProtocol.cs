@@ -33,7 +33,7 @@ public sealed record OneCTestDto(bool Ok, string Message, int Objects);
 
 /// <summary>Integratsiyalar holati: kalit va tokenlarning o'zi hech qachon sahifaga yuborilmaydi.</summary>
 public sealed record IntegrationsDto(bool AiConfigured, string KnowledgePath, int KnowledgeFiles, bool TelegramConfigured, string TelegramChatId,
-    bool AllowWrite);
+    bool AllowWrite, string DigestTime, bool DigestWeekdaysOnly);
 
 /// <summary>«Hamma firmalar» tekshiruvi: nechta baza bor, nechtasida 1C login saqlangan, oxirgi natija.</summary>
 public sealed record BatchInfoDto(int Total, int Ready, bool Running, string? LastDate, IReadOnlyList<BatchCheckRow> LastRows);
@@ -118,6 +118,10 @@ public interface IShellActions
     Task<ReportTable> CompareEsfAsync(BaseEntry b, byte[] file, string fileName, Period period, CancellationToken ct);
     /// <summary>«1C ga yozishga ruxsat» — o'chiq bo'lsa 1C ga hech qanday yozuv bajarilmaydi.</summary>
     void SetAllowWrite(bool allow);
+    /// <summary>Kunlik dayjest: time — «HH:mm» yoki "" (o'chirish).</summary>
+    void SaveDigest(string time, bool weekdaysOnly);
+    /// <summary>Dayjestni hozir yuborish (hamma firmalar tekshiruvi + Telegram).</summary>
+    Task<TelegramTestDto> SendDigestNowAsync(CancellationToken ct);
 }
 
 public static class ShellProtocol
@@ -432,6 +436,16 @@ public static class ShellProtocol
             }
             case "journal.list":
                 return a.Journal(200);
+            case "telegram.digest":
+            {
+                var time = Str(args, "time").Trim();
+                if (time.Length > 0 && !TimeOnly.TryParseExact(time, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+                    throw new ShellException("Vaqt noto'g'ri (kutilgan: 08:30).");
+                a.SaveDigest(time, Bool(args, "weekdaysOnly"));
+                return a.GetIntegrations();
+            }
+            case "telegram.digestNow":
+                return await a.SendDigestNowAsync(ct);
             case "write.set":
                 a.SetAllowWrite(Bool(args, "allow"));
                 return a.GetIntegrations();
