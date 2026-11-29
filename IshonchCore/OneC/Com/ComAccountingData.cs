@@ -220,6 +220,52 @@ public sealed class ComAccountingData(IOneCQueryRunner runner) : IAccountingData
             .Where(p => p.Dr != 0 || p.Cr != 0).ToList();
     }
 
+    static readonly (string Kind, string Table, string Group, bool HasIn)[] DocTables =
+    [
+        ("bank_in", "ПоступлениеНаРасчетныйСчет", "bank", true), ("bank_out", "СписаниеСРасчетногоСчета", "bank", true),
+        ("sale", "РеализацияТоваровУслуг", "trade", false), ("purchase", "ПоступлениеТоваровУслуг", "trade", true),
+    ];
+
+    public async Task<IReadOnlyList<OneCDocument>> DocumentsAsync(Period period, string kind, CancellationToken ct)
+    {
+        var list = new List<OneCDocument>();
+        var errors = new List<string>();
+        foreach (var (k, table, _, hasIn) in DocTables.Where(d => d.Group == kind))
+        {
+            QueryTable t;
+            try
+            {
+                t = await runner.QueryAsync($"""
+                    ВЫБРАТЬ
+                        Д.Дата КАК Дата,
+                        Д.Номер КАК Номер,
+                        {(hasIn ? "Д.НомерВходящегоДокумента" : "\"\"")} КАК ВхНомер,
+                        {(hasIn ? "Д.ДатаВходящегоДокумента" : "NULL")} КАК ВхДата,
+                        ПРЕДСТАВЛЕНИЕ(Д.Контрагент) КАК Контрагент,
+                        ЕСТЬNULL(Д.Контрагент.ИНН, "") КАК ИНН,
+                        Д.СуммаДокумента КАК Сумма,
+                        Д.Проведен КАК Проведен
+                    ИЗ
+                        Документ.{table} КАК Д
+                    ГДЕ
+                        Д.Дата МЕЖДУ &Начало И &Конец
+                        И НЕ Д.ПометкаУдаления
+                    """, [Date("Начало", Start(period.From)), Date("Конец", End(period.To))], ct);
+            }
+            catch (OneCException e)
+            {
+                errors.Add($"{table}: {e.Message}");
+                continue;
+            }
+            int d = t.Index("Дата"), n = t.Index("Номер"), inN = t.Index("ВхНомер"), inD = t.Index("ВхДата"), p = t.Index("Контрагент"),
+                inn = t.Index("ИНН"), sum = t.Index("Сумма"), posted = t.Index("Проведен");
+            list.AddRange(t.Rows.Where(r => r[d] is DateTime).Select(r => new OneCDocument(k, (DateTime)r[d]!, Str(r[n]), Str(r[inN]),
+                r[inD] is DateTime id && id.Year > 1 ? DateOnly.FromDateTime(id) : null, Str(r[p]), Str(r[inn]), Dec(r[sum]), r[posted] is true)));
+        }
+        if (list.Count == 0 && errors.Count > 0) throw new ReportException("1C hujjatlari o'qilmadi: " + string.Join("; ", errors));
+        return list;
+    }
+
     public async Task<IReadOnlyList<PartyCard>> PartiesAsync(CancellationToken ct)
     {
         QueryTable t;

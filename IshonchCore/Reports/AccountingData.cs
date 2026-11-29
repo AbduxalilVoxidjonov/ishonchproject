@@ -22,6 +22,11 @@ public sealed record SubcontoBalance(string Account, string Item, decimal Qty, d
 /// <summary>Kontragent bo'yicha aylanma (Day — kunlik bo'lsa).</summary>
 public sealed record PartyTurnover(string Party, DateOnly? Day, decimal Dr, decimal Cr);
 
+/// <summary>1C dagi hujjat (bank to'lovi, sotuv yoki xarid) — solishtirish uchun.</summary>
+/// <param name="Kind">"bank_in", "bank_out", "sale", "purchase".</param>
+/// <param name="InNumber">Kiruvchi raqam (bank to'lov topshirig'i raqami, yetkazib beruvchi hisob-fakturasi raqami).</param>
+public sealed record OneCDocument(string Kind, DateTime Date, string Number, string InNumber, DateOnly? InDate, string Party, string PartyInn, decimal Amount, bool Posted);
+
 /// <summary>Kontragent kartasi (ma'lumotnoma): nomi va INN/STIR yoki JShShIR.</summary>
 public sealed record PartyCard(string Name, string Inn);
 
@@ -62,6 +67,9 @@ public interface IAccountingData
 
     /// <summary>Kontragentlar (birinchi subkonto) bo'yicha davr aylanmasi; daily — kunma-kun.</summary>
     Task<IReadOnlyList<PartyTurnover>> PartyTurnoversAsync(Period period, IReadOnlyList<string> prefixes, bool daily, CancellationToken ct);
+
+    /// <summary>Davrdagi hujjatlar: kind — "bank" (kirim/chiqim to'lovlari) yoki "trade" (sotuv va xarid). O'chirishga belgilanganlarsiz.</summary>
+    Task<IReadOnlyList<OneCDocument>> DocumentsAsync(Period period, string kind, CancellationToken ct);
 
     /// <summary>«Контрагенты» ma'lumotnomasi (guruh va o'chirishga belgilanganlarsiz).</summary>
     Task<IReadOnlyList<PartyCard>> PartiesAsync(CancellationToken ct);
@@ -223,6 +231,43 @@ public sealed class ODataAccountingData(ODataClient client) : IAccountingData
             DateOnly? day = daily && TryDate(r, "Period", out var d) ? d : null;
             return new PartyTurnover(party.Length == 0 ? "" : names.TryGetValue(party, out var n) ? n : party, day, Money(r, "TurnoverDr"), Money(r, "TurnoverCr"));
         }).Where(p => p.Dr != 0 || p.Cr != 0).ToList();
+    }
+
+    static readonly (string Kind, string Set, string Group)[] DocSets =
+    [
+        ("bank_in", "Document_ПоступлениеНаРасчетныйСчет", "bank"), ("bank_out", "Document_СписаниеСРасчетногоСчета", "bank"),
+        ("sale", "Document_РеализацияТоваровУслуг", "trade"), ("purchase", "Document_ПоступлениеТоваровУслуг", "trade"),
+    ];
+
+    public async Task<IReadOnlyList<OneCDocument>> DocumentsAsync(Period period, string kind, CancellationToken ct)
+    {
+        var sets = (await client.GetEntitySetsAsync(ct)).Select(e => e.Name).ToHashSet(StringComparer.Ordinal);
+        var wanted = DocSets.Where(d => d.Group == kind).ToList();
+        if (wanted.All(d => !sets.Contains(d.Set)))
+            throw new ReportException($"1C hujjatlari OData orqali nashr qilinmagan ({string.Join(", ", wanted.Select(d => d.Set))}).");
+        var parties = new Dictionary<string, (string Name, string Inn)>();
+        try
+        {
+            foreach (var r in await client.QueryAsync("Catalog_Контрагенты", top: 0, ct: ct))
+            {
+                var innField = r.Fields.Keys.FirstOrDefault(k => k is "ИНН" or "INN" || k.StartsWith("ИНН", StringComparison.Ordinal));
+                parties[r.Get("Ref_Key")] = (r.Get("Description"), innField is null ? "" : r.Get(innField));
+            }
+        }
+        catch (OneCException) { /* nomlarsiz davom etamiz */ }
+
+        var list = new List<OneCDocument>();
+        var filter = $"Date ge datetime'{period.From:yyyy-MM-dd}T00:00:00' and Date le datetime'{period.To:yyyy-MM-dd}T23:59:59' and DeletionMark eq false";
+        foreach (var (k, set, _) in wanted.Where(d => sets.Contains(d.Set)))
+            foreach (var r in await client.QueryAsync(set, top: 0, filter: filter, ct: ct))
+            {
+                var p = parties.GetValueOrDefault(r.Get("Контрагент_Key"));
+                DateTime.TryParse(r.Get("Date"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var date);
+                DateOnly? inDate = DateTime.TryParse(r.Get("ДатаВходящегоДокумента"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var idt) && idt.Year > 1 ? DateOnly.FromDateTime(idt) : null;
+                list.Add(new OneCDocument(k, date, r.Get("Number"), r.Get("НомерВходящегоДокумента"), inDate, p.Name ?? "", p.Inn ?? "",
+                    decimal.TryParse(r.Get("СуммаДокумента"), NumberStyles.Number, CultureInfo.InvariantCulture, out var a) ? a : 0m, r.Get("Posted") == "true"));
+            }
+        return list;
     }
 
     public async Task<IReadOnlyList<PartyCard>> PartiesAsync(CancellationToken ct)

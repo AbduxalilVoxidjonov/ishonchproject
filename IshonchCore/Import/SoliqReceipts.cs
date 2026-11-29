@@ -53,7 +53,7 @@ public static class SoliqReceiptsParser
         return t.Contains("возврат") || t.Contains("qaytar") || t.Contains("қайтар") || t.Contains("refund") || t.Contains("return");
     }
 
-    static string Norm(string s) =>
+    internal static string Norm(string s) =>
         string.Join(' ', (s ?? "").ToLowerInvariant().Replace('ё', 'е').Replace('ʻ', '\'').Replace('‘', '\'').Replace('’', '\'')
             .Replace("(", " ").Replace(")", " ").Replace(":", " ").Replace(",", " ").Replace(".", ". ").Replace(". ", " ")
             .Split([' ', '\t', '\r', '\n', ' '], StringSplitOptions.RemoveEmptyEntries));
@@ -66,7 +66,7 @@ public static class SoliqReceiptsParser
         return Build(rows);
     }
 
-    static List<string[]> ReadExcel(byte[] content)
+    internal static List<string[]> ReadExcel(byte[] content)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         var rows = new List<string[]>();
@@ -99,7 +99,7 @@ public static class SoliqReceiptsParser
         return rows;
     }
 
-    static List<string[]> ReadCsv(byte[] content)
+    internal static List<string[]> ReadCsv(byte[] content)
     {
         string text;
         try { text = new UTF8Encoding(false, true).GetString(content).TrimStart('﻿'); }
@@ -271,7 +271,7 @@ public static class SoliqReceiptsParser
         return map;
     }
 
-    static bool TryDate(string s, out DateOnly d)
+    internal static bool TryDate(string s, out DateOnly d)
     {
         d = default;
         if (s.Length == 0) return false;
