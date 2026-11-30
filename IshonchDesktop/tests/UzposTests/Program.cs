@@ -103,19 +103,20 @@ bool throwsSync(Action a) { try { a(); return false; } catch (ArgumentException)
 
 Console.WriteLine("Sotuv so'rovi va xavfsizlik:");
 var before = requests.Count;
-await Throws<InvalidOperationException>(() => client.SaleAsync(items, 30300000, 0, "1C-1", confirmRealFiscalReceipt: false), "tasdiqsiz sotuv yuborilmaydi");
+await Throws<InvalidOperationException>(() => client.SaleAsync(items, 0, 30300000, "1C-1", confirmRealFiscalReceipt: false), "tasdiqsiz sotuv yuborilmaydi");
 await Throws<ArgumentException>(() => client.SaleAsync(items, 1, 0, "1C-1", true), "to'lov summasi jamiga teng bo'lmasa yuborilmaydi");
 await Throws<ArgumentException>(() => client.SaleAsync(Array.Empty<SaleItem>(), 0, 0, "1C-1", true), "bo'sh chek yuborilmaydi");
+await Throws<ArgumentException>(() => client.SaleAsync(items, SaleBuilder.Total(items), 0, "1C-1", true), "naqd sotuv yuborilmaydi (faqat karta)");
 Check(requests.Count == before, "rad etilgan holatlarda serverga hech narsa yuborilmadi");
 
 respond = _ => new { error = false, paycheck = "...", info = new { terminalId = "UZ000000000001", receiptSeq = "42", fiscalSign = "123456789012", dateTime = "2026-10-28 16:00:00", qrCodeURL = "https://ofd.soliq.uz/check?t=1" } };
 var total = SaleBuilder.Total(items);
-var result = await client.SaleAsync(items, total, 0, "1C-123", true);
+var result = await client.SaleAsync(items, 0, total, "1C-123", true);
 Check(result.ReceiptSeq == "42" && result.FiscalSign == "123456789012" && result.QrCodeUrl.StartsWith("https://ofd"), "sotuv natijasi o'qiladi");
 var sent = Last();
 Check(sent.GetProperty("method").GetString() == "sale", "method=sale");
 var p = sent.GetProperty("params");
-Check(p.GetProperty("receivedCash").GetInt64() == total && p.GetProperty("receivedCard").GetInt64() == 0, "naqd = jami, karta = 0");
+Check(p.GetProperty("receivedCash").GetInt64() == 0 && p.GetProperty("receivedCard").GetInt64() == total, "faqat karta: karta = jami, naqd = 0");
 Check(p.GetProperty("externalId").GetString() == "1C-123", "externalId 1C chek identifikatori");
 var first = p.GetProperty("items")[0];
 Check(first.GetProperty("classCode").GetString() == "12345678901234567" && first.GetProperty("packageCode").GetString() == "1501", "classCode va packageCode");
@@ -125,7 +126,7 @@ Check(first.GetProperty("label").GetString() == receiptLine.Codes[0], "markirovk
 Check(p.GetProperty("items")[2].GetProperty("label").GetString() == "", "markirovkasiz qatorda label bo'sh");
 
 respond = _ => new { error = true, message = "Данный просканированный код маркировки дублируется" };
-await Throws<UzposException>(() => client.SaleAsync(items, total, 0, "1C-124", true), "Communicator rad etgan sotuv UzposException bo'ladi");
+await Throws<UzposException>(() => client.SaleAsync(items, 0, total, "1C-124", true), "Communicator rad etgan sotuv UzposException bo'ladi");
 
 Console.WriteLine("QQS faqat 12%:");
 Check(new SaleLine { Source = receiptLine, ClassCode = "12345678901234567", PackageCode = "1501", VatPercent = 0 }.Problem()?.Contains("QQS 0%") == true, "QQS 0% — sotilmaydi");
@@ -136,10 +137,11 @@ Console.WriteLine("Qaytarish (refund) so'rovi:");
 respond = _ => new { error = false, info = new { terminalId = "UZ000000000001", receiptSeq = "43", fiscalSign = "999", dateTime = "2026-10-28 17:00:00", qrCodeURL = "" } };
 var original = new SaleResult("UZ000000000001", "42", "123456789012", "2026-10-28 16:00:00", "");
 before = requests.Count;
-await Throws<InvalidOperationException>(() => client.RefundAsync(items, total, 0, original, "R-1", confirmRealFiscalReceipt: false), "tasdiqsiz qaytarish yuborilmaydi");
-await Throws<ArgumentException>(() => client.RefundAsync(items, total, 0, original with { FiscalSign = "" }, "R-1", true), "asl chek ma'lumoti to'liq bo'lmasa yuborilmaydi");
+await Throws<InvalidOperationException>(() => client.RefundAsync(items, 0, total, original, "R-1", confirmRealFiscalReceipt: false), "tasdiqsiz qaytarish yuborilmaydi");
+await Throws<ArgumentException>(() => client.RefundAsync(items, 0, total, original with { FiscalSign = "" }, "R-1", true), "asl chek ma'lumoti to'liq bo'lmasa yuborilmaydi");
+await Throws<ArgumentException>(() => client.RefundAsync(items, total, 0, original, "R-1", true), "naqd qaytarish yuborilmaydi (faqat karta)");
 Check(requests.Count == before, "rad etilgan qaytarishlar serverga ketmadi");
-var refund = await client.RefundAsync(items, total, 0, original, "R-1", true);
+var refund = await client.RefundAsync(items, 0, total, original, "R-1", true);
 var rs = Last();
 Check(rs.GetProperty("method").GetString() == "refund" && refund.ReceiptSeq == "43", "method=refund, natija o'qiladi");
 var ri = rs.GetProperty("params").GetProperty("refundInfo");

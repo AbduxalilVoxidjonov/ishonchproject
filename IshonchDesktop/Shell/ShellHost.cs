@@ -327,11 +327,21 @@ public sealed class ShellHost : UserControl, IUpdateView
             catch (Exception e) when (e is CryptographicException or FormatException) { return null; }
         }
 
-        public override IReadOnlyList<EposReceiptDto> ListEposReceipts() =>
-            Epos.EposJournal.All().Select(r => new EposReceiptDto(r.Id, r.Kind, r.Time.ToString("yyyy-MM-dd HH:mm:ss"), r.Firm, r.Inn, r.Db, r.Module,
+        public override IReadOnlyList<EposReceiptDto> ListEposReceipts()
+        {
+            // Eski yozuvlarda faqat baza nomi bor — firma va STIR bazalar ro'yxatidan to'ldiriladi
+            var byDb = store.Bases.GroupBy(b => b.Db, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            string Firm(Epos.EposReceipt r) => r.Firm.Length > 0 ? r.Firm : byDb.TryGetValue(r.Db, out var b) ? b.Firm : "";
+            string Inn(Epos.EposReceipt r) => r.Inn.Length > 0 ? r.Inn : byDb.TryGetValue(r.Db, out var b) ? b.Inn : "";
+            // Fiskal modul: chekda yozilgani, bo'lmasa shu bazaga biriktirilgan modul
+            string Module(Epos.EposReceipt r) => r.Module.Length > 0 ? r.Module
+                : r.TerminalId.Length > 0 ? r.TerminalId
+                : byDb.TryGetValue(r.Db, out var b) && ZoomStore.Settings?.EposByBase.TryGetValue(b.ProfileKey, out var e) == true ? e!.Module : "";
+            return Epos.EposJournal.All().Select(r => new EposReceiptDto(r.Id, r.Kind, r.Time.ToString("yyyy-MM-dd HH:mm:ss"), Firm(r), Inn(r), r.Db, Module(r),
                 r.TerminalId, r.ReceiptSeq, r.FiscalSign, r.DateTime, r.QrUrl, r.TotalTiyin / 100m, r.CashTiyin / 100m, r.CardTiyin / 100m,
                 r.Items.Select(i => new EposItemDto(i.Name, i.ClassCode, i.Amount / 1000m, i.PriceTiyin / 100m, i.VatPercent, i.VatTiyin / 100m, i.Label ?? "")).ToList(),
                 r.RefundOf, r.RefundedBy, r.Legacy)).ToList();
+        }
 
         public override Task<string> RefundEposAsync(string id, CancellationToken ct) =>
             OnUi(async () =>

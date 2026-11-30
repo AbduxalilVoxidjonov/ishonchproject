@@ -170,6 +170,9 @@ public sealed class UzposClient : IDisposable
     /// Chekni fiskal modulga yozadi va OFD ga yuboradi. Qaytarib bo'lmaydi (faqat qaytarish cheki bilan),
     /// shuning uchun aniq tasdiq talab qilinadi. Summalar tiyinda.
     /// </summary>
+    /// <summary>E-POS orqali tovarlar faqat karta bilan sotiladi va qaytariladi — naqd to'lov yuborilmaydi.</summary>
+    public const string CardOnly = "E-POS cheklari faqat karta bilan — naqd to'lov yuborilmaydi.";
+
     public async Task<SaleResult> SaleAsync(IReadOnlyList<SaleItem> items, long cashTiyin, long cardTiyin,
         string? externalId, bool confirmRealFiscalReceipt)
     {
@@ -178,6 +181,7 @@ public sealed class UzposClient : IDisposable
         var total = items.Sum(i => i.PriceTiyin);
         if (cashTiyin + cardTiyin != total)
             throw new ArgumentException($"To'lov summasi chek jamiga teng emas: {cashTiyin + cardTiyin} != {total}.");
+        if (cashTiyin != 0) throw new ArgumentException(CardOnly);
 
         // Sotuv paytida fonda holat so'rovlari yuborilmasin (fiskal modul band)
         Interlocked.Increment(ref salesInProgress);
@@ -231,6 +235,7 @@ public sealed class UzposClient : IDisposable
         var total = items.Sum(i => i.PriceTiyin);
         if (cashTiyin + cardTiyin != total)
             throw new ArgumentException($"Qaytariladigan summa chek jamiga teng emas: {cashTiyin + cardTiyin} != {total}.");
+        if (cashTiyin != 0) throw new ArgumentException(CardOnly);
 
         Interlocked.Increment(ref salesInProgress);
         JsonElement r;
