@@ -302,7 +302,7 @@ public sealed class CommunicatorTab : UserControl
         lines.Clear();
         if (receipt is null) { Log("1C dan o'tkazilgan tovarlar topilmadi. Avval Markirovkali chek panelida chek tayyorlang."); RefreshGrid(); return; }
         if (!receipt.Finished) Log("Diqqat: chek hali to'liq tugamagan (1C dagi hujjat yarim to'ldirilgan bo'lishi mumkin).");
-        if (soldLog.WhenSold(receipt.ReceiptId) is { } when)
+        if (soldLog.WhenSold(SaleKey(baseEntry, receipt)) is { } when)
             Log($"DIQQAT: bu chek allaqachon sotilgan: {when}. Ikki marta sotmang.");
         foreach (var l in receipt.Lines)
         {
@@ -548,12 +548,36 @@ public sealed class CommunicatorTab : UserControl
 
     // ---- sotish -------------------------------------------------------------------------------
 
+    /// <summary>Shu oyna hozir sotish jarayonida (ikkinchi bosish e'tiborga olinmaydi).</summary>
+    bool selling;
+
+    /// <summary>Butun dastur bo'yicha hozir yuborilayotgan cheklar (boshqa sotish oynasi bir xil chekni parallel yubormasin).</summary>
+    static readonly HashSet<string> InFlight = new();
+
+    /// <summary>
+    /// Chek kaliti: 1C chek identifikatori; u bo'lmasa — tovarlar, miqdor, kodlar va summalardan (bir xil chek — bir xil kalit).
+    /// </summary>
+    static string SaleKey(BaseEntry b, MarkingReceipt r)
+    {
+        if (r.ReceiptId.Length > 0) return r.ReceiptId;
+        var text = string.Join("|", r.Lines.Select(l => $"{l.Name};{l.Quantity};{l.LineTotal ?? l.UnitPrice * l.Quantity};{string.Join(",", l.Codes)}"));
+        return "H" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(b.ProfileKey + "|" + text)))[..16];
+    }
+
     async Task SellAsync()
     {
+        if (receipt is null || selling) return;
+        selling = true;
+        try { await SellCoreAsync(SaleKey(baseEntry, receipt)); }
+        finally { selling = false; }
+    }
+
+    async Task SellCoreAsync(string key)
+    {
         if (receipt is null) return;
-        if (soldLog.WhenSold(receipt.ReceiptId) is { } when)
+        if (soldLog.WhenSold(key) is { } when)
         {
-            if (!soldLog.IsPending(receipt.ReceiptId))
+            if (!soldLog.IsPending(key))
             {
                 Log($"Bu chek allaqachon sotilgan ({when}). Sotilmadi.");
                 return;
@@ -631,14 +655,22 @@ public sealed class CommunicatorTab : UserControl
         if (MessageBox.Show(this, text, "Chekni sotish", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             return;
 
+        // Tasdiqdan keyin qayta tekshiriladi: shu orada boshqa oyna (yoki ikkinchi tasdiq oynasi) shu chekni yuborgan bo'lishi mumkin
+        lock (InFlight)
+        {
+            if (InFlight.Contains(key)) { Problem("Bu chek hozir boshqa oynada yuborilmoqda — ikkinchi marta yuborilmadi."); return; }
+            if (soldLog.WhenSold(key) is { } already) { Problem($"Bu chek allaqachon yuborilgan ({already}) — ikkinchi marta sotilmadi."); return; }
+            InFlight.Add(key);
+        }
+
         SetBusy(true);
         try
         {
             // Ikki marta bosishdan saqlanish: yuborishdan OLDIN belgilanadi
             // (javob kelmasa shu belgi qoladi — «natija noaniq»; fiskal modul rad etsa — olib tashlanadi)
-            soldLog.Mark(receipt.ReceiptId, SoldLog.Pending);
-            var result = await client.SaleAsync(items, cash, card, "1C-" + receipt.ReceiptId, confirmRealFiscalReceipt: true);
-            soldLog.Mark(receipt.ReceiptId, $"chek №{result.ReceiptSeq}, FP {result.FiscalSign}");
+            soldLog.Mark(key, SoldLog.Pending);
+            var result = await client.SaleAsync(items, cash, card, "1C-" + key, confirmRealFiscalReceipt: true);
+            soldLog.Mark(key, $"chek №{result.ReceiptSeq}, FP {result.FiscalSign}");
             if (epos.Module.Length == 0)
             {
                 // Birinchi sotuv: shu baza shu fiskal modulga biriktiriladi
@@ -650,14 +682,25 @@ public sealed class CommunicatorTab : UserControl
             Result = result;
             Log($"✓ Chek yaratildi: №{result.ReceiptSeq}, fiskal belgi {result.FiscalSign}, {result.DateTime}");
             if (result.QrCodeUrl.Length > 0) Log("  QR: " + result.QrCodeUrl);
+            // To'liq jurnal: «E-POS cheklari» bo'limida ko'rinadi va qaytarish (vozvrat) shu yozuvdan quriladi
+            try
+            {
+                EposJournal.Add(new EposReceipt
+                {
+                    Kind = "sale", Firm = baseEntry.Firm, Inn = baseEntry.Inn, Db = baseEntry.Db, ProfileKey = baseEntry.ProfileKey, Module = module,
+                    TerminalId = result.TerminalId, ReceiptSeq = result.ReceiptSeq, FiscalSign = result.FiscalSign, DateTime = result.DateTime,
+                    QrUrl = result.QrCodeUrl, CashTiyin = cash, CardTiyin = card, ExternalId = "1C-" + key, Items = items.Select(EposItem.From).ToList(),
+                });
+            }
+            catch (Exception e) { IshonchDesktop.Models.Log.Error("EposJournal.Add", e); }
             File.AppendAllText(Path.Combine(Paths.AppData, "uzpos-sales.log"),
-                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} baza={baseEntry.Db} 1C-chek={receipt.ReceiptId} chek={result.ReceiptSeq} fp={result.FiscalSign} jami={total}{Environment.NewLine}");
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} baza={baseEntry.Db} 1C-chek={key} chek={result.ReceiptSeq} fp={result.FiscalSign} jami={total}{Environment.NewLine}");
             confirmReal.Checked = false;
         }
         catch (UzposException e) when (e.Definite)
         {
             // Fiskal modul chekni rad etdi: chek yaratilmagan — «sotilgan» belgisi olib tashlanadi, tuzatib qayta yuborish mumkin
-            soldLog.Unmark(receipt.ReceiptId);
+            soldLog.Unmark(key);
             Problem("✗ Chek SOTILMADI — fiskal modul rad etdi: " + e.Message);
             Log("  Chek yaratilmagan. Xatoni tuzatib «Sotish» ni qayta bosish mumkin.");
         }
@@ -666,7 +709,11 @@ public sealed class CommunicatorTab : UserControl
             Problem("✗ Chek natijasi NOANIQ: " + e.Message);
             Log("  Fiskal moduldan javob kelmadi — chek yaratilgan bo'lishi ham, yaratilmagan bo'lishi ham mumkin. Communicator dagi so'nggi chekni tekshiring; yo'q bo'lsa «Sotish» ni qayta bosing (dastur so'raydi).");
         }
-        finally { SetBusy(false); }
+        finally
+        {
+            lock (InFlight) InFlight.Remove(key);
+            SetBusy(false);
+        }
     }
 
     // ---- yordamchilar -----------------------------------------------------------------------------
@@ -806,8 +853,13 @@ public sealed class SaleDialog : Form
 
     public SaleResult? Result => tab.Result;
 
+    /// <summary>Har baza uchun bittadan ochiq sotish oynasi: ikkinchisi ochilmaydi, borini oldinga chiqaradi (ikki marta sotilmasin).</summary>
+    static readonly Dictionary<string, SaleDialog> Open = new();
+    readonly string profileKey;
+
     public SaleDialog(BaseEntry baseEntry, Func<Task<WebTab>> getSoliqTab, MarkingReceipt receipt)
     {
+        profileKey = baseEntry.ProfileKey;
         Text = "E-POS orqali sotish — " + baseEntry.Firm;
         // 1C dagi kabi narx ustunlari ko'p: kengroq ochiladi (ekrandan katta bo'lmasin)
         var screen = Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -825,8 +877,16 @@ public sealed class SaleDialog : Form
     /// </summary>
     public Task<SaleResult?> ShowAsync()
     {
+        if (Open.TryGetValue(profileKey, out var existing) && !existing.IsDisposed)
+        {
+            existing.Activate();
+            MessageBox.Show(existing, "Bu baza uchun E-POS sotish oynasi allaqachon ochiq — avval uni yoping.", AppInfo.DisplayName,
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return Task.FromResult<SaleResult?>(null);
+        }
+        Open[profileKey] = this;
         var done = new TaskCompletionSource<SaleResult?>();
-        FormClosed += (_, _) => done.TrySetResult(Result);
+        FormClosed += (_, _) => { Open.Remove(profileKey); done.TrySetResult(Result); };
         Show();
         Activate();
         return done.Task;

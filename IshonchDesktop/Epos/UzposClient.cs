@@ -216,6 +216,50 @@ public sealed class UzposClient : IDisposable
             Str(info, "dateTime"), Str(info, "qrCodeURL"));
     }
 
+    /// <summary>
+    /// Qaytarish (vozvrat) cheki: sotuvdagi qatorlar aynan shu holida va asl chek ma'lumoti (refundInfo: terminalId, receiptSeq,
+    /// dateTime, fiscalSign — sotuv javobidan). HAQIQIY fiskal hujjat yaratadi. Noto'g'ri refundInfo bo'lsa fiskal modul rad etadi
+    /// (chek yaratilmaydi). Hujjat: fiskal/EPOS fiskallash integratsiya.md, 12-bo'lim.
+    /// </summary>
+    public async Task<SaleResult> RefundAsync(IReadOnlyList<SaleItem> items, long cashTiyin, long cardTiyin, SaleResult original,
+        string? externalId, bool confirmRealFiscalReceipt)
+    {
+        if (!confirmRealFiscalReceipt) throw new InvalidOperationException("Haqiqiy qaytarish cheki tasdiqlanmagan.");
+        if (items.Count == 0) throw new ArgumentException("Qaytarishda tovar yo'q.");
+        if (original.FiscalSign.Length == 0 || original.TerminalId.Length == 0 || original.ReceiptSeq.Length == 0 || original.DateTime.Length == 0)
+            throw new ArgumentException("Asl chek ma'lumoti to'liq emas (terminal, chek raqami, sana, fiskal belgi) — qaytarib bo'lmaydi.");
+        var total = items.Sum(i => i.PriceTiyin);
+        if (cashTiyin + cardTiyin != total)
+            throw new ArgumentException($"Qaytariladigan summa chek jamiga teng emas: {cashTiyin + cardTiyin} != {total}.");
+
+        Interlocked.Increment(ref salesInProgress);
+        JsonElement r;
+        try
+        {
+            r = await CallAsync("refund", new
+            {
+                @params = new
+                {
+                    items = items.Select(i => new
+                    {
+                        classCode = i.ClassCode, packageCode = i.PackageCode, name = i.Name, price = i.PriceTiyin, amount = i.Amount,
+                        vat = i.VatTiyin, vatPercent = i.VatPercent.ToString(), ownerType = 0, discount = 0, other = 0,
+                        label = i.Label ?? "", barcode = i.Barcode,
+                    }),
+                    receivedCash = cashTiyin,
+                    receivedCard = cardTiyin,
+                    externalId,
+                    refundInfo = new { terminalId = original.TerminalId, receiptSeq = original.ReceiptSeq, dateTime = original.DateTime, fiscalSign = original.FiscalSign },
+                },
+            });
+        }
+        finally { Interlocked.Decrement(ref salesInProgress); }
+
+        var info = r.TryGetProperty("info", out var i2) ? i2 : default;
+        return new SaleResult(Str(info, "terminalId"), Str(info, "receiptSeq"), Str(info, "fiscalSign"),
+            Str(info, "dateTime"), Str(info, "qrCodeURL"));
+    }
+
     // ---- ichki ----------------------------------------------------------------------------
 
     async Task<JsonElement> CallAsync(string method, object? extra = null)

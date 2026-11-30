@@ -779,6 +779,13 @@ try { Directory.Delete(tmp, true); } catch { }
             Console.WriteLine($"    {p.Date:dd.MM} №{p.Number} {p.Amount:N0} {p.Counterparty} | dog:{p.Contract} | {p.GoodsName}");
     }
 }
+Console.WriteLine("1C oynasi: sana maydoni");
+{
+    Check(IshonchDesktop.Shell.OneCWebReports.ParseDate("10/ 1/2026") == new DateOnly(2026, 10, 1), "en niqob: «10/ 1/2026»");
+    Check(IshonchDesktop.Shell.OneCWebReports.ParseDate("01.10.2026") == new DateOnly(2026, 10, 1), "ru: «01.10.2026»");
+    Check(IshonchDesktop.Shell.OneCWebReports.ParseDate("10012026") is null, "niqobsiz raqamlar — sana emas");
+}
+
 Console.WriteLine("Markirovka tekshirish bo'limi");
 {
     const string c1 = "0104780092902109215'Abc\"12;x,y", c2 = "010478009290210921ZZZ999";

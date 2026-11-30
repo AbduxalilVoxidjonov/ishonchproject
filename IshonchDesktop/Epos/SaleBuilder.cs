@@ -10,7 +10,10 @@ public sealed class SaleLine
     public string ClassCode { get; set; } = "";
     public string PackageCode { get; set; } = "";
     public string? Barcode { get; set; }
-    public int VatPercent { get; set; } = 12;
+    public int VatPercent { get; set; } = RequiredVat;
+
+    /// <summary>E-POS orqali faqat 12% QQS bilan sotiladi; 0% yoki 15% (yoki boshqa) stavkali tovar sotilmaydi.</summary>
+    public const int RequiredVat = 12;
 
     public string Name => Source.Name;
     public bool IsMarked => Source.Codes.Count > 0;
@@ -40,6 +43,7 @@ public sealed class SaleLine
         if (ClassCode.Length != 17 || !ClassCode.All(char.IsDigit)) return "IKPU (MXIK) kodi 17 ta raqam bo'lishi kerak";
         if (PackageCode.Length == 0) return "qadoq kodi yo'q";
         if (Source.UnitPrice <= 0) return "narx yo'q";
+        if (VatPercent != RequiredVat) return $"QQS {VatPercent}% — faqat {RequiredVat}% QQS bilan sotiladi (1C da stavkani to'g'rilang)";
         if (IsMarked && Source.Codes.Count < Source.Quantity) return $"{Source.Quantity} dona uchun {Source.Codes.Count} ta kod bor";
         if (WrongIkpuCodes().Count() is > 0 and var wrong) return $"{wrong} ta kod boshqa IKPU da (soliq.uz) — bu kodlarni sotib bo'lmaydi";
         return null;
@@ -156,18 +160,42 @@ public sealed class SoldLog
         catch { sold = new(); }
     }
 
-    public string? WhenSold(string receiptId) => receiptId.Length > 0 && sold.TryGetValue(receiptId, out var t) ? t : null;
+    /// <summary>
+    /// Diskdagi holatdan (boshqa sotish oynasi ham shu faylga yozadi) — xotiradagi nusxa eskirgan bo'lishi mumkin.
+    /// </summary>
+    public string? WhenSold(string receiptId)
+    {
+        Reload();
+        return receiptId.Length > 0 && sold.TryGetValue(receiptId, out var t) ? t : null;
+    }
+
+    void Reload()
+    {
+        try
+        {
+            if (!File.Exists(path)) return;
+            var disk = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path), Json);
+            if (disk is null) return;
+            sold.Clear();
+            foreach (var (k, v) in disk) sold[k] = v;
+        }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { /* xotiradagisi qoladi */ }
+    }
 
     /// <summary>Chek yuborilgan, lekin natijasi noma'lum (javob kelmagan) — «sotilgan» emas.</summary>
     public const string Pending = "yuborildi, natija noaniq";
 
     /// <summary>Yozuv «yuborildi» holatidami (sotilgani tasdiqlanmagan).</summary>
-    public bool IsPending(string receiptId) =>
-        receiptId.Length > 0 && sold.TryGetValue(receiptId, out var t) && t.Contains("(yuborildi", StringComparison.Ordinal);
+    public bool IsPending(string receiptId)
+    {
+        Reload();
+        return receiptId.Length > 0 && sold.TryGetValue(receiptId, out var t) && t.Contains("(yuborildi", StringComparison.Ordinal);
+    }
 
     /// <summary>Fiskal modul chekni rad etgan: belgi olib tashlanadi — chek sotilmagan, qayta yuborish mumkin.</summary>
     public void Unmark(string receiptId)
     {
+        Reload();
         if (receiptId.Length == 0 || !sold.Remove(receiptId)) return;
         File.WriteAllText(path, JsonSerializer.Serialize(sold, Json));
     }
@@ -175,6 +203,7 @@ public sealed class SoldLog
     public void Mark(string receiptId, string info)
     {
         if (receiptId.Length == 0) return;
+        Reload();
         sold[receiptId] = $"{DateTime.Now:yyyy-MM-dd HH:mm} ({info})";
         File.WriteAllText(path, JsonSerializer.Serialize(sold, Json));
     }

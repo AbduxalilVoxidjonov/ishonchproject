@@ -122,7 +122,12 @@ public static class BaseChecks
         }
         catch (ReportException e)
         {
-            items.Add(new("debts_total", CheckLevel.Info, "Qarzlar tekshirilmadi", e.Message));
+            // Kontragentlar bo'yicha qoldiq olinmasa (masalan «1C oynasi orqali») — jami ОСВ dagi hisob qoldiqlaridan
+            // (hisob-kitob hisoblarida qoldiq kontragentlar bo'yicha yoyilgan: Dt — bizga qarz, Kt — biz qarzdormiz)
+            var debtAccounts = accounts.Where(a => ChartPlan.Matches(a.Code, plan.Debts)).ToList();
+            (recvTotal, payTotal) = (debtAccounts.Sum(a => a.CloseDr), debtAccounts.Sum(a => a.CloseCr));
+            items.Add(new("debts_total", CheckLevel.Info, $"Debitorlik {M(recvTotal)} · kreditorlik {M(payTotal)} (ОСВ bo'yicha)",
+                "Kontragentlar kesimida tekshirilmadi: " + e.Message));
         }
 
         // 6. Hisobdor shaxslar

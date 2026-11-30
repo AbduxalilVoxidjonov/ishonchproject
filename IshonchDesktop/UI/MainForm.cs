@@ -48,6 +48,7 @@ public sealed class MainForm : Form
         Controls.Add(new FiscalStatusBar());
 
         home.OpenOneC += b => OpenBase(b);
+        home.OneCTab = b => OpenBase(b, select: false);
         home.OpenSoliq += b => OpenSoliqTab(b);
         home.OpenMarking += async b => await OpenMarkingAsync(b);
         home.OpenUnmarked += b => OpenUnmarked(b);
@@ -57,7 +58,6 @@ public sealed class MainForm : Form
         home.Open4790 += async b => await Open4790Async(b);
         home.OpenMarkCheck += OpenMarkCheck;
         home.OpenElektr += () => OpenElektrTab();
-        home.OpenSolishtiruv += () => OpenSolishtiruvTab();
         home.OpenCrm += () => OpenCrmTab();
         home.SelectionChanged += b => settings.LastBaseId = b.Id;
 
@@ -151,7 +151,6 @@ public sealed class MainForm : Form
             {
                 if (FindTab(key) is not null) continue;
                 if (key == ElektrKey) OpenElektrTab(select: false);
-                else if (key == SolishtiruvTab.Key) OpenSolishtiruvTab(select: false);
                 else if (key == UnsellableKey) OpenUnsellableTab(select: false);
                 else if (key == CrmKey) OpenCrmTab(select: false);
                 else if (key == "soliq") OpenSoliqTab(null, select: false);
@@ -221,21 +220,6 @@ public sealed class MainForm : Form
         var tab = OpenBase(b);
         if (tab.HasSidePanel("unmarked")) { tab.ShowSidePanel(450, "unmarked"); return; }
         tab.AttachSidePanel(new UnmarkedPanel(tab, settings, b.ProfileKey, b.Db + " — " + b.Firm, b, SoliqTabFor(b)), 450, "unmarked");
-    }
-
-    // ---- Solishtiruv ---------------------------------------------------------------------------
-
-    void OpenSolishtiruvTab(bool select = true)
-    {
-        if (FindTab(SolishtiruvTab.Key) is { } existing)
-        {
-            if (select) tabs.SelectedTab = existing;
-            return;
-        }
-        var page = new TabPage("Solishtiruv") { Tag = SolishtiruvTab.Key, Padding = new Padding(0) };
-        page.Controls.Add(new SolishtiruvTab());
-        tabs.TabPages.Add(page);
-        if (select) tabs.SelectedTab = page;
     }
 
     // ---- Elektr -------------------------------------------------------------------------------
@@ -346,7 +330,10 @@ public sealed class MainForm : Form
             if (select) tabs.SelectedTab = existing;
             return existing.Controls.OfType<WebTab>().First();
         }
-        return AddWebTab(new WebTab(b.Db + " — " + b.Firm, key, b.Url), key, select);
+        var tab = AddWebTab(new WebTab(b.Db + " — " + b.Firm, key, b.Url), key, select);
+        // Kirish oynasida saqlangan foydalanuvchi tanlanadi va parol kiritiladi (Sozlamalar → 1C ulanish)
+        Marking.OneCLogin.Attach(tab, () => home.SavedLogin(b));
+        return tab;
     }
 
     const string CrmKey = "crm";

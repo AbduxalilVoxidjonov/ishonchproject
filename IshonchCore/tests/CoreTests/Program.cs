@@ -377,6 +377,36 @@ Console.WriteLine("Baza tekshiruvi va hamma firmalar");
     Check(z.GetEntry("xl/worksheets/sheet2.xml") is not null, "Excel: umumiy varaq + har firma varag'i");
 }
 
+Console.WriteLine("1C oynasi orqali (veb-mijozdagi ОСВ)");
+{
+    Check(TrialBalanceParser.Money("50,296,848,816.21") == 50296848816.21m, "summa: en (1,234.56)");
+    Check(TrialBalanceParser.Money("1 234 567,8") == 1234567.8m && TrialBalanceParser.Money("12 017,70") == 12017.70m, "summa: ru (bo'shliq, vergul)");
+    Check(TrialBalanceParser.Money("") == 0 && TrialBalanceParser.Money("-5,000.00") == -5000m && TrialBalanceParser.Money("1,000") == 1000m, "summa: bo'sh, manfiy, butun");
+
+    WebReportRow Row(int indent, string name, params string[] v) => new(indent, [name, .. v, "", ""]);
+    var rows = new List<WebReportRow>
+    {
+        new(0, ["Счет, Наименование счета", "Сальдо на начало периода", "Обороты за период"]),
+        Row(2, "0100, Основные средства", "100.00", "", "50.00", "", "150.00", ""),
+        Row(5, "0120, Здания", "100.00", "", "50.00", "", "150.00", ""),
+        Row(11, "0120.1, Здания", "100.00", "", "50.00", "", "150.00", ""),
+        Row(2, "4000, Расчеты с покупателями", "30.00", "", "", "", "30.00", ""),
+        Row(5, "4010, Расчеты с покупателями", "30.00", "", "", "", "30.00", ""),
+        Row(14, "\"Adoi\" Mchj", "30.00", "", "", "", "30.00", ""),
+        Row(20, "№62 от 01.03.2026", "30.00", "", "", "", "30.00", ""),
+        Row(5, "5010, Касса", "", "", "1,000.00", "", "1,000.00", ""),
+        Row(2, "Итого", "130.00", "130.00", "1,050.00", "1,050.00", "1,180.00", "1,180.00"),
+    };
+    var parsed = TrialBalanceParser.Parse(rows);
+    Check(parsed.Select(a => a.Code).SequenceEqual(["0120.1", "4010", "5010"]), "faqat quyi hisoblar (guruh va subkonto qatorlarisiz)");
+    Check(parsed[2].CloseDr == 1000m && parsed[0].Name == "Здания", "hisob nomi va summasi");
+
+    var web = new WebClientAccountingData(new FakeWebReports(rows));
+    var tb = await new AccountingReports(web).TrialBalanceAsync(oct);
+    Check(tb.Rows.Count == 3, "ОСВ hisoboti 1C oynasidan");
+    await Throws<ReportException>(() => web.DailyAsync(oct, ["50"], CancellationToken.None), "boshqa so'rovlar — tushunarli xato", "1C oynasi orqali");
+}
+
 Console.WriteLine("COM worker protokoli (soxta worker, haqiqiy protokol kodi)");
 {
     var fakeDll = typeof(FakeRunner).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().First(m => m.Key == "FakeComWorker").Value!;
@@ -1070,4 +1100,10 @@ sealed class CrashingTools : IAssistantTools
     public IReadOnlyList<ToolSpec> Specs { get; } = [new("boom", "sinov", new Dictionary<string, object>(), [])];
     public Task<string> RunAsync(string name, IReadOnlyDictionary<string, JsonElement> input, CancellationToken ct) =>
         throw new ObjectDisposedException("HttpClient");
+}
+
+sealed class FakeWebReports(IReadOnlyList<WebReportRow> rows) : IOneCWebReports
+{
+    public int Calls { get; private set; }
+    public Task<IReadOnlyList<WebReportRow>> TrialBalanceAsync(Period period, CancellationToken ct) { Calls++; return Task.FromResult(rows); }
 }

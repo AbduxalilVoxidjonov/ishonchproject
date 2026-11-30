@@ -139,6 +139,10 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
         return Unprotect(enc, Entropy); // boshqa foydalanuvchida shifrlangan bo'lsa — null
     }
 
+    /// <summary>1C veb-oynasiga avtomatik kirish uchun saqlangan login va parol (yo'q bo'lsa null). Hech qayerga yozilmaydi.</summary>
+    public (string User, string Password)? SavedLogin(BaseEntry b) =>
+        Prefs(b)?.User is { Length: > 0 } user && Password(b) is { Length: > 0 } password ? (user, password) : null;
+
     public OneCInfoDto GetOneC(BaseEntry b)
     {
         string url;
@@ -179,9 +183,20 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
         var p = Prefs(b);
         var user = p?.User ?? "";
         var password = Password(b);
+        var mode = p?.Mode is { Length: > 0 } m ? m : "auto";
+        // «1C oynasi orqali»: tanlangan bo'lsa yoki avtomatik rejimda login saqlanmagan bo'lsa (admin/OData/platforma kerak emas)
+        if (mode == "web" || (mode == "auto" && (user.Length == 0 || password is null) && WebReports(b) is not null))
+        {
+            var web = WebReports(b) ?? throw new ShellException("«1C oynasi orqali» rejimi bu kompyuterda ishlamaydi.");
+            const string webSig = "web";
+            if (clients.TryGetValue(b.ProfileKey, out var cached) && cached.Sig == webSig) return cached;
+            DropClient(b);
+            var wc = new BaseConnection(webSig, new ODataClient(new OneCConnection(b.Url, "", "")), new AccountingReports(new WebClientAccountingData(web)), null, "web");
+            clients[b.ProfileKey] = wc;
+            return wc;
+        }
         if (user.Length == 0 || password is null)
             throw new ShellException("Bu baza uchun 1C login va parol kiritilmagan (Hisobotlar → «1C ulanish»).");
-        var mode = p?.Mode is { Length: > 0 } m ? m : "auto";
         var server = p?.ComServer is { Length: > 0 } cs ? cs : b.Server;
         var db = p?.ComBase is { Length: > 0 } cb ? cb : b.Db;
         var sig = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", b.Url, user, password, mode, server, db))));
@@ -266,6 +281,19 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
     public async Task<OneCTestDto> TestOneCAsync(BaseEntry b, CancellationToken ct)
     {
         var c = Connect(b);
+        if (c.Mode == "web")
+        {
+            try
+            {
+                var today = DateOnly.FromDateTime(DateTime.Today);
+                var rows = await c.Reports.Data.TurnoversAsync(new Period(new DateOnly(today.Year, today.Month, 1), today), ct);
+                return new OneCTestDto(true, $"1C oynasi orqali ulandi: ОСВ dan {rows.Count} ta hisob o'qildi.", rows.Count);
+            }
+            catch (Exception e) when (e is ReportException or ShellException or OneCException or TimeoutException)
+            {
+                return new OneCTestDto(false, "1C oynasi: " + e.Message, 0);
+            }
+        }
         var lines = new List<string>();
         bool? comOk = null, odataOk = null;
         var objects = 0;
@@ -311,6 +339,9 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
     }
 
     // ---- platformaga bog'liq 1C COM --------------------------------------------------------------
+
+    /// <summary>«1C oynasi orqali» hisobotlar manbai (ochiq 1C veb-oynasi); null — bu platformada yo'q.</summary>
+    protected virtual IOneCWebReports? WebReports(BaseEntry b) => null;
 
     /// <summary>Bu kompyuterda 1C COM ishlatsa bo'ladimi (faqat Windows).</summary>
     protected virtual bool ComSupported => false;
@@ -526,6 +557,12 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
         }
         return Remember(b, BankDocumentWriter.ToTable(statement, results));
     }
+
+    /// <summary>E-POS cheklari (Windows: Epos/EposJournal); boshqa platformada bo'sh.</summary>
+    public virtual IReadOnlyList<EposReceiptDto> ListEposReceipts() => [];
+
+    public virtual Task<string> RefundEposAsync(string id, CancellationToken ct) =>
+        throw new ShellException("Qaytarish faqat Windows dagi Ishonch da (E-POS Communicator orqali).");
 
     public IReadOnlyList<UnsellableDto> ListUnsellable() =>
         Marking.UnsellableStore.All()
