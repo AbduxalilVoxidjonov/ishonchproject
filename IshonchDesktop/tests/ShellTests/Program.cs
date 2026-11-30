@@ -390,6 +390,7 @@ sealed class FakeActions(List<BaseEntry> bases) : IShellActions
     public IReadOnlyList<EposReceiptDto> ListEposReceipts() =>
         [new("r1", "sale", "2026-11-30 10:00:00", "Green Market", "301000100", "baza01", "UZ1", "T1", "12", "FP1", "20261130100000", "", 15000m, 0m, 15000m,
             [new("Tovar", "12345678901234567", 1m, 15000m, 12, 1607.14m, "0104…")], null, null, false)];
+    public Task<string> ImportEposAsync(CancellationToken ct) { Log.Add("epos-import"); return Task.FromResult("yuklandi"); }
     public Task<string> RefundEposAsync(string id, CancellationToken ct) { Log.Add("refund:" + id); return Task.FromResult("qaytarildi"); }
     public IReadOnlyList<UnsellableDto> ListUnsellable() =>
         [new("0104780001", "Green Market", "302222222", "baza04", "Asosiy", "Pivo", "Pivo 0.5", "sotilgan", "2026-10-03 12:00")];

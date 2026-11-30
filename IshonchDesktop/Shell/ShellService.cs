@@ -561,6 +561,9 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
     /// <summary>E-POS cheklari (Windows: Epos/EposJournal); boshqa platformada bo'sh.</summary>
     public virtual IReadOnlyList<EposReceiptDto> ListEposReceipts() => [];
 
+    public virtual Task<string> ImportEposAsync(CancellationToken ct) =>
+        throw new ShellException("Communicator dan yuklash faqat Windows dagi Ishonch da.");
+
     public virtual Task<string> RefundEposAsync(string id, CancellationToken ct) =>
         throw new ShellException("Qaytarish faqat Windows dagi Ishonch da (E-POS Communicator orqali).");
 

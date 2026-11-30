@@ -42,6 +42,10 @@ public sealed record EposReceipt
     /// <summary>Sotuv chekida — uni qaytargan chekning Id si.</summary>
     public string? RefundedBy { get; set; }
     public bool Legacy { get; init; }
+    /// <summary>"ishonch" — dasturning o'zi sotgan; "communicator" — Communicator bazasidan yuklangan (1C, Communicator oynasi…).</summary>
+    public string Source { get; init; } = "ishonch";
+    /// <summary>Communicator bazasidagi chek identifikatori (yuklanganda yoki mos kelganda).</summary>
+    public string? CommunicatorId { get; set; }
     /// <summary>Eski jurnaldan tiklangan yozuvda jami (tovarlar yo'q).</summary>
     public long LegacyTotalTiyin { get; init; }
 
@@ -135,6 +139,53 @@ public static class EposJournal
             File.Move(tmp, FilePath, overwrite: true);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("EposJournal.Save", e); }
+    }
+
+    /// <summary>
+    /// Communicator dan yuklash: hali jurnalda yo'q cheklar qo'shiladi; tovarlari yo'q (eski) yozuv shu chek bilan almashtiriladi.
+    /// Mos kelish: fiskal belgi, bo'lmasa terminal + chek raqami. Qaytarishlar asl chekka bog'lanadi. Natija: (qo'shildi, yangilandi).
+    /// </summary>
+    public static (int Added, int Updated) Merge(IEnumerable<EposReceipt> incoming)
+    {
+        int added = 0, updated = 0;
+        lock (Gate)
+        {
+            var list = Items();
+            foreach (var r in incoming)
+            {
+                var i = list.FindIndex(x => (r.FiscalSign.Length > 0 && x.FiscalSign == r.FiscalSign)
+                    || (x.TerminalId.Length > 0 && x.TerminalId == r.TerminalId && x.ReceiptSeq == r.ReceiptSeq));
+                if (i < 0) { list.Add(r); added++; continue; }
+                var old = list[i];
+                if (old.Legacy || old.Items.Count == 0)
+                {
+                    // Eski yozuvdagi baza (uzpos-sales.log dan) yangi chekda firma aniqlanmagan bo'lsa saqlanadi
+                    list[i] = r with
+                    {
+                        Id = old.Id, RefundedBy = old.RefundedBy ?? r.RefundedBy, Time = old.Legacy ? r.Time : old.Time,
+                        Firm = r.Firm.Length > 0 ? r.Firm : old.Firm, Inn = r.Inn.Length > 0 ? r.Inn : old.Inn,
+                        Db = r.Db.Length > 0 ? r.Db : old.Db, ProfileKey = r.ProfileKey.Length > 0 ? r.ProfileKey : old.ProfileKey,
+                        Source = old.Source,
+                    };
+                    updated++;
+                }
+                else if (old.CommunicatorId is null && r.CommunicatorId is not null) old.CommunicatorId = r.CommunicatorId;
+            }
+            // Qaytarishlar: Communicator dagi asl chek identifikatori orqali bog'lanadi
+            foreach (var r in list.Where(x => x.Kind == "refund" && x.RefundOf is { Length: > 0 }).ToList())
+            {
+                if (list.FirstOrDefault(x => x.Id == r.RefundOf) is { } byId) { byId.RefundedBy ??= r.Id; continue; }
+                if (list.FirstOrDefault(x => x.CommunicatorId == r.RefundOf) is { } orig)
+                {
+                    var k = list.IndexOf(r);
+                    list[k] = r with { RefundOf = orig.Id };
+                    orig.RefundedBy ??= r.Id;
+                }
+            }
+            if (added + updated > 0) Save();
+        }
+        if (added + updated > 0) Changed?.Invoke();
+        return (added, updated);
     }
 
     /// <summary>Sinovlar uchun: xotiradagi nusxani tashlaydi (fayl qayta o'qiladi).</summary>

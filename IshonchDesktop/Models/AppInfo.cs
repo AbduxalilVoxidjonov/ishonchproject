@@ -17,6 +17,23 @@ public static class AppInfo
     /// </summary>
     public const string DisplayName = "Ishonch-Abduxalil";
 
+    /// <summary>
+    /// Sinov nusxasi belgisi: dastur «…\IshonchDbg\pubN\» papkasidan ishga tushgan bo'lsa — «pubN», aks holda null
+    /// (o'rnatilgan dasturda sarlavhaga hech narsa qo'shilmaydi). Bir nechta sinov nusxasi bilan adashmaslik uchun.
+    /// </summary>
+    public static string? BuildTag { get; } = DetectBuildTag(AppContext.BaseDirectory);
+
+    public static string? DetectBuildTag(string? baseDir)
+    {
+        var dir = new DirectoryInfo((baseDir ?? "").TrimEnd('\\', '/'));
+        return dir.Parent?.Name.Equals("IshonchDbg", StringComparison.OrdinalIgnoreCase) == true
+               && System.Text.RegularExpressions.Regex.IsMatch(dir.Name, @"^pub\d+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+            ? dir.Name : null;
+    }
+
+    /// <summary>Oyna sarlavhasi: «Ishonch-Abduxalil», sinov nusxasida — «Ishonch-Abduxalil · pub60».</summary>
+    public static string WindowTitle => BuildTag is { } tag ? $"{DisplayName} · {tag}" : DisplayName;
+
     /// <summary>Yordam uchun aloqa (Yordam menyusida).</summary>
     public const string SupportPhone = "+998 95 313 44 47";
     public const string SupportTelegram = "ishonchabduxalil";

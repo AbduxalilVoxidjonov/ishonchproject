@@ -58,7 +58,7 @@ public sealed record EposItemDto(string Name, string ClassCode, decimal Qty, dec
 /// <summary>E-POS orqali yaratilgan fiskal chek: sotuv yoki qaytarish (Epos/EposJournal).</summary>
 public sealed record EposReceiptDto(string Id, string Kind, string Time, string Firm, string Inn, string Db, string Module, string TerminalId,
     string ReceiptSeq, string FiscalSign, string FiscalTime, string QrUrl, decimal Total, decimal Cash, decimal Card,
-    IReadOnlyList<EposItemDto> Items, string? RefundOf, string? RefundedBy, bool Legacy);
+    IReadOnlyList<EposItemDto> Items, string? RefundOf, string? RefundedBy, bool Legacy, string Source = "ishonch", string ExternalId = "");
 
 public sealed record UnsellableDto(string Code, string Firm, string Inn, string Db, string Warehouse, string Name, string Product, string Reason, string Time);
 
@@ -116,6 +116,8 @@ public interface IShellActions
     IReadOnlyList<EposReceiptDto> ListEposReceipts();
     /// <summary>Sotuv chekini qaytarish (vozvrat): tasdiq so'raladi, HAQIQIY qaytarish cheki yaratiladi. Natija matni.</summary>
     Task<string> RefundEposAsync(string id, CancellationToken ct);
+    /// <summary>E-POS Communicator bazasidagi cheklarni faqat o'qib jurnalga qo'shadi. Natija matni.</summary>
+    Task<string> ImportEposAsync(CancellationToken ct);
     void RemoveUnsellable(IReadOnlyList<UnsellableKeyDto> keys);
 
     /// <summary>Bitta baza tekshiruvi (qoidalar bo'yicha, faqat o'qiydi).</summary>
@@ -390,6 +392,8 @@ public static class ShellProtocol
                 return await a.PreviewBankImportAsync(Base(args, a), File(args), ct);
             case "epos.receipts":
                 return a.ListEposReceipts();
+            case "epos.import":
+                return new { message = await a.ImportEposAsync(ct) };
             case "epos.refund":
             {
                 var id = Str(args, "id");

@@ -292,6 +292,10 @@ export interface EposReceipt {
   refundOf: string | null;
   refundedBy: string | null;
   legacy: boolean;
+  /** "ishonch" — dastur sotgan; "communicator" — Communicator bazasidan yuklangan (1C, Communicator oynasi). */
+  source: 'ishonch' | 'communicator';
+  /** 1C hujjati («1C-…»). */
+  externalId: string;
 }
 
 export interface UnsellableCode {
