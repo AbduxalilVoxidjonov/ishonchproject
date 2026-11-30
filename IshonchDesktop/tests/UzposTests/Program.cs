@@ -127,6 +127,54 @@ Check(p.GetProperty("items")[2].GetProperty("label").GetString() == "", "markiro
 respond = _ => new { error = true, message = "Данный просканированный код маркировки дублируется" };
 await Throws<UzposException>(() => client.SaleAsync(items, total, 0, "1C-124", true), "Communicator rad etgan sotuv UzposException bo'ladi");
 
+Console.WriteLine("QQS faqat 12%:");
+Check(new SaleLine { Source = receiptLine, ClassCode = "12345678901234567", PackageCode = "1501", VatPercent = 0 }.Problem()?.Contains("QQS 0%") == true, "QQS 0% — sotilmaydi");
+Check(new SaleLine { Source = receiptLine, ClassCode = "12345678901234567", PackageCode = "1501", VatPercent = 15 }.Problem()?.Contains("QQS 15%") == true, "QQS 15% — sotilmaydi");
+Check(marked.Problem() is null && marked.VatPercent == 12, "QQS 12% — tayyor");
+
+Console.WriteLine("Qaytarish (refund) so'rovi:");
+respond = _ => new { error = false, info = new { terminalId = "UZ000000000001", receiptSeq = "43", fiscalSign = "999", dateTime = "2026-10-28 17:00:00", qrCodeURL = "" } };
+var original = new SaleResult("UZ000000000001", "42", "123456789012", "2026-10-28 16:00:00", "");
+before = requests.Count;
+await Throws<InvalidOperationException>(() => client.RefundAsync(items, total, 0, original, "R-1", confirmRealFiscalReceipt: false), "tasdiqsiz qaytarish yuborilmaydi");
+await Throws<ArgumentException>(() => client.RefundAsync(items, total, 0, original with { FiscalSign = "" }, "R-1", true), "asl chek ma'lumoti to'liq bo'lmasa yuborilmaydi");
+Check(requests.Count == before, "rad etilgan qaytarishlar serverga ketmadi");
+var refund = await client.RefundAsync(items, total, 0, original, "R-1", true);
+var rs = Last();
+Check(rs.GetProperty("method").GetString() == "refund" && refund.ReceiptSeq == "43", "method=refund, natija o'qiladi");
+var ri = rs.GetProperty("params").GetProperty("refundInfo");
+Check(ri.GetProperty("fiscalSign").GetString() == "123456789012" && ri.GetProperty("receiptSeq").GetString() == "42"
+      && ri.GetProperty("terminalId").GetString() == "UZ000000000001" && ri.GetProperty("dateTime").GetString() == "2026-10-28 16:00:00", "refundInfo — asl chekdan");
+Check(rs.GetProperty("params").GetProperty("items").GetArrayLength() == items.Count, "qaytarishda sotuvdagi qatorlar aynan");
+
+Console.WriteLine("E-POS cheklari jurnali:");
+var dir = Path.Combine(Path.GetTempPath(), "ishonch-epos-test-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(dir);
+EposJournal.FilePath = Path.Combine(dir, "epos-receipts.json");
+EposJournal.LegacyLogPath = Path.Combine(dir, "uzpos-sales.log");
+File.WriteAllText(EposJournal.LegacyLogPath, "2026-11-20 12:00:03 baza=baza30 1C-chek=H1 chek=77 fp=301122334455 jami=15000000" + Environment.NewLine + "buzilgan qator" + Environment.NewLine);
+EposJournal.ResetForTests();
+var legacy = EposJournal.All();
+Check(legacy.Count == 1 && legacy[0].Legacy && legacy[0].TotalTiyin == 15000000 && legacy[0].Db == "baza30", "eski jurnal qatorlari tiklanadi");
+var saleRec = new EposReceipt { Firm = "Green", Db = "baza01", ReceiptSeq = "42", FiscalSign = "123456789012", Items = items.Select(EposItem.From).ToList(), CardTiyin = total };
+EposJournal.Add(saleRec);
+EposJournal.Add(new EposReceipt { Kind = "refund", Db = "baza01", ReceiptSeq = "43", FiscalSign = "999", Items = saleRec.Items, RefundOf = saleRec.Id });
+EposJournal.ResetForTests();
+Check(EposJournal.Find(saleRec.Id)?.RefundedBy is { Length: > 0 }, "qaytarilgan sotuv belgilanadi (fayldan qayta o'qilganda ham)");
+Check(EposJournal.All().Count == 3, "eski yozuv qayta qo'shilmaydi");
+Check(EposJournal.Find(saleRec.Id)!.Items[0].ToSaleItem() == items[0], "qator aynan yuborilgan ko'rinishda saqlanadi");
+
+Console.WriteLine("Ikki marta sotishdan saqlanish (SoldLog):");
+var b = new IshonchDesktop.Models.BaseEntry { Server = "srv", Db = "t" + Guid.NewGuid().ToString("N")[..6] };
+var log1 = new SoldLog(b);
+var log2 = new SoldLog(b); // ikkinchi sotish oynasi
+log1.Mark("K1", SoldLog.Pending);
+Check(log2.WhenSold("K1") is not null, "bir oyna belgilagan chekni ikkinchi oyna ko'radi");
+log2.Unmark("K1");
+Check(log1.WhenSold("K1") is null, "olib tashlash ham ko'rinadi");
+try { File.Delete(Path.Combine(IshonchDesktop.Models.Paths.AppData, "uzpos-sold-" + b.ProfileKey + ".json")); } catch { }
+try { Directory.Delete(dir, true); } catch { }
+
 Console.WriteLine("Aloqa yo'q holati:");
 var dead = new UzposClient("http://localhost:18999/uzpos");
 Check(!await dead.IsAliveAsync(), "o'chiq Communicator: IsAlive false");

@@ -2500,7 +2500,7 @@
       .inp { flex: 1 1 140px; min-width: 0; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; }
       .inp:focus { outline: 2px solid #a5b4fc; border-color: #6366f1; }
       button.small { flex: 0 0 auto; }
-      .receipt { flex:0 0 auto; min-height:120px; max-height:320px; overflow:auto; } table { border-collapse:collapse; width:100%; min-width:680px; } th,td { padding:4px; text-align:right; border-bottom:1px solid #e2e8f0; } th:first-child,td:first-child { text-align:left; } .qty { width:76px; }
+      .receipt { flex:0 0 auto; min-height:120px; max-height:320px; overflow:auto; border:1px solid #cbd5e1; border-radius:8px; background:#fff; } /* Excel ko'rinishi: har katak chegarali, kulrang yopishqoq sarlavha, qator raqami, raqamlar o'ngda */ table { border-collapse:collapse; width:100%; min-width:680px; font-variant-numeric:tabular-nums; } th,td { padding:3px 6px; text-align:right; border:1px solid #dde3ea; white-space:nowrap; } th { position:sticky; top:0; z-index:1; background:#eef1f5; color:#334155; font-weight:600; font-size:11px; } th:first-child,td:first-child { text-align:left; white-space:normal; } .receipt tbody { counter-reset: rn; } .receipt tbody tr { counter-increment: rn; } .receipt tbody td:first-child::before { content: counter(rn); display:inline-block; min-width:18px; margin-right:6px; color:#94a3b8; font-size:10px; } .receipt tbody tr:nth-child(even) td { background:#fafbfc; } .receipt tbody tr:hover td { background:#eaf3ff; } .qty { width:76px; text-align:right; }
       .item.skip { color: #94a3b8; }
       /* Bosqichlar: oq karta, raqamli sarlavha */
       .body { background: #f8fafc; }

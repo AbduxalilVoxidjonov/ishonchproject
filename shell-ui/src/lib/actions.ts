@@ -1,14 +1,14 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  Calculator, Database, FileSignature, FileSpreadsheet, GitCompareArrows, Globe, PackageOpen,
+  Calculator, Database, FileSignature, FileSpreadsheet, Globe, PackageOpen,
   Receipt, ScanSearch, Scale, Tag, Zap,
 } from 'lucide-react';
 import type { AppTarget, BaseAction } from './types';
 
 /** Interfeysdagi sahifalar: bazalar, hisobotlar va yordam. Qolgan hamma narsa — amal (tab yoki panel ochadi). */
-export type SectionId = 'bases' | 'today' | 'reports' | 'checks' | 'ai' | 'unsellable' | 'journal' | 'help';
+export type SectionId = 'bases' | 'today' | 'reports' | 'checks' | 'ai' | 'unsellable' | 'epos' | 'journal' | 'help';
 
-export const sectionIds: SectionId[] = ['bases', 'today', 'reports', 'checks', 'ai', 'unsellable', 'journal', 'help'];
+export const sectionIds: SectionId[] = ['bases', 'today', 'reports', 'checks', 'ai', 'unsellable', 'epos', 'journal', 'help'];
 
 /** O'ng paneldagi guruh (tanlangan baza bilan ishlaydigan amallar). */
 export type GroupId = 'main' | 'sales' | 'accounting';
@@ -74,10 +74,6 @@ const allActions: ActionDef[] = [
   {
     key: 'batchDebtor', title: 'Hamma bazalar: debitor/kreditor', description: 'Tanlangan bazalar bo\'yicha bitta xls fayl.',
     icon: FileSpreadsheet, run: { kind: 'app', target: 'batchDebtor' }, short: 'Debitor: hamma baza',
-  },
-  {
-    key: 'solishtiruv', title: 'Solishtiruv', description: 'Ombor va Didox solishtiruvi.',
-    icon: GitCompareArrows, run: { kind: 'app', target: 'solishtiruv' },
   },
   {
     key: 'elektr', title: 'Elektr (HET)', description: 'cabinet.het.uz kabinetlari: parallel yig\'ish, oylik tarix.',

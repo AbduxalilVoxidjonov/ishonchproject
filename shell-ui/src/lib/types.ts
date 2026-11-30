@@ -54,7 +54,6 @@ export type AppTarget =
   | 'markCheck'
   | 'batchDebtor'
   | 'elektr'
-  | 'solishtiruv'
   | 'crm';
 
 /** Yordam amallari (C#: ShellProtocol.HelpActions). */
@@ -95,7 +94,7 @@ export interface OneCInfo {
   hasPassword: boolean;
   remembered: boolean;
   canRemember: boolean;
-  /** auto — avval COM, ishlamasa OData; com; odata. */
+  /** auto — avval COM, ishlamasa OData (login yo'q bo'lsa — 1C oynasi); com; odata; web — ochiq 1C veb-oynasi orqali. */
   mode: OneCMode;
   comServer: string;
   comBase: string;
@@ -104,7 +103,7 @@ export interface OneCInfo {
 }
 
 /** C#: ShellProtocol.OneCModes */
-export type OneCMode = 'auto' | 'com' | 'odata';
+export type OneCMode = 'auto' | 'com' | 'odata' | 'web';
 
 export interface OneCTest {
   ok: boolean;
@@ -261,6 +260,40 @@ export interface TelegramTest {
 }
 
 /** C#: Shell.UnsellableDto */
+/** C#: ShellProtocol.EposItemDto — chek qatori (summalar so'mda). */
+export interface EposItem {
+  name: string;
+  classCode: string;
+  qty: number;
+  sum: number;
+  vatPercent: number;
+  vat: number;
+  label: string;
+}
+
+/** C#: ShellProtocol.EposReceiptDto — E-POS orqali yaratilgan fiskal chek. */
+export interface EposReceipt {
+  id: string;
+  kind: 'sale' | 'refund';
+  time: string;
+  firm: string;
+  inn: string;
+  db: string;
+  module: string;
+  terminalId: string;
+  receiptSeq: string;
+  fiscalSign: string;
+  fiscalTime: string;
+  qrUrl: string;
+  total: number;
+  cash: number;
+  card: number;
+  items: EposItem[];
+  refundOf: string | null;
+  refundedBy: string | null;
+  legacy: boolean;
+}
+
 export interface UnsellableCode {
   code: string;
   firm: string;

@@ -41,6 +41,12 @@ public sealed class ShellHost : UserControl, IUpdateView
     double zoom = 1.0;
 
     public event Action<BaseEntry>? OpenOneC;
+    /// <summary>Bazaning 1C veb-oynasi tabi (ochiq bo'lmasa fonda ochiladi) — «1C oynasi orqali» hisobotlar uchun.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Func<BaseEntry, WebTab>? OneCTab { get; set; }
+
+    /// <summary>Bazaning saqlangan 1C logini (1C veb-oynasiga avtomatik kirish uchun).</summary>
+    public (string User, string Password)? SavedLogin(BaseEntry b) => service.SavedLogin(b);
     public event Action<BaseEntry?>? OpenSoliq;
     public event Action<BaseEntry>? OpenMarking;
     public event Action<BaseEntry>? OpenUnmarked;
@@ -50,7 +56,6 @@ public sealed class ShellHost : UserControl, IUpdateView
     public event Action<BaseEntry>? OpenDoverennost;
     public event Action<BaseEntry?>? OpenMarkCheck;
     public event Action? OpenElektr;
-    public event Action? OpenSolishtiruv;
     public event Action? OpenCrm;
     /// <summary>Yordam bo'limidagi amal (<see cref="ShellProtocol.HelpActions"/>).</summary>
     public event Action<string>? HelpAction;
@@ -72,9 +77,11 @@ public sealed class ShellHost : UserControl, IUpdateView
         HandleCreated += (_, _) => service.Start();
         // Markirovka panellari yangi kod qo'shsa — sahifa ro'yxatni yangilaydi (istalgan oqimdan keladi)
         Marking.UnsellableStore.Changed += OnUnsellableChanged;
+        Epos.EposJournal.Changed += OnEposChanged;
         Disposed += (_, _) =>
         {
             Marking.UnsellableStore.Changed -= OnUnsellableChanged;
+            Epos.EposJournal.Changed -= OnEposChanged;
             // 1C ulanishlari (COM worker jarayonlari), taymer va MCP dastur bilan birga yopiladi
             service.Dispose();
         };
@@ -225,6 +232,12 @@ public sealed class ShellHost : UserControl, IUpdateView
         try { BeginInvoke(() => Post("unsellable.changed", null)); } catch { /* yopilmoqda */ }
     }
 
+    void OnEposChanged()
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try { BeginInvoke(() => Post("epos.changed", null)); } catch { /* yopilmoqda */ }
+    }
+
     /// <summary>Interfeysda bo'limni ochadi (masalan eski saqlangan «unsellable» tabi o'rniga).</summary>
     public void ShowSection(string section) => Post("navigate", new { section });
 
@@ -273,6 +286,13 @@ public sealed class ShellHost : UserControl, IUpdateView
 
         protected override void Post(string name, object? data) => host.Post(name, data);
 
+        readonly Dictionary<string, OneCWebReports> webReports = new();
+
+        protected override IOneCWebReports? WebReports(BaseEntry b) =>
+            host.OneCTab is not { } open ? null
+                : webReports.TryGetValue(b.ProfileKey, out var w) ? w
+                : webReports[b.ProfileKey] = new OneCWebReports(host, () => open(b));
+
         protected override Task<T> OnUi<T>(Func<Task<T>> f)
         {
             var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -306,6 +326,19 @@ public sealed class ShellHost : UserControl, IUpdateView
             try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(enc), entropy, DataProtectionScope.CurrentUser)); }
             catch (Exception e) when (e is CryptographicException or FormatException) { return null; }
         }
+
+        public override IReadOnlyList<EposReceiptDto> ListEposReceipts() =>
+            Epos.EposJournal.All().Select(r => new EposReceiptDto(r.Id, r.Kind, r.Time.ToString("yyyy-MM-dd HH:mm:ss"), r.Firm, r.Inn, r.Db, r.Module,
+                r.TerminalId, r.ReceiptSeq, r.FiscalSign, r.DateTime, r.QrUrl, r.TotalTiyin / 100m, r.CashTiyin / 100m, r.CardTiyin / 100m,
+                r.Items.Select(i => new EposItemDto(i.Name, i.ClassCode, i.Amount / 1000m, i.PriceTiyin / 100m, i.VatPercent, i.VatTiyin / 100m, i.Label ?? "")).ToList(),
+                r.RefundOf, r.RefundedBy, r.Legacy)).ToList();
+
+        public override Task<string> RefundEposAsync(string id, CancellationToken ct) =>
+            OnUi(async () =>
+            {
+                try { return await Epos.EposRefund.RunAsync(host.FindForm(), id); }
+                catch (InvalidOperationException e) { throw new ShellException(e.Message); }
+            });
 
         protected override bool ComSupported => true;
 
@@ -367,7 +400,6 @@ public sealed class ShellHost : UserControl, IUpdateView
                 case "markCheck": host.OpenMarkCheck?.Invoke(null); break;
                 case "batchDebtor": host.OpenBatchDebtor?.Invoke(); break;
                 case "elektr": host.OpenElektr?.Invoke(); break;
-                case "solishtiruv": host.OpenSolishtiruv?.Invoke(); break;
                 case "crm": host.OpenCrm?.Invoke(); break;
             }
         }

@@ -12,6 +12,7 @@ import { HelpPage } from './pages/HelpPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { AiPage } from './pages/AiPage';
 import { UnsellablePage } from './pages/UnsellablePage';
+import { EposReceiptsPage } from './pages/EposReceiptsPage';
 import { ChecksPage } from './pages/ChecksPage';
 import { JournalPage } from './pages/JournalPage';
 import { TodayPage } from './pages/TodayPage';
@@ -180,6 +181,7 @@ export default function App() {
             <ReportsPage platform={state.app.platform} selected={selected} onPickBase={() => setSection('bases')} onCopy={(t) => void copy(t)} onNotify={toast} />
           )}
           {section === 'unsellable' && <UnsellablePage onCopy={(t) => void copy(t)} onNotify={toast} />}
+          {section === 'epos' && <EposReceiptsPage onCopy={(t) => void copy(t)} onNotify={toast} />}
           {/* Hamma firmalar tekshiruvi ham joyida qoladi — uzoq jarayon boshqa bo'limga o'tganda ham ko'rinib tursin */}
           <div className={section === 'checks' ? 'h-full' : 'hidden'}><ChecksPage onNotify={toast} /></div>
           {section === 'journal' && <JournalPage />}

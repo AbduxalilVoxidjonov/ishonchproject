@@ -1,4 +1,4 @@
-import { ArrowUpRight, Ban, BarChart3, History, Home, ListChecks, Moon, Settings, Sparkles, Sun, Users, type LucideIcon } from 'lucide-react';
+import { ArrowUpRight, Ban, BarChart3, Receipt, History, Home, ListChecks, Moon, Settings, Sparkles, Sun, Users, type LucideIcon } from 'lucide-react';
 import { tools, type ActionDef, type SectionId } from '../lib/actions';
 import { cx } from './ui';
 
@@ -62,6 +62,7 @@ export function Sidebar({
         {heading('Yo\'nalishlar')}
         {page('reports', 'Hisobotlar', BarChart3)}
         {page('checks', 'Hamma firmalar', ListChecks)}
+        {page('epos', 'E-POS cheklari', Receipt)}
         {page('unsellable', 'Sotilmaydigan kodlar', Ban)}
         {tools.map((t) => {
           const Icon = t.icon;

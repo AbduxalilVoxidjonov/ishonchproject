@@ -59,6 +59,19 @@ export function createMock(): Bridge {
   const notice = (text: string) => emit('notice', { text, tone: 'info' });
 
   const reasons = ['sotilgan', 'boshqa STIR', 'topilmadi'];
+  const eposItem = (name: string, mxik: string, sum: number, label: string) => ({ name, classCode: mxik, qty: 1, sum, vatPercent: 12, vat: Math.round(sum * 12 / 112 * 100) / 100, label });
+  const eposReceipts: import('./types').EposReceipt[] = [
+    { id: 's3', kind: 'sale', time: '2026-11-30 10:42:11', firm: "Farg'Ona Ishonch Savdo", inn: '307829679', db: 'baza9', module: 'UZ210317300511', terminalId: 'UZ210317300511',
+      receiptSeq: '1187', fiscalSign: '402118765530', fiscalTime: '20261130104211', qrUrl: 'https://ofd.soliq.uz/check?t=UZ210317300511&r=1187&c=20261130104211&s=402118765530',
+      total: 2_450_000, cash: 0, card: 2_450_000, refundOf: null, refundedBy: null, legacy: false,
+      items: [eposItem('Кондиционер ARTEL ART-12HM', '08415100001000000', 1_850_000, '0104780069000012215AbCdEfGhIjKlM93abcd'),
+        eposItem('Кулер для воды PREMIER WDBK53', '08418690001000000', 600_000, '0104780069000029215NoPqRsTuVwXyZ93efgh')] },
+    { id: 's2', kind: 'sale', time: '2026-11-29 16:05:40', firm: 'Excellent Service Trade', inn: '308059584', db: 'baza14', module: 'UZ210317300544', terminalId: 'UZ210317300544',
+      receiptSeq: '342', fiscalSign: '502299871204', fiscalTime: '20261129160540', qrUrl: '', total: 920_000, cash: 0, card: 920_000, refundOf: null, refundedBy: null, legacy: false,
+      items: [eposItem('Микроволновая печь PREMIER PRM-20MW', '08516500001000000', 920_000, '0104780069000036215QwErTyUiOpAsD93ijkl')] },
+    { id: 'L1', kind: 'sale', time: '2026-11-20 12:00:03', firm: '', inn: '', db: 'baza30', module: '', terminalId: '', receiptSeq: '77', fiscalSign: '301122334455',
+      fiscalTime: '', qrUrl: '', total: 150_000, cash: 0, card: 150_000, refundOf: null, refundedBy: null, legacy: true, items: [] },
+  ];
   const unsellable = [
     ...Array.from({ length: 5 }, (_, i) => ({ code: `0104780001234${i}21Abc${i}`, firm: 'Green Market', inn: '301023857', db: 'baza04', warehouse: 'Asosiy sklad', name: 'Pivo Sarbast 0.5', product: 'Пиво Sarbast 0,5 л', reason: reasons[i % 3], time: `2026-10-0${i + 1} 1${i}:30` })),
     ...Array.from({ length: 3 }, (_, i) => ({ code: `0104600003355${i}21Xyz${i}`, firm: 'Oltin Zargar MChJ', inn: '301015938', db: 'baza03', warehouse: 'Do\'kon', name: 'Sigaret Pall Mall', product: '', reason: reasons[(i + 1) % 3], time: `2026-09-2${i} 09:15` })),
@@ -80,7 +93,7 @@ export function createMock(): Bridge {
     }).sort((a, b) => a.daysLeft - b.daysLeft);
     return { all: reminders.slice(), upcoming: up };
   };
-  const creds = new Map<number, { user: string; password: string | null; remember: boolean; mode: 'auto' | 'com' | 'odata'; comServer: string; comBase: string }>(
+  const creds = new Map<number, { user: string; password: string | null; remember: boolean; mode: 'auto' | 'com' | 'odata' | 'web'; comServer: string; comBase: string }>(
     [[1, { user: 'Абдуллаев Ш.', password: 'x', remember: true, mode: 'auto', comServer: '', comBase: '' }]]);
   let comRegistered = false;
   const comStatus = () => `1C 8.3.25.1374 (64-bit) o'rnatilgan. Jami 2 ta platforma topildi. ${comRegistered ? 'COM ro\'yxatdan o\'tgan (64-bit)' : 'COM ro\'yxatdan o\'tmagan — muammo emas: comcntr.dll to\'g\'ridan-to\'g\'ri yuklanadi (administrator kerak emas)'}.`;
@@ -96,7 +109,7 @@ export function createMock(): Bridge {
       const id = Number(a.id);
       const old = creds.get(id);
       creds.set(id, { user: String(a.user).trim(), password: (a.password as string | undefined) ?? old?.password ?? null, remember: !!a.remember,
-        mode: (a.mode as 'auto' | 'com' | 'odata') ?? 'auto', comServer: String(a.comServer ?? ''), comBase: String(a.comBase ?? '') });
+        mode: (a.mode as 'auto' | 'com' | 'odata' | 'web') ?? 'auto', comServer: String(a.comServer ?? ''), comBase: String(a.comBase ?? '') });
       return null;
     },
     'onec.test': (a) => {
@@ -105,7 +118,7 @@ export function createMock(): Bridge {
       const m = c?.mode ?? 'auto';
       const com = comRegistered ? 'COM ulandi: V83.COMConnector (64-bit). Hisobotlar uchun: Хозрасчетный.' : 'COM ulandi: comcntr.dll to\'g\'ridan-to\'g\'ri (64-bit). Hisobotlar uchun: Хозрасчетный.';
       const od = 'OData ulandi: 412 ta obyekt. Hisobotlar uchun: AccountingRegister_Хозрасчетный.';
-      const msg = m === 'com' ? com : m === 'odata' ? od : `${com} ${od} Hisobotlar COM orqali olinadi.`;
+      const msg = m === 'web' ? '1C oynasi orqali ulandi: ОСВ dan 115 ta hisob o‘qildi.' : m === 'com' ? com : m === 'odata' ? od : `${com} ${od} Hisobotlar COM orqali olinadi.`;
       return { ok: true, message: msg, objects: 412 };
     },
     'onec.registerCom': () => { comRegistered = true; return { ok: true, message: 'Ro\'yxatdan o\'tdi: 1C 8.3.25.1374 (32-bit). ' + comStatus(), objects: 0 }; },
@@ -240,6 +253,16 @@ export function createMock(): Bridge {
     'act.save': (a) => {
       journal.unshift({ time: now(), kind: 'act', base: 'Firma', title: `Akt sverka: ${a.party}`, status: 'done', detail: `Akt sverka ${a.party}.${a.format}` });
       return { path: `C:\\Users\\buxgalter\\Documents\\Ishonch\\Akt sverka\\Akt sverka ${a.party}.${a.format}`, name: `Akt sverka ${a.party}.${a.format}`, sentToTelegram: !!a.telegram };
+    },
+    'epos.receipts': () => eposReceipts.map((r) => ({ ...r })),
+    'epos.refund': (a) => {
+      const r = eposReceipts.find((x) => x.id === a.id);
+      if (!r || r.refundedBy) throw new Error('Bu chek allaqachon qaytarilgan.');
+      const id = 'r' + (eposReceipts.length + 1);
+      r.refundedBy = id;
+      eposReceipts.unshift({ ...r, id, kind: 'refund', time: '2026-11-30 11:05:00', receiptSeq: String(Number(r.receiptSeq) + 40), fiscalSign: '8' + r.fiscalSign.slice(1), refundOf: r.id, refundedBy: null });
+      emit('epos.changed', null);
+      return { message: `Sinov rejimi: qaytarish cheki № ${Number(r.receiptSeq) + 40} yaratildi.` };
     },
     'unsellable.list': () => unsellable.map((c) => ({ ...c })),
     'unsellable.remove': (a) => {

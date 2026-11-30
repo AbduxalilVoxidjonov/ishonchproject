@@ -101,6 +101,11 @@ public sealed class ODataAccountingData(ODataClient client) : IAccountingData
 
     public string Name => "OData";
 
+    /// <summary>BP 3.0 (O'zbekiston) da OData tarkibini qayerdan qo'shish — TestDB11 da tekshirilgan yo'l.</summary>
+    const string ODataSetupHint =
+        "1C da: Администрирование → Синхронизация данных → «Настройки стандартного интерфейса OData» → «Состав» → «Загрузить метаданные», " +
+        "so'ng «Регистр бухгалтерии Хозрасчетный» va «План счетов Хозрасчетный» ga belgi qo'yib «Сохранить и закрыть» (administrator huquqi kerak).";
+
     public async Task<AccountingSource> SourceAsync(CancellationToken ct = default)
     {
         if (source is not null) return source;
@@ -108,10 +113,9 @@ public sealed class ODataAccountingData(ODataClient client) : IAccountingData
         static EntitySet? Pick(IEnumerable<EntitySet> list) =>
             list.FirstOrDefault(e => e.ShortName.Contains("Хозрасчет", StringComparison.OrdinalIgnoreCase)) ?? list.FirstOrDefault();
         var register = Pick(sets.Where(e => e.Kind == EntityKind.AccountingRegister && !e.IsNested))
-            ?? throw new ReportException("Bazada buxgalteriya registri OData orqali nashr qilinmagan (AccountingRegister_…). " +
-                                         "1C da «Standart OData interfeysi» tarkibiga Хозрасчетный registrini qo'shing.");
+            ?? throw new ReportException("Bazada buxgalteriya registri OData orqali nashr qilinmagan (AccountingRegister_…). " + ODataSetupHint);
         var chart = Pick(sets.Where(e => e.Kind == EntityKind.ChartOfAccounts && !e.IsNested))
-            ?? throw new ReportException("Hisoblar rejasi OData orqali nashr qilinmagan (ChartOfAccounts_…).");
+            ?? throw new ReportException("Hisoblar rejasi OData orqali nashr qilinmagan (ChartOfAccounts_…). " + ODataSetupHint);
         return source = new AccountingSource(register.Name, chart.Name);
     }
 

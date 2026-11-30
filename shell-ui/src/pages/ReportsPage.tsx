@@ -74,7 +74,7 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify, platform =
       const i = await bridge.call<OneCInfo>('onec.get', { id: selected.id });
       setInfo(i);
       // Login yo'q bo'lsa — karta o'zi ochiladi; saqlashdan keyin yopilmaydi (tekshiruv natijasi ko'rinib tursin)
-      if (!i.user || !i.hasPassword) setShowConn(true);
+      if (i.mode !== 'web' && (!i.user || !i.hasPassword)) setShowConn(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -101,7 +101,7 @@ export function ReportsPage({ selected, onPickBase, onCopy, onNotify, platform =
   }
 
   const current = kinds.find((k) => k.id === kind)!;
-  const ready = !!info?.user && !!info?.hasPassword;
+  const ready = info?.mode === 'web' || (!!info?.user && !!info?.hasPassword);
 
   const run = async () => {
     setRunning(true);
@@ -416,7 +416,7 @@ export function ConnectionCard({ base, info, onSaved, mac }: { base: BaseInfo; i
       {mac && <p className="mb-3 text-xs text-slate-500">macOS: 1C ga OData (veb-server) orqali ulaniladi — bazada «Standart OData interfeysi» nashr qilingan bo'lishi kerak.</p>}
       <div className={cx('mb-3 flex flex-wrap items-center gap-3', mac && 'hidden')}>
         <div className="flex rounded-lg border border-slate-200 p-0.5 text-sm dark:border-slate-700" role="radiogroup" aria-label="Ulanish usuli">
-          {([['auto', 'Avtomatik'], ['com', 'COM'], ['odata', 'OData']] as [OneCMode, string][]).map(([m, label]) => (
+          {([['auto', 'Avtomatik'], ['com', 'COM'], ['odata', 'OData'], ['web', '1C oynasi']] as [OneCMode, string][]).map(([m, label]) => (
             <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
               className={cx('rounded-md px-3 py-1.5 font-medium', mode === m ? 'bg-brand-600 text-white' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800')}>
               {label}
@@ -424,11 +424,14 @@ export function ConnectionCard({ base, info, onSaved, mac }: { base: BaseInfo; i
           ))}
         </div>
         <span className="text-xs text-slate-500">
-          {mode === 'auto' ? 'Avval COM (kompyuterdagi 1C orqali, tezroq), ishlamasa — OData.' : mode === 'com' ? 'Faqat kompyuterdagi 1C platformasi orqali.' : 'Faqat veb-server orqali (bazada OData yoqilgan bo\'lishi kerak).'}
+          {mode === 'auto' ? 'Avval COM (kompyuterdagi 1C orqali, tezroq), ishlamasa — OData. Login saqlanmagan bo\'lsa — 1C oynasi orqali.'
+            : mode === 'com' ? 'Faqat kompyuterdagi 1C platformasi orqali.'
+            : mode === 'web' ? 'Ochiq 1C veb-oynasi orqali: 1C ga o\'zingiz kirasiz, dastur standart hisobotni ochib o\'qiydi. Admin huquqi, OData va platforma kerak emas; sekinroq, hozircha faqat ОСВ.'
+            : 'Faqat veb-server orqali (bazada OData yoqilgan bo\'lishi kerak).'}
         </span>
       </div>
 
-      {mode !== 'odata' && !mac && (
+      {mode !== 'odata' && mode !== 'web' && !mac && (
         <div className="mb-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
           <div className="flex flex-wrap items-end gap-3">
             <label className="text-sm">
@@ -458,6 +461,11 @@ export function ConnectionCard({ base, info, onSaved, mac }: { base: BaseInfo; i
       )}
 
       <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); void save(true); }}>
+        {mode === 'web' ? (
+          <p className="max-w-xl text-sm text-slate-600 dark:text-slate-300">
+            Login va parol kerak emas: «Tekshirish» bosilganda shu bazaning 1C tabi ochiladi — kirilmagan bo'lsa, 1C ga o'zingiz kiring.
+          </p>
+        ) : (<>
         <label className="text-sm">
           <div className="mb-1.5 text-xs font-medium text-slate-500">1C foydalanuvchi</div>
           <input value={user} onChange={(e) => setUser(e.target.value)} autoComplete="off" className={cx(inputCls, 'w-56')} placeholder="Абдуллаев Ш." />
@@ -471,9 +479,10 @@ export function ConnectionCard({ base, info, onSaved, mac }: { base: BaseInfo; i
           <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="h-4 w-4 accent-brand-600" />
           Eslab qolish (Windows foydalanuvchisiga shifrlangan)
         </label>
+        </>)}
         <div className="ml-auto flex gap-2">
-          <Button icon={Save} onClick={() => void save(false)} disabled={busy || !user.trim()}>Saqlash</Button>
-          <Button type="submit" variant="primary" icon={busy ? Loader2 : PlugZap} disabled={busy || !user.trim() || (!password && !info.hasPassword)}>
+          <Button icon={Save} onClick={() => void save(false)} disabled={busy || (mode !== 'web' && !user.trim())}>Saqlash</Button>
+          <Button type="submit" variant="primary" icon={busy ? Loader2 : PlugZap} disabled={busy || (mode !== 'web' && (!user.trim() || (!password && !info.hasPassword)))}>
             Saqlash va tekshirish
           </Button>
         </div>

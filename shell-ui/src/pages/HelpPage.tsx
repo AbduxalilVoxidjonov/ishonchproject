@@ -8,7 +8,7 @@ import { Button, Card, PageHeader, cx } from '../components/ui';
 import { IntegrationsCards } from '../components/IntegrationsCards';
 import { ConnectionCard } from './ReportsPage';
 
-const modeText: Record<OneCMode, string> = { auto: 'Avtomatik (COM → OData)', com: 'COM — kompyuterdagi 1C orqali', odata: 'OData — veb-server orqali' };
+const modeText: Record<OneCMode, string> = { auto: 'Avtomatik (COM → OData)', com: 'COM — kompyuterdagi 1C orqali', odata: 'OData — veb-server orqali', web: '1C oynasi orqali' };
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -67,7 +67,7 @@ function OneCBaseCard({ selected, mac, onPickBase }: { selected: BaseInfo | null
     );
   }
 
-  const ready = !!info?.user && !!info.hasPassword;
+  const ready = info?.mode === 'web' || (!!info?.user && !!info.hasPassword);
   const runTest = async () => {
     setTesting(true);
     setTest(null);
@@ -86,7 +86,7 @@ function OneCBaseCard({ selected, mac, onPickBase }: { selected: BaseInfo | null
             <div className="truncate text-xs text-slate-500">{selected.db}{selected.server ? ` · ${selected.server}` : ''}</div>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {info && !mac && <Chip>{modeText[info.mode]}</Chip>}
-              {info && (ready ? <Chip tone="ok">Login saqlangan</Chip> : <Chip tone="warn">Login kiritilmagan</Chip>)}
+              {info && info.mode !== 'web' && (ready ? <Chip tone="ok">Login saqlangan</Chip> : <Chip tone="warn">Login kiritilmagan</Chip>)}
               {test && <Chip tone={test.ok ? 'ok' : 'warn'}>{test.ok ? 'Ulangan' : 'Ulanmadi'}</Chip>}
             </div>
           </div>

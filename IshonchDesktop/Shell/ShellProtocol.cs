@@ -52,6 +52,14 @@ public sealed record SavedFileDto(string Path, string Name, bool SentToTelegram)
 public sealed record TelegramTestDto(bool Ok, string Message);
 
 /// <summary>Sotib bo'lmaydigan markirovka kodi (Marking/UnsellableStore).</summary>
+/// <summary>E-POS chekining bitta qatori (summalar so'mda).</summary>
+public sealed record EposItemDto(string Name, string ClassCode, decimal Qty, decimal Sum, int VatPercent, decimal Vat, string Label);
+
+/// <summary>E-POS orqali yaratilgan fiskal chek: sotuv yoki qaytarish (Epos/EposJournal).</summary>
+public sealed record EposReceiptDto(string Id, string Kind, string Time, string Firm, string Inn, string Db, string Module, string TerminalId,
+    string ReceiptSeq, string FiscalSign, string FiscalTime, string QrUrl, decimal Total, decimal Cash, decimal Card,
+    IReadOnlyList<EposItemDto> Items, string? RefundOf, string? RefundedBy, bool Legacy);
+
 public sealed record UnsellableDto(string Code, string Firm, string Inn, string Db, string Warehouse, string Name, string Product, string Reason, string Time);
 
 public sealed record UnsellableKeyDto(string Inn, string Db, string Code);
@@ -104,6 +112,10 @@ public interface IShellActions
     /// <summary>my.soliq.uz cheklari fayli → kunma-kun yig'indi (1C ga tegmaydi).</summary>
     ReportTable PreviewReceipts(byte[] file, string fileName, string ourInn);
     IReadOnlyList<UnsellableDto> ListUnsellable();
+    /// <summary>E-POS orqali yaratilgan cheklar (sotuv va qaytarish), yangisi birinchi.</summary>
+    IReadOnlyList<EposReceiptDto> ListEposReceipts();
+    /// <summary>Sotuv chekini qaytarish (vozvrat): tasdiq so'raladi, HAQIQIY qaytarish cheki yaratiladi. Natija matni.</summary>
+    Task<string> RefundEposAsync(string id, CancellationToken ct);
     void RemoveUnsellable(IReadOnlyList<UnsellableKeyDto> keys);
 
     /// <summary>Bitta baza tekshiruvi (qoidalar bo'yicha, faqat o'qiydi).</summary>
@@ -153,14 +165,14 @@ public static class ShellProtocol
 
     /// <summary>Bazaga bog'liq bo'lmagan bo'limlar ("soliq" va "markCheck" — umumiy, firmasiz).</summary>
     public static readonly IReadOnlySet<string> AppTargets = new HashSet<string>(StringComparer.Ordinal)
-        { "soliq", "markCheck", "batchDebtor", "elektr", "solishtiruv", "crm" };
+        { "soliq", "markCheck", "batchDebtor", "elektr", "crm" };
 
     public static readonly IReadOnlySet<string> HelpActions = new HashSet<string>(StringComparer.Ordinal)
         { "copyPhone", "telegram", "problemLog", "dataFolder", "updateSettings", "about" };
 
     /// <summary>Hisobot turlari (IshonchCore.Reports.AccountingReports).</summary>
     /// <summary>1C ulanish rejimlari.</summary>
-    public static readonly IReadOnlySet<string> OneCModes = new HashSet<string>(StringComparer.Ordinal) { "auto", "com", "odata" };
+    public static readonly IReadOnlySet<string> OneCModes = new HashSet<string>(StringComparer.Ordinal) { "auto", "com", "odata", "web" };
 
     public static readonly IReadOnlySet<string> ReportKinds = new HashSet<string>(StringComparer.Ordinal)
         { "trialBalance", "accountAnalysis", "cash", "bank", "debts", "aging", "sales", "stock", "fixedAssets" };
@@ -282,7 +294,8 @@ public static class ShellProtocol
             {
                 var b = Base(args, a);
                 var user = Str(args, "user").Trim();
-                if (user.Length == 0) throw new ShellException("1C foydalanuvchi nomini kiriting.");
+                // «1C oynasi orqali» rejimida login kerak emas — buxgalter 1C ga o'zi kiradi
+                if (user.Length == 0 && Opt(args, "mode") != "web") throw new ShellException("1C foydalanuvchi nomini kiriting.");
                 if (user.Length > MaxLoginLength) throw new ShellException("Foydalanuvchi nomi juda uzun.");
                 var password = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("password", out var p) && p.ValueKind == JsonValueKind.String
                     ? p.GetString()
@@ -375,6 +388,14 @@ public static class ShellProtocol
             }
             case "import.bank":
                 return await a.PreviewBankImportAsync(Base(args, a), File(args), ct);
+            case "epos.receipts":
+                return a.ListEposReceipts();
+            case "epos.refund":
+            {
+                var id = Str(args, "id");
+                if (id.Length is 0 or > 100) throw new ShellException("Chek tanlanmagan.");
+                return new { message = await a.RefundEposAsync(id, ct) };
+            }
             case "unsellable.list":
                 return a.ListUnsellable();
             case "unsellable.remove":
