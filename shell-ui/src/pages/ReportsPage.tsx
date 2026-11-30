@@ -375,7 +375,7 @@ const inputCls =
   'h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-900 outline-none focus:border-brand-400 focus:ring-4 focus:ring-brand-100 ' +
   'dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:[color-scheme:dark] dark:focus:ring-brand-500/20';
 
-function ConnectionCard({ base, info, onSaved, mac }: { base: BaseInfo; info: OneCInfo; onSaved: () => Promise<void>; mac: boolean }) {
+export function ConnectionCard({ base, info, onSaved, mac }: { base: BaseInfo; info: OneCInfo; onSaved: () => Promise<void>; mac: boolean }) {
   const [user, setUser] = useState(info.user);
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(info.remembered || !info.user);

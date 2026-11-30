@@ -31,7 +31,7 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [section, setSectionRaw] = useState<SectionId>(() => {
     const saved = store.get('ishonch.section');
-    return isSection(saved) ? saved : 'bases';
+    return isSection(saved) ? saved : 'today';
   });
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<ColumnFilter | null>(null);
@@ -175,7 +175,7 @@ export default function App() {
               onCopy={(t) => void copy(t)}
             />
           )}
-          {section === 'today' && <TodayPage selected={selected} onPickBase={() => setSection('bases')} onNotify={toast} />}
+          {section === 'today' && <TodayPage selected={selected} onPickBase={() => setSection('bases')} onOpenSettings={() => setSection('help')} onNotify={toast} />}
           {section === 'reports' && (
             <ReportsPage platform={state.app.platform} selected={selected} onPickBase={() => setSection('bases')} onCopy={(t) => void copy(t)} onNotify={toast} />
           )}
@@ -191,6 +191,8 @@ export default function App() {
             <HelpPage
               app={state.app}
               update={state.update}
+              selected={selected}
+              onPickBase={() => setSection('bases')}
               onHelp={(a) => void help(a)}
               onCheckUpdate={() => void call('update.check')}
               onInstallUpdate={() => void call('update.install')}

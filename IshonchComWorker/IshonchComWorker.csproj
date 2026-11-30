@@ -13,6 +13,8 @@
     <AssemblyName>IshonchComWorker</AssemblyName>
     <RootNamespace>Ishonch.ComWorker</RootNamespace>
     <PlatformTarget Condition="'$(PlatformTarget)' == ''">x64</PlatformTarget>
+    <!-- x86 va x64 yig'ilishi uchun restore ikkala platforma uchun ham qilinadi (aks holda NETSDK1047: net48/win-x86 yo'q) -->
+    <RuntimeIdentifiers>win-x86;win-x64</RuntimeIdentifiers>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
