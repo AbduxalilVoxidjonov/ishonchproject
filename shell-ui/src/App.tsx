@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import { bridge, getState } from './lib/bridge';
-import { actions, sectionIds, setPlatform, type ActionDef, type SectionId } from './lib/actions';
+import { actions, releaseSections, sectionIds, setPlatform, type ActionDef, type SectionId } from './lib/actions';
 import type { BaseInfo, ColumnFilter, HelpAction, ShellState, UpdateStatus } from './lib/types';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
@@ -32,7 +32,7 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [section, setSectionRaw] = useState<SectionId>(() => {
     const saved = store.get('ishonch.section');
-    return isSection(saved) ? saved : 'today';
+    return isSection(saved) ? saved : 'bases';
   });
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<ColumnFilter | null>(null);
@@ -125,6 +125,12 @@ export default function App() {
     if (action === 'copyPhone') toast('Telefon raqami nusxalandi', 'success');
   }, [call, toast]);
 
+  // Reliz ko'rinishi: faqat bazalar, E-POS cheklari, sotilmaydigan kodlar va sozlamalar
+  const full = state?.app.full !== false;
+  useEffect(() => {
+    if (state && !full && !releaseSections.includes(section)) setSection('bases');
+  }, [state, full, section]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (loadError) {
     return (
       <div className="grid h-full place-items-center p-8 text-center">
@@ -144,11 +150,11 @@ export default function App() {
       <Sidebar
         section={section}
         onSection={setSection}
-        onTool={(a) => void run(a)}
         version={state.app.version}
         dark={dark}
         onToggleTheme={() => setDark((d) => !d)}
         updateAvailable={!!state.update.banner}
+        full={full}
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar
@@ -183,18 +189,20 @@ export default function App() {
           {section === 'unsellable' && <UnsellablePage onCopy={(t) => void copy(t)} onNotify={toast} />}
           {section === 'epos' && <EposReceiptsPage onCopy={(t) => void copy(t)} onNotify={toast} />}
           {/* Hamma firmalar tekshiruvi ham joyida qoladi — uzoq jarayon boshqa bo'limga o'tganda ham ko'rinib tursin */}
-          <div className={section === 'checks' ? 'h-full' : 'hidden'}><ChecksPage onNotify={toast} /></div>
+          {full && <div className={section === 'checks' ? 'h-full' : 'hidden'}><ChecksPage onNotify={toast} /></div>}
           {section === 'journal' && <JournalPage />}
           {/* AI sahifasi doim joyida (yashiriladi): boshqa bo'limga o'tib qaytganda suhbat saqlanadi */}
-          <div className={section === 'ai' ? 'h-full' : 'hidden'}>
-            <AiPage active={section === 'ai'} selected={selected} onOpenSettings={() => setSection('help')} />
-          </div>
+          {full && (
+            <div className={section === 'ai' ? 'h-full' : 'hidden'}>
+              <AiPage active={section === 'ai'} selected={selected} onOpenSettings={() => setSection('help')} />
+            </div>
+          )}
           {section === 'help' && (
             <HelpPage
               app={state.app}
               update={state.update}
+              bases={state.bases}
               selected={selected}
-              onPickBase={() => setSection('bases')}
               onHelp={(a) => void help(a)}
               onCheckUpdate={() => void call('update.check')}
               onInstallUpdate={() => void call('update.install')}

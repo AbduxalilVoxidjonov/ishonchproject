@@ -11,7 +11,7 @@ const inputCls =
   'dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:[color-scheme:dark] dark:focus:ring-brand-500/20';
 
 const fmtTime = (t: string) => `${formatDate(t.slice(0, 10))} ${t.slice(11, 19)}`;
-const maskCode = (c: string) => (c.length <= 14 ? c : `${c.slice(0, 8)}…${c.slice(-6)}`);
+const showCode = (c: string) => c.replace(/[\u0000-\u001f]/g, '␝'); // GS ajratuvchi ko'rinadigan belgi bilan
 const tsvNum = (n: number) => n.toFixed(2).replace('.', ',');
 
 function Pill({ tone, children }: { tone: 'ok' | 'warn' | 'bad'; children: ReactNode }) {
@@ -132,13 +132,13 @@ export function EposReceiptsPage({ onCopy, onNotify }: { onCopy: (text: string) 
   ];
 
   const itemColumns: SheetColumn<EposItem & { i: number }>[] = [
-    { key: 'name', title: 'Tovar nomi', width: 260, cell: (x) => x.name },
-    { key: 'mxik', title: 'MXIK (IKPU)', width: 150, cell: (x) => x.classCode },
-    { key: 'qty', title: 'Miqdor', width: 70, numeric: true, cell: (x) => x.qty.toLocaleString('ru-RU', { maximumFractionDigits: 3 }) },
-    { key: 'sum', title: 'Summa, so\'m', width: 120, numeric: true, cell: (x) => formatMoney(x.sum), total: current ? formatMoney(current.total) : undefined },
-    { key: 'vp', title: 'QQS %', width: 60, numeric: true, cell: (x) => `${x.vatPercent}%` },
-    { key: 'vat', title: 'QQS, so\'m', width: 110, numeric: true, cell: (x) => formatMoney(x.vat), total: current ? formatMoney(current.items.reduce((s, x) => s + x.vat, 0)) : undefined },
-    { key: 'label', title: 'Markirovka kodi', cell: (x) => <span title={x.label} className="font-mono text-xs">{maskCode(x.label)}</span> },
+    { key: 'name', title: 'Tovar nomi', cell: (x) => x.name },
+    { key: 'mxik', title: 'MXIK (IKPU)', width: 175, cell: (x) => x.classCode },
+    { key: 'qty', title: 'Miqdor', width: 85, numeric: true, cell: (x) => x.qty.toLocaleString('ru-RU', { maximumFractionDigits: 3 }) },
+    { key: 'sum', title: 'Summa, so\'m', width: 150, numeric: true, cell: (x) => formatMoney(x.sum), total: current ? formatMoney(current.total) : undefined },
+    { key: 'vp', title: 'QQS %', width: 75, numeric: true, cell: (x) => `${x.vatPercent}%` },
+    { key: 'vat', title: 'QQS, so\'m', width: 140, numeric: true, cell: (x) => formatMoney(x.vat), total: current ? formatMoney(current.items.reduce((s, x) => s + x.vat, 0)) : undefined },
+    { key: 'label', title: 'Markirovka kodi', width: 340, cell: (x) => <span className="block break-all font-mono text-xs leading-snug">{showCode(x.label)}</span> },
   ];
 
   const copyTable = () => {
@@ -220,7 +220,7 @@ export function EposReceiptsPage({ onCopy, onNotify }: { onCopy: (text: string) 
       {current && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4 backdrop-blur-sm" onMouseDown={() => setSelected(null)}>
           <div role="dialog" aria-modal="true" aria-label={`Chek № ${current.receiptSeq}`} onMouseDown={(e) => e.stopPropagation()}
-            className="flex max-h-[90vh] w-[min(1200px,96vw)] flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+            className="flex select-text max-h-[94vh] w-[min(1600px,98vw)] flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
             <div className="flex items-start gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
               <div className="min-w-0 flex-1">
                 <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
@@ -249,7 +249,7 @@ export function EposReceiptsPage({ onCopy, onNotify }: { onCopy: (text: string) 
               {current.legacy ? (
                 <p className="text-sm text-slate-500">Bu eski yozuv: chek tovarlari saqlanmagan (jami {formatMoney(current.total)} so'm). «Communicator'dan yuklash» ni bosing — tovarlari to'ldiriladi.</p>
               ) : (
-                <SheetTable className="max-h-[60vh]" size="lg" rows={current.items.map((x, i) => ({ ...x, i }))} columns={itemColumns}
+                <SheetTable className="max-h-[66vh]" size="lg" fit rows={current.items.map((x, i) => ({ ...x, i }))} columns={itemColumns}
                   rowKey={(x) => String(x.i)} empty="Tovarlar yo'q" />
               )}
             </div>

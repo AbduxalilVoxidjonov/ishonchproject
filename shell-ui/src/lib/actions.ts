@@ -10,6 +10,9 @@ export type SectionId = 'bases' | 'today' | 'reports' | 'checks' | 'ai' | 'unsel
 
 export const sectionIds: SectionId[] = ['bases', 'today', 'reports', 'checks', 'ai', 'unsellable', 'epos', 'journal', 'help'];
 
+/** Reliz ko'rinishida qoladigan bo'limlar (qolganlari faqat sinov nusxasida). */
+export const releaseSections: SectionId[] = ['bases', 'epos', 'unsellable', 'help'];
+
 /** O'ng paneldagi guruh (tanlangan baza bilan ishlaydigan amallar). */
 export type GroupId = 'main' | 'sales' | 'accounting';
 

@@ -565,6 +565,12 @@ Console.WriteLine("1C oynasini moslash");
     Check(f2.Width == 1360 && f2.Scale < f1.Scale, "qotirilgan: foydalanuvchi masshtabi o'zgarsa ham 1C kengligi o'zgarmaydi");
     var f3 = IshonchDesktop.Unmarked.OneCRoom.PlanFixed(1700, 900)!.Value;
     Check(f3.Scale == 1.0 && f3.Width == 1700, "qotirilgan: keng oyna kattalashtirilmaydi");
+    // Juda tor joy (katta masshtab + yon panel): sahifa joydan keng chizilmaydi — 1C ning o'ng qismi panel ostida qolmaydi
+    foreach (var (w, h) in new[] { (420.0, 700.0), (300.0, 900.0), (500.0, 250.0) })
+    {
+        var f = IshonchDesktop.Unmarked.OneCRoom.PlanFixed(w, h)!.Value;
+        Check(f.Width * f.Scale <= w + 0.5 && f.Height * f.Scale <= h + 0.5, $"qotirilgan: tor joy ({w}×{h}) — sahifa panel ostiga o'tmaydi");
+    }
 }
 // ---- Tovar turi: markirovkali / markirovkasiz ----
 Console.WriteLine("Tovar turi (markirovkali / markirovkasiz)");

@@ -147,6 +147,25 @@ public sealed class UzposClient : IDisposable
         return string.Join(", ", new[] { terminal is null ? null : "Terminal " + terminal, factory is null ? null : "FactoryID " + factory }.Where(s => s is not null));
     }
 
+    /// <summary>
+    /// Fiskal modul hozir kompyuterga ulanganmi (faqat o'qish — Communicator `getInfo`). `getStatus` modul chiqarib olingan
+    /// bo'lsa ham javob beradi, shuning uchun ulanganlikni faqat shu bildiradi. Ulanmagan bo'lsa UzposException
+    /// (Definite, xabari: «Фискальный модуль не подключен…»); ulangan bo'lsa — modul raqami (topilmasa "").
+    /// </summary>
+    public async Task<string> GetConnectedModuleAsync()
+    {
+        var r = await CallAsync("getInfo");
+        return Describe(r) ?? "";
+    }
+
+    /// <summary>Communicator xabaridan o'qiladigan qism: «EN: … Ru: …» bo'lsa ruschasi.</summary>
+    public static string ShortMessage(string message)
+    {
+        var i = message.IndexOf("Ru:", StringComparison.OrdinalIgnoreCase);
+        var text = i >= 0 ? message[(i + 3)..] : message.Replace("EN:", "");
+        return text.Replace('\n', ' ').Trim();
+    }
+
     /// <summary>Fiskal modul holati; ishlamasa UzposException (masalan FISCAL_DRIVER_IS_NOT_WORKING).</summary>
     public async Task<string> GetStatusAsync()
     {

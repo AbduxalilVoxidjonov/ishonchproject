@@ -37,7 +37,7 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
         TimeSpan? timeout = null, Action<ComCandidate>? onConnected = null, Func<int>? freeLicenses = null)
     {
         this.freeLicenses = freeLicenses;
-        this.candidates = candidates.Count > 0 ? candidates : throw new ComNotAvailableException("1C platformasi topilmadi (comcntr.dll yo'q). COM ishlamaydi — OData ishlatiladi.");
+        this.candidates = candidates.Count > 0 ? candidates : throw new ComNotAvailableException("1C platformasi topilmadi (comcntr.dll yo'q) — COM ishlamaydi. «1C oynasi» usulini tanlang yoki shu kompyuterga 1C platformasini to'liq o'rnating.");
         this.startInfo = startInfo;
         this.connection = connection;
         this.timeout = timeout ?? TimeSpan.FromMinutes(3);

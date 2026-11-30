@@ -1071,6 +1071,11 @@
   }
 
   /** Remembers a skipped marking code: the product, its inventory rows and the code's place in the Подбор list. */
+  /** soliq.uz «Bunday markirovka mavjud emas» / «не существует» deb aniq javob berdimi (kod umuman yo'q). */
+  function isMissingCodeReason(reason) {
+    return /mavjud\s+emas|не\s+существует/i.test(String(reason || ''));
+  }
+
   function noteBadCode(item, code, position, reason) {
     if (!Array.isArray(state.badCodes)) state.badCodes = [];
     const known = state.badCodes.find((b) => b.code === code);
@@ -1473,7 +1478,9 @@
       }
       // soliq.uz ketma-ket ko'p kodni tekshira olmasa — seans tugagan (yoki sayt ishlamayapti): kodlar tashlab ketilmaydi,
       // ish pauza qilinadi va qayta kirish so'raladi (aks holda chek sotsa bo'ladigan kodlarsiz cho'zilib ketardi)
-      soliqUnknownInRow = checked.verdict === 'unknown' ? soliqUnknownInRow + 1 : 0;
+      // «Bunday markirovka mavjud emas» — soliq.uz ning aniq javobi (seans xatosi emas): kod sotib bo'lmaydigan hisoblanadi
+      const missing = checked.verdict === 'unknown' && !checked.notLoggedIn && isMissingCodeReason(checked.reason);
+      soliqUnknownInRow = checked.verdict === 'unknown' && !missing ? soliqUnknownInRow + 1 : 0;
       // Bir tovar uchun bir marta: qayta kirilgach ham shu tovar kodlari topilmasa — ular haqiqatan topilmaydi, tashlab ketiladi
       if (soliqUnknownInRow >= SOLIQ_UNKNOWN_LIMIT && !soliqPausedFor.has(norm(item.name))) {
         soliqUnknownInRow = 0;
@@ -1490,11 +1497,13 @@
             : checked.stirMatch === false
             ? `boshqa STIR da (${checked.lastStir || '?'}${checked.operation ? `, ${checked.operation}` : ''})`
             : `sotilgan${checked.operation ? ` (${checked.operation})` : ''}`
+          : missing ? `mavjud emas (${checked.reason})`
           : `tekshirilmadi${checked.reason ? ` (${checked.reason})` : ''}`;
         noteBadCode(item, code, position, reason);
-        // Sotilgan kod keyingi cheklarda ham olinmaydi — qayta so'ralmasligi uchun bazaga yoziladi. «Topilmadi» doimiy emas:
-        // soliq.uz API si kirilgan firma kabineti orqali ishlaydi va boshqa firma bilan kirilganda kodni ko'rmasligi mumkin
-        const permanent = sold;
+        // Sotilgan va «mavjud emas» kodlar keyingi cheklarda ham olinmaydi — qayta so'ralmasligi uchun bazaga yoziladi (va
+        // «Sotib bo'lmaydigan markirovkalar» ro'yxatiga tushadi). «Topilmadi» doimiy emas: soliq.uz API si kirilgan firma
+        // kabineti orqali ishlaydi va boshqa firma bilan kirilganda kodni ko'rmasligi mumkin
+        const permanent = sold || missing;
         if (permanent) rememberBadDb(item, code, reason, checked);
         log(`↷ ${item.name}: ${position}-kod ${reason}, tashlandi${permanent ? ' (xato bazasiga yozildi)' : ''}.`, permanent ? 'info' : 'warn');
         await cdp({ type: 'key', key: 'ArrowDown' });
@@ -2507,6 +2516,10 @@
       .head .hstat { font-size: 11px; opacity: .85; text-align: right; margin-left: 8px; }
       .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
       .card .st { display: flex; align-items: center; gap: 8px; font-weight: 700; color: #1e1b4b; font-size: 13px; }
+      .card .st.toggle { cursor: pointer; user-select: none; }
+      .card .st .sum { font-weight: 400; color: #64748b; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+      .card .st .caret { color: #94a3b8; font-weight: 400; }
+      .card.closed > :not(.st) { display: none !important; }
       .card .st .n { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: #4f46e5; color: #fff; font-size: 11px; flex: 0 0 auto; }
       details.fold { gap: 0; }
       details.fold > summary { cursor: pointer; list-style: none; }
@@ -2518,21 +2531,23 @@
     <div class="panel">
       <div class="head"><b>Markirovkali chek <small>v${VERSION}</small></b><span class="hstat" data-el="source">Ma’lumot olinmagan</span></div>
       <div class="body">
-        <section class="card">
-          <div class="st"><span class="n">1</span>Sozlamalar</div>
+        <!-- ① Sozlamalar (kam o'zgaradi): sarlavha bosilsa yig'iladi — yig'ilganda bir qatorda qisqa xulosa -->
+        <section class="card" data-el="setCard">
+          <div class="st toggle" data-el="setHead" title="Bosing — yig‘ish / yoyish"><span class="n">1</span>Sozlamalar <span class="caret" data-el="setCaret">▾</span><span class="sum" data-el="setSum"></span></div>
           <div class="auto-slot" id="ishAutoSettingsSlot"></div>
-          <div class="row">
-            <label class="field"><span>Maqsad summa, UZS</span><input class="inp" data-el="target" type="text" inputmode="decimal" placeholder="umumiy summa"></label>
-            <label class="field" title="Yozilsa — har bir tovardan ko‘pi bilan shuncha dona olinadi (qoldiq kam bo‘lsa boricha). Bo‘sh qoldirilsa cheklov yo‘q: summaga qarab qoldiqqacha olinadi."><span>Bir tovardan, dona</span><input class="inp" data-el="perItem" type="text" inputmode="numeric" placeholder="cheklovsiz"></label>
-          </div>
           <div class="row">
             <label class="field" title="100 — boshidan 100 qator; 4-20 — 4-qatordan 20-qatorgacha (17 qator); bo‘sh — hammasi"><span>Inventarizatsiyadan qatorlar</span><input class="inp" data-el="captureLimit" type="text" inputmode="text" placeholder="hammasi (yoki 100, 4-20)"></label>
             <label class="field" title="Kod faqat oxirgi operatsiyasi ulgurji va oxirgi olgan STIR shu bo‘lsa olinadi. Bo‘sh qoldirilsa faqat operatsiya turi tekshiriladi."><span>Bizning STIR</span><input class="inp" data-el="stir" type="text" inputmode="numeric" placeholder="masalan 123456789"></label>
           </div>
         </section>
 
+        <!-- ② Cheklar: summa, nechta chek, bir tovardan; tugmalar va joriy holat -->
         <section class="card">
-          <div class="st"><span class="n">2</span>Ishga tushirish</div>
+          <div class="st"><span class="n">2</span>Cheklar</div>
+          <div class="row">
+            <label class="field"><span>Umumiy summa, so‘m</span><input class="inp" data-el="target" type="text" inputmode="decimal" placeholder="umumiy summa"></label>
+            <label class="field" title="Yozilsa — har bir tovardan ko‘pi bilan shuncha dona olinadi (qoldiq kam bo‘lsa boricha). Bo‘sh qoldirilsa cheklov yo‘q: summaga qarab qoldiqqacha olinadi."><span>Bir tovardan, dona</span><input class="inp" data-el="perItem" type="text" inputmode="numeric" placeholder="cheklovsiz"></label>
+          </div>
           <div class="auto-slot" id="ishAutoActionsSlot"></div>
           <div class="clock" data-el="clock" hidden></div>
           <div data-el="receiptSummary"></div>
@@ -2554,7 +2569,7 @@
 
         <div class="badbox" data-el="badBox" hidden><details open><summary data-el="badTitle">Xato markirovkalar</summary><div class="bad" data-el="bad"></div><div class="row"><button class="b small" data-a="clearBadDb" title="Doimiy xato markirovkalar bazasini bo‘shatadi: kodlar qayta soliq.uz da tekshiriladi">Xato bazasini tozalash</button></div></details></div>
 
-        <details class="card fold check">
+        <details class="card fold check"${IS_DESKTOP ? ' hidden' : ''}>
           <summary class="st"><span class="n">✓</span>Markirovkani tekshirish</summary>
           <div class="sub">
             <div class="row"><input class="inp" data-el="checkCode" data-enter="checkCode" type="text" placeholder="Kodni kiriting yoki skanerlang (bir nechtasini bo‘shliq bilan)"><button class="b small" data-a="checkCode">Tekshirish</button></div>
@@ -2562,8 +2577,8 @@
           </div>
         </details>
 
-        <details class="card fold" data-el="details">
-          <summary class="st"><span class="n">i</span>Tafsilotlar va jurnal</summary>
+        <details class="card fold" data-el="details"${IS_DESKTOP ? ' open' : ''}>
+          <summary class="st"><span class="n">i</span>Jurnal va tafsilotlar</summary>
           <div class="sub">
             <div class="muted" data-el="rules">Faqat markirovkali • har bir tovardan ko‘pi bilan 2 dona (qoldiq kam bo‘lsa boricha) • turlar soni cheklanmagan</div>
             <div class="muted" data-el="fullSource"></div>
@@ -2578,6 +2593,23 @@
   const PANEL_HTML = root.innerHTML;
 
   const el = (name) => root.querySelector(`[data-el="${name}"]`);
+
+  // ① Sozlamalar kartasi yig'iladi/yoyiladi; yig'ilganda xulosa: sklad · inventarizatsiya sanasi · STIR (dasturdagi maydonlar ham)
+  function settingsSummary() {
+    const card = el('setCard');
+    if (!card) return;
+    const closed = card.classList.contains('closed');
+    el('setCaret').textContent = closed ? '▸' : '▾';
+    const v = (sel) => (card.querySelector(sel)?.value || '').trim();
+    const inv = v('[data-x="inv"]').replace('T', ' ').slice(0, 16);
+    el('setSum').textContent = closed ? [v('[data-x="wh"]'), inv, v('[data-el="stir"]') && 'STIR ' + v('[data-el="stir"]')].filter(Boolean).join(' · ') : '';
+  }
+  function setSettingsOpen(open) {
+    el('setCard')?.classList.toggle('closed', !open);
+    settingsSummary();
+  }
+  el('setHead')?.addEventListener('click', () => setSettingsOpen(el('setCard').classList.contains('closed')));
+  globalThis.__ishSettingsOpen = setSettingsOpen;
   const btn = (a) => root.querySelector(`[data-a="${a}"]`);
   let liveText = '';
 

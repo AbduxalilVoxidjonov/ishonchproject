@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using IshonchDesktop.Models;
 
 namespace IshonchDesktop.Epos;
@@ -20,6 +20,42 @@ public sealed class SaleLine
 
     /// <summary>Har bir kodning my.soliq.uz dagi MXIK i (kod → 17 xonali; noma'lumi yo'q).</summary>
     public Dictionary<string, string> CodeMxik { get; } = new();
+
+    /// <summary>
+    /// Shu qatorning o'zgartirilgan nusxasi (sotish oynasida 1C dagidek tahrir): yangi miqdor va kodlar, summalar miqdorga
+    /// mutanosib kamayadi (1C dagi «Всего», QQS va QQS siz summa). IKPU, qadoq, QQS stavkasi va kodlarning MXIK lari saqlanadi.
+    /// </summary>
+    public SaleLine With(decimal quantity, IReadOnlyList<string> codes)
+    {
+        var k = Source.Quantity > 0 ? quantity / Source.Quantity : 0m;
+        decimal? Scale(decimal? v) => v is { } x ? Math.Round(x * k, 2, MidpointRounding.AwayFromZero) : null;
+        var src = Source with
+        {
+            Quantity = quantity, Codes = codes,
+            LineTotal = Scale(Source.LineTotal), NetSum = Scale(Source.NetSum), VatSum = Scale(Source.VatSum),
+        };
+        var copy = new SaleLine { Source = src, ClassCode = ClassCode, PackageCode = PackageCode, Barcode = Barcode, VatPercent = VatPercent };
+        foreach (var (code, mxik) in CodeMxik) if (codes.Contains(code)) copy.CodeMxik[code] = mxik;
+        return copy;
+    }
+
+    /// <summary>
+    /// Bitta markirovka kodini olib tashlaydi. Bir dona — bir kod: kod qolmagan dona ham chiqadi (miqdor qolgan kodlar sonidan
+    /// oshmaydi); qatorda zaxira kod bo'lsa — miqdor o'zgarmaydi, o'rniga keyingi kod sotiladi.
+    /// </summary>
+    public SaleLine WithoutCode(string code)
+    {
+        var codes = Source.Codes.Where(c => c != code).ToList();
+        return codes.Count == Source.Codes.Count ? this : With(Math.Min(Source.Quantity, codes.Count), codes);
+    }
+
+    /// <summary>Miqdorni kamaytiradi; markirovkali qatorda oxirgi ortiqcha kodlar olib tashlanadi (qolgan dona = qolgan kod).</summary>
+    public SaleLine WithQuantity(decimal quantity)
+    {
+        quantity = Math.Clamp(quantity, 0, Source.Quantity);
+        var codes = IsMarked ? Source.Codes.Take((int)Math.Ceiling(quantity)).ToList() : (IReadOnlyList<string>)Source.Codes;
+        return With(quantity, codes);
+    }
 
     /// <summary>MXIK i qatorning IKPU sidan farq qiladigan kodlar: bunday kod shu qator bilan sotilmaydi.</summary>
     public IEnumerable<string> WrongIkpuCodes() =>

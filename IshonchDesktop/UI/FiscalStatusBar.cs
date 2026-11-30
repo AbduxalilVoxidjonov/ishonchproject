@@ -64,10 +64,19 @@ public sealed class FiscalStatusBar : StatusStrip
                     return;
                 }
             }
-            if (module is null || modulePort != client.FiscalPort)
+            // Modul haqiqatan ulanganmi — har safar so'raladi (getStatus modul chiqarib olingan bo'lsa ham javob beradi,
+            // eslab qolingan raqam esa eskirib qoladi)
+            try
             {
-                module = await client.GetModuleNameAsync();
-                modulePort = client.FiscalPort;
+                var name = await client.GetConnectedModuleAsync();
+                if (name.Length > 0) { module = name; modulePort = client.FiscalPort; }
+                else if (module is null || modulePort != client.FiscalPort) { module = await client.GetModuleNameAsync(); modulePort = client.FiscalPort; }
+            }
+            catch (UzposException e) when (e.Definite)
+            {
+                Show(Bad, "Fiskal modul: ULANMAGAN — " + UzposClient.ShortMessage(e.Message));
+                module = null;
+                return;
             }
             Show(Ok, $"Fiskal modul: AKTIV — port {client.FiscalPort}" + (module is null ? " (raqami aniqlanmadi)" : $" — {module}"));
         }

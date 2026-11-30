@@ -133,6 +133,21 @@ Check(new SaleLine { Source = receiptLine, ClassCode = "12345678901234567", Pack
 Check(new SaleLine { Source = receiptLine, ClassCode = "12345678901234567", PackageCode = "1501", VatPercent = 15 }.Problem()?.Contains("QQS 15%") == true, "QQS 15% — sotilmaydi");
 Check(marked.Problem() is null && marked.VatPercent == 12, "QQS 12% — tayyor");
 
+Console.WriteLine("Sotish oynasida tahrir (1C dagidek):");
+var five = new ReceiptLine("Kondits", 5, 112m, new[] { "c1", "c2", "c3", "c4", "c5" }, LineTotal: 560m, NetSum: 500m, VatSum: 60m);
+var fiveLine = new SaleLine { Source = five, ClassCode = "12345678901234567", PackageCode = "1501" };
+fiveLine.CodeMxik["c2"] = "12345678901234567";
+var noC3 = fiveLine.WithoutCode("c3");
+Check(noC3.Source.Quantity == 4 && noC3.Source.Codes.SequenceEqual(new[] { "c1", "c2", "c4", "c5" }), "kod o'chirilsa dona ham bittaga kamayadi");
+Check(noC3.Source.LineTotal == 448m && noC3.Source.NetSum == 400m && noC3.Source.VatSum == 48m, "summalar miqdorga mutanosib kamayadi");
+Check(noC3.ClassCode == fiveLine.ClassCode && noC3.PackageCode == "1501" && noC3.CodeMxik["c2"] == "12345678901234567", "IKPU, qadoq va MXIK saqlanadi");
+Check(fiveLine.WithoutCode("yo'q") == fiveLine, "chekda yo'q kod — o'zgarmaydi");
+var spare = new SaleLine { Source = five with { Quantity = 3, LineTotal = 336m, NetSum = null, VatSum = null } };
+Check(spare.WithoutCode("c1").Source.Quantity == 3 && spare.WithoutCode("c1").Source.Codes.Count == 4, "zaxira kod bo'lsa miqdor o'zgarmaydi");
+var two = fiveLine.WithQuantity(2);
+Check(two.Source.Quantity == 2 && two.Source.Codes.SequenceEqual(new[] { "c1", "c2" }) && two.Source.LineTotal == 224m, "miqdor kamaysa ortiqcha kodlar va summa ham kamayadi");
+Check(fiveLine.WithQuantity(9).Source.Quantity == 5, "miqdor oshirilmaydi");
+
 Console.WriteLine("Qaytarish (refund) so'rovi:");
 respond = _ => new { error = false, info = new { terminalId = "UZ000000000001", receiptSeq = "43", fiscalSign = "999", dateTime = "2026-10-28 17:00:00", qrCodeURL = "" } };
 var original = new SaleResult("UZ000000000001", "42", "123456789012", "2026-10-28 16:00:00", "");

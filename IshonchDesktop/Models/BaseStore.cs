@@ -77,6 +77,10 @@ public sealed class Settings
 
     public int? LastBaseId { get; set; }
 
+    /// <summary>Panellar (markirovka, markirovkasiz, dovernis…) 1C yoniga biriktiriladi. Odatda (false) — 1C ustida suzib
+    /// yuradigan alohida oynada ochiladi.</summary>
+    public bool DockedPanels { get; set; }
+
     /// <summary>Tepaga qadalgan bazalar (BaseEntry.ProfileKey), qadalgan tartibda.</summary>
     public List<string> PinnedBases { get; set; } = new();
 

@@ -31,6 +31,13 @@ public static class AppInfo
             ? dir.Name : null;
     }
 
+    /// <summary>
+    /// To'liq ko'rinish (hisobotlar, hamma firmalar, AI, tarix, kundalik nazorat va to'liq sozlamalar): faqat sinov nusxalarida
+    /// (pubN). Relizda — soddalashtirilgan ko'rinish: bazalar (o'ng tomondagi amallar bilan), E-POS cheklari, sotilmaydigan kodlar.
+    /// Sinov nusxasini reliz ko'rinishida ko'rish uchun uning papkasiga «lite.flag» fayli qo'yiladi.
+    /// </summary>
+    public static bool FullUi { get; } = BuildTag is not null && !File.Exists(Path.Combine(AppContext.BaseDirectory, "lite.flag"));
+
     /// <summary>Oyna sarlavhasi: «Ishonch-Abduxalil», sinov nusxasida — «Ishonch-Abduxalil · pub60».</summary>
     public static string WindowTitle => BuildTag is { } tag ? $"{DisplayName} · {tag}" : DisplayName;
 

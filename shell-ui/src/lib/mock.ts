@@ -49,6 +49,7 @@ export function createMock(): Bridge {
       supportTelegram: 'ishonchabduxalil',
       dataFolder: 'C:\\Users\\buxgalter\\AppData\\Roaming\\Ishonch',
       platform: (new URLSearchParams(location.search).get('platform') === 'mac' ? 'mac' : 'windows') as 'windows' | 'mac',
+      full: new URLSearchParams(location.search).get('lite') === null, // ?lite — reliz ko'rinishi
     },
     bases: sampleBases(),
     selectedId: 1,
