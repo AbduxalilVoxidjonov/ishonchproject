@@ -24,6 +24,14 @@ public sealed record SaleResult(string TerminalId, string ReceiptSeq, string Fis
 
 public sealed record MarkingCheck(bool IsValid, bool AlreadySold);
 
+/// <summary>Communicator bazasidagi chek (ro'yxatdan): summalar tiyinda, Type — "sale" yoki qaytarish.</summary>
+public sealed record ChequeSummary(string Id, string TerminalId, string ReceiptSeq, long TotalTiyin, long CashTiyin, long CardTiyin,
+    string Type, string? ChequeFrom, string DateTime);
+
+/// <summary>Communicator bazasidagi to'liq chek (tovarlari bilan).</summary>
+public sealed record CommunicatorCheque(string Id, string TerminalId, string ReceiptSeq, string FiscalSign, string QrUrl, string DateTime,
+    string Type, string? ChequeFrom, string ExternalId, long CashTiyin, long CardTiyin, List<EposItem> Items);
+
 /// <summary>
 /// E-POS Communicator (UzPOS protokoli): POST http://localhost:8347/uzpos, tanasi {token, method, port, ...}.
 /// Communicator o'zi fiskal modulga (FiscalDriveService / FiscalDriveAPI, port 3448/3449) murojaat qiladi,
@@ -264,6 +272,61 @@ public sealed class UzposClient : IDisposable
         return new SaleResult(Str(info, "terminalId"), Str(info, "receiptSeq"), Str(info, "fiscalSign"),
             Str(info, "dateTime"), Str(info, "qrCodeURL"));
     }
+
+    // ---- Communicator bazasidagi cheklar (faqat o'qish) ------------------------------------------
+
+    /// <summary>
+    /// Communicator orqali o'tgan barcha cheklar (1C integratsiyasi, Communicator oynasi va Ishonch — hammasi): «retrieveCheques»,
+    /// sahifalab (params.page, params.limit). Faqat o'qiydi.
+    /// </summary>
+    public async Task<List<ChequeSummary>> ListChequesAsync(int pageSize = 100)
+    {
+        var all = new List<ChequeSummary>();
+        for (var page = 1; page <= 500; page++)
+        {
+            var r = await CallAsync("retrieveCheques", new { @params = new { page, limit = pageSize } });
+            if (!r.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array) break;
+            foreach (var c in data.EnumerateArray())
+                all.Add(new ChequeSummary(Str(c, "id"), Str(c, "terminal_id"), Raw(c, "receipt_seq"), Tiyin(c, "total"), Tiyin(c, "cash"), Tiyin(c, "card"),
+                    Str(c, "type"), Str(c, "cheque_from") is { Length: > 0 } from ? from : null, Str(c, "date_time")));
+            if (!r.TryGetProperty("next", out var next) || next.ValueKind != JsonValueKind.Number || data.GetArrayLength() == 0) break;
+        }
+        return all;
+    }
+
+    /// <summary>Bitta chek tovarlari bilan: «retrieveOneCheque» (params.id). Faqat o'qiydi.</summary>
+    public async Task<CommunicatorCheque> GetChequeAsync(string id)
+    {
+        var r = await CallAsync("retrieveOneCheque", new { @params = new { id } });
+        var c = r.TryGetProperty("data", out var d) && d.TryGetProperty("cheque", out var ch) ? ch : throw new UzposException("Chek ma'lumoti kelmadi.");
+        var items = new List<EposItem>();
+        if (c.TryGetProperty("products", out var ps) && ps.ValueKind == JsonValueKind.Array)
+            foreach (var p in ps.EnumerateArray())
+            {
+                var qty = Dec(p, "quantity");
+                items.Add(new EposItem(Str(p, "title"), Str(p, "SPIC"), Str(p, "packageCode"), Tiyin(p, "price"),
+                    (long)Math.Round((qty == 0 ? 1 : qty) * SaleBuilder.PieceAmount, MidpointRounding.AwayFromZero), Tiyin(p, "VATAmount"),
+                    (int)Dec(p, "vatPercent"), Str(p, "markCode") is { Length: > 0 } m ? m : null, Str(p, "barcode") is { Length: > 0 } b ? b : null));
+            }
+        return new CommunicatorCheque(Str(c, "id"), Str(c, "terminal_id"), Raw(c, "receipt_seq"), Str(c, "fiscal_sign"), Str(c, "qr_code_url"),
+            Str(c, "date_time"), Str(c, "type"), Str(c, "cheque_from") is { Length: > 0 } from ? from : null, Str(c, "external_id"),
+            Tiyin(c, "cash"), Tiyin(c, "card"), items);
+    }
+
+    /// <summary>Son yoki matn («10282126400.0») — tiyinda.</summary>
+    static long Tiyin(JsonElement e, string name) => (long)Math.Round(Dec(e, name), MidpointRounding.AwayFromZero);
+
+    static decimal Dec(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v)
+            ? v.ValueKind == JsonValueKind.Number ? v.GetDecimal()
+            : v.ValueKind == JsonValueKind.String && decimal.TryParse(v.GetString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var x) ? x : 0
+            : 0;
+
+    /// <summary>Qiymat matn ko'rinishida (son bo'lsa ham).</summary>
+    static string Raw(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v)
+            ? v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : v.ValueKind == JsonValueKind.Number ? v.GetRawText() : ""
+            : "";
 
     // ---- ichki ----------------------------------------------------------------------------
 

@@ -63,14 +63,14 @@ export function createMock(): Bridge {
   const eposReceipts: import('./types').EposReceipt[] = [
     { id: 's3', kind: 'sale', time: '2026-11-30 10:42:11', firm: "Farg'Ona Ishonch Savdo", inn: '307829679', db: 'baza9', module: 'UZ210317300511', terminalId: 'UZ210317300511',
       receiptSeq: '1187', fiscalSign: '402118765530', fiscalTime: '20261130104211', qrUrl: 'https://ofd.soliq.uz/check?t=UZ210317300511&r=1187&c=20261130104211&s=402118765530',
-      total: 2_450_000, cash: 0, card: 2_450_000, refundOf: null, refundedBy: null, legacy: false,
+      total: 2_450_000, cash: 0, card: 2_450_000, refundOf: null, refundedBy: null, legacy: false, source: 'ishonch', externalId: '',
       items: [eposItem('Кондиционер ARTEL ART-12HM', '08415100001000000', 1_850_000, '0104780069000012215AbCdEfGhIjKlM93abcd'),
         eposItem('Кулер для воды PREMIER WDBK53', '08418690001000000', 600_000, '0104780069000029215NoPqRsTuVwXyZ93efgh')] },
     { id: 's2', kind: 'sale', time: '2026-11-29 16:05:40', firm: 'Excellent Service Trade', inn: '308059584', db: 'baza14', module: 'UZ210317300544', terminalId: 'UZ210317300544',
-      receiptSeq: '342', fiscalSign: '502299871204', fiscalTime: '20261129160540', qrUrl: '', total: 920_000, cash: 0, card: 920_000, refundOf: null, refundedBy: null, legacy: false,
+      receiptSeq: '342', fiscalSign: '502299871204', fiscalTime: '20261129160540', qrUrl: '', total: 920_000, cash: 0, card: 920_000, refundOf: null, refundedBy: null, legacy: false, source: 'ishonch', externalId: '',
       items: [eposItem('Микроволновая печь PREMIER PRM-20MW', '08516500001000000', 920_000, '0104780069000036215QwErTyUiOpAsD93ijkl')] },
     { id: 'L1', kind: 'sale', time: '2026-11-20 12:00:03', firm: '', inn: '', db: 'baza30', module: '', terminalId: '', receiptSeq: '77', fiscalSign: '301122334455',
-      fiscalTime: '', qrUrl: '', total: 150_000, cash: 0, card: 150_000, refundOf: null, refundedBy: null, legacy: true, items: [] },
+      fiscalTime: '', qrUrl: '', total: 150_000, cash: 0, card: 150_000, refundOf: null, refundedBy: null, legacy: true, source: 'ishonch', externalId: '', items: [] },
   ];
   const unsellable = [
     ...Array.from({ length: 5 }, (_, i) => ({ code: `0104780001234${i}21Abc${i}`, firm: 'Green Market', inn: '301023857', db: 'baza04', warehouse: 'Asosiy sklad', name: 'Pivo Sarbast 0.5', product: 'Пиво Sarbast 0,5 л', reason: reasons[i % 3], time: `2026-10-0${i + 1} 1${i}:30` })),
@@ -255,6 +255,14 @@ export function createMock(): Bridge {
       return { path: `C:\\Users\\buxgalter\\Documents\\Ishonch\\Akt sverka\\Akt sverka ${a.party}.${a.format}`, name: `Akt sverka ${a.party}.${a.format}`, sentToTelegram: !!a.telegram };
     },
     'epos.receipts': () => eposReceipts.map((r) => ({ ...r })),
+    'epos.import': () => {
+      eposReceipts.unshift({ id: 'c' + (eposReceipts.length + 1), kind: 'sale', time: '2026-11-26 21:22:45', firm: 'Purchase Dream (Jalaquduq)', inn: '307829679', db: 'baza80',
+        module: 'YZ231006012930', terminalId: 'YZ231006012930', receiptSeq: '1172', fiscalSign: '851325347854', fiscalTime: '20261126212245', qrUrl: '',
+        total: 102_821_264, cash: 0, card: 102_821_264, refundOf: null, refundedBy: null, legacy: false, source: 'communicator', externalId: '1C-1C BR00-000000000853 26.11.2026',
+        items: [eposItem('Стиральная машина AVALON AVL-WM 6050 B', '08450001003035037', 2_383_621.34, '010478010915209621Uabc')] });
+      emit('epos.changed', null);
+      return { message: "Sinov rejimi: Communicator: 29 ta chek ko'rildi, 1 ta yangi qo'shildi." };
+    },
     'epos.refund': (a) => {
       const r = eposReceipts.find((x) => x.id === a.id);
       if (!r || r.refundedBy) throw new Error('Bu chek allaqachon qaytarilgan.');

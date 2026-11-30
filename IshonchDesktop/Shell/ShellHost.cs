@@ -340,7 +340,16 @@ public sealed class ShellHost : UserControl, IUpdateView
             return Epos.EposJournal.All().Select(r => new EposReceiptDto(r.Id, r.Kind, r.Time.ToString("yyyy-MM-dd HH:mm:ss"), Firm(r), Inn(r), r.Db, Module(r),
                 r.TerminalId, r.ReceiptSeq, r.FiscalSign, r.DateTime, r.QrUrl, r.TotalTiyin / 100m, r.CashTiyin / 100m, r.CardTiyin / 100m,
                 r.Items.Select(i => new EposItemDto(i.Name, i.ClassCode, i.Amount / 1000m, i.PriceTiyin / 100m, i.VatPercent, i.VatTiyin / 100m, i.Label ?? "")).ToList(),
-                r.RefundOf, r.RefundedBy, r.Legacy)).ToList();
+                r.RefundOf, r.RefundedBy, r.Legacy, r.Source, r.ExternalId)).ToList();
+        }
+
+        public override async Task<string> ImportEposAsync(CancellationToken ct)
+        {
+            var r = await Epos.EposImport.RunAsync(store.Bases.ToList(), t => RunOnUi(() => Post("epos.progress", new { text = t })), ct);
+            if (r.Communicators == 0)
+                throw new ShellException("E-POS Communicator ga ulanib bo'lmadi" + (r.Errors.Count > 0 ? ": " + r.Errors[0] : " — u ishlab turganini tekshiring."));
+            var text = $"Communicator: {r.Seen} ta chek ko'rildi, {r.Added} ta yangi qo'shildi" + (r.Updated > 0 ? $", {r.Updated} ta to'ldirildi" : "") + ".";
+            return r.Errors.Count > 0 ? text + $" {r.Errors.Count} ta chekni o'qib bo'lmadi: {r.Errors[0]}" : text;
         }
 
         public override Task<string> RefundEposAsync(string id, CancellationToken ct) =>

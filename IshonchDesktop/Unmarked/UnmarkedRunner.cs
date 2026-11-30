@@ -401,7 +401,7 @@ public sealed class UnmarkedRunner
     async Task SetWarehouseAsync()
     {
         if (string.IsNullOrWhiteSpace(opt.Warehouse)) return;
-        string Norm(string? s) => (s ?? "").Trim().ToLowerInvariant();
+        string Norm(string? s) => WarehouseName(s);
         if (Norm(await d.ValueAsync("_Склад_i0")) == Norm(opt.Warehouse)) return;
 
         await d.ClickSuffixAsync("_Склад_i0", "Склад maydoni", "input");
@@ -417,8 +417,12 @@ public sealed class UnmarkedRunner
             var e = await d.EvalAsync("window.__ish.listItems()");
             if (e.ValueKind != JsonValueKind.Array) continue;
             foreach (var li in e.EnumerateArray())
-                if (Norm(li.GetProperty("t").GetString()) is var t && (t == Norm(opt.Warehouse) || t.StartsWith(Norm(opt.Warehouse) + " (")))
+                // Faqat aynan shu nom (oxiridagi kod «(00-000003)» hisobga olinmaydi): «Основной склад (маркирован)» olinmaydi
+                if (Norm(li.GetProperty("t").GetString()) == Norm(opt.Warehouse))
+                {
                     item = new Pt(li.GetProperty("x").GetDouble(), li.GetProperty("y").GetDouble());
+                    break;
+                }
         }
         if (item is { } it) await d.ClickAsync(it);
         else await d.KeyAsync("Tab");
@@ -433,7 +437,22 @@ public sealed class UnmarkedRunner
             {
                 var v = Norm(await d.ValueAsync("_Склад_i0"));
                 seen = v;
-                if (v == want || v.StartsWith(want + " (")) return await d.HasAsync("_ФормаВыбрать") is false;
+                // 1C mos skladlar ro'yxatini kechikib chiqarishi mumkin: ro'yxat ochiq turgan bo'lsa maydondagi matn — hali
+                // yozilgan matn, tanlov emas. Ro'yxatdan aynan shu sklad bosiladi va qiymat qayta tekshiriladi
+                var open = await d.EvalAsync("window.__ish.listItems()");
+                if (open.ValueKind == JsonValueKind.Array && open.GetArrayLength() > 0)
+                {
+                    if (d.Now - lastPick > 1500)
+                        foreach (var li in open.EnumerateArray())
+                            if (Norm(li.GetProperty("t").GetString()) == want)
+                            {
+                                lastPick = d.Now;
+                                await d.ClickAsync(new Pt(li.GetProperty("x").GetDouble(), li.GetProperty("y").GetDouble()));
+                                break;
+                            }
+                    return false;
+                }
+                if (v == want) return await d.HasAsync("_ФормаВыбрать") is false;
                 if (d.Now - lastPick > 3000 && await d.HasAsync("_ФормаВыбрать") && await d.GridAsync("Список") is { Rows.Count: > 0 } g)
                 {
                     lastPick = d.Now;
@@ -585,13 +604,36 @@ public sealed class UnmarkedRunner
         foreach (var r in g.Rows)
         {
             var wh = whCol is not null && r.Cells.TryGetValue(whCol, out var wc) ? wc.Text.Trim() : "";
-            if (!string.Equals(wh, warehouse.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
-            var dt = dateCol is not null && r.Cells.TryGetValue(dateCol, out var dc)
-                && DateTime.TryParse(dc.Text, CultureInfo.GetCultureInfo("ru-RU"), DateTimeStyles.None, out var p) ? p : DateTime.MinValue;
+            if (WarehouseName(wh) != WarehouseName(warehouse)) continue;
+            var dt = dateCol is not null && r.Cells.TryGetValue(dateCol, out var dc) ? ListDate(dc.Text) ?? DateTime.MinValue : DateTime.MinValue;
             var num = numCol is not null && r.Cells.TryGetValue(numCol, out var nc) ? nc.Text.Trim() : "";
             if (best is null || Newer((dt, num), (best.Value.Date, best.Value.Num))) best = (r, dt, num);
         }
         return best;
+    }
+
+    /// <summary>
+    /// Ro'yxatdagi sana: ru («30.11.2026 23:59:59») yoki en_US («11/30/2026 11:59:59 PM») — ikkalasi ham. Ilgari faqat ru
+    /// o'qilardi: en_US bazalarda sana o'qilmay, «eng yangi» inventarizatsiya faqat raqam bo'yicha tanlanardi.
+    /// </summary>
+    public static DateTime? ListDate(string? text)
+    {
+        var t = string.Join(' ', (text ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        if (UnmarkedOptions.ParseOneCDate(t) is { } exact) return exact;
+        if (DateTime.TryParse(t, CultureInfo.GetCultureInfo("ru-RU"), DateTimeStyles.None, out var ru) && t.Contains('.')) return ru;
+        if (DateTime.TryParse(t, CultureInfo.GetCultureInfo("en-US"), DateTimeStyles.None, out var en)) return en;
+        return null;
+    }
+
+    /// <summary>
+    /// Sklad nomi solishtirish uchun: kichik harf, bo'shliqlar bitta, oxiridagi kod «(00-000003)» olib tashlanadi.
+    /// «(маркирован)» kabi qism nomning o'zi — u qoladi, shuning uchun «Основной склад» ≠ «Основной склад (маркирован)».
+    /// </summary>
+    public static string WarehouseName(string? s)
+    {
+        var t = string.Join(' ', (s ?? "").Trim().ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        t = System.Text.RegularExpressions.Regex.Replace(t, @"\s*\(\s*[\w-]*\d[\w-]*\s*\)$", "");
+        return t.Replace(" (", "(").Trim();
     }
 
     static bool Newer((DateTime Date, string Num) a, (DateTime Date, string Num) b) =>
@@ -629,7 +671,7 @@ public sealed class UnmarkedRunner
             }, 10000, "hujjatlar ro'yxati");
             var dateCol = view.ColIndex("Дата");
             var dates = view.Rows.Select(r => dateCol is not null && r.Cells.TryGetValue(dateCol, out var c)
-                && DateTime.TryParse(c.Text, CultureInfo.GetCultureInfo("ru-RU"), DateTimeStyles.None, out var p) ? p : (DateTime?)null)
+                && ListDate(c.Text) is { } p ? p : (DateTime?)null)
                 .OfType<DateTime>().ToList();
             descending = dates.Count >= 2 && dates[0] > dates[^1];
             return LatestKey(view, warehouse);
@@ -997,6 +1039,16 @@ public sealed class UnmarkedRunner
         return await d.GridAsync("Товары") ?? throw new OneCException("Tovarlar jadvali topilmadi");
     }
 
+    /// <summary>
+    /// Tanlangan qatorni tekshirish uchun: jadval pastidagi (gorizontal skrol chizig'i ostida) yarim ko'rinadigan qator ham
+    /// o'qiladi — aks holda oxirgi qatorga o'tilganda tanlov «ko'rinmas» bo'lib, jarayon kutib qolardi.
+    /// </summary>
+    async Task<OneCDriver.GridView> SelectionGridAsync()
+    {
+        await GridAsync(); // forma yopilmaganini tekshiradi
+        return await d.GridAsync("Товары", partial: true) ?? throw new OneCException("Tovarlar jadvali topilmadi");
+    }
+
     /// <summary>Jadvalni bosib fokuslaydi va Ctrl+Home bilan birinchi qatorga o'tadi (tahrirlanmaydigan «Всего» ustunida).</summary>
     async Task FocusFirstRowAsync()
     {
@@ -1187,7 +1239,7 @@ public sealed class UnmarkedRunner
         var until = d.Now + 2500 + Math.Abs(diff) * 40;
         while (true)
         {
-            var g = await GridAsync();
+            var g = await SelectionGridAsync();
             var j = g.Rows.FindIndex(r => r.Selected);
             if (j >= 0 && WindowOf(g) is var w && j < w.Count && SameItem(w[j], table[target])) { curRow = target; return true; }
             if (d.Now > until) { curRow = -1; return false; }
@@ -1225,7 +1277,7 @@ public sealed class UnmarkedRunner
                 while (d.Now < until)
                 {
                     await d.DelayAsync(120);
-                    var v = await GridAsync();
+                    var v = await SelectionGridAsync();
                     var sel = v.Rows.FindIndex(r => r.Selected);
                     if (sel >= 0 && WindowOf(v) is var w2 && sel < w2.Count && SameItem(w2[sel], table[target])) { curRow = target; return; }
                 }
@@ -1332,11 +1384,21 @@ public sealed class UnmarkedRunner
             await d.TypeAsync(kept[i].Weight ? want.ToString("0.##", CultureInfo.GetCultureInfo("ru-RU")) : want.ToString("0", CultureInfo.InvariantCulture));
             await d.KeyAsync("Enter");
             var name = kept[i].Name;
+            // Jadval pastidagi qator gorizontal skrol chizig'i ostida yarim ko'rinadi: to'liq ko'rinadigan qatorlargina o'qilsa
+            // tanlangan qator «yo'q» bo'lib, kutish tugamasdi. Shuning uchun yarim ko'rinadigan qatorlar ham o'qiladi; tanlangan
+            // qator umuman ko'rinmasa — jadval g'ildirak bilan bir qator suriladi (tanlov o'zgarmaydi)
+            var lastNudge = d.Now;
             await d.WaitTrueAsync(async () =>
             {
-                var gv = await GridAsync();
-                var r = gv.Rows.FirstOrDefault(x => x.Selected);
-                return r is not null && OneCDriver.ParseNumber(gv.Cell(r, "Количество")?.Text) == want;
+                await GridAsync(); // forma yopilmaganini tekshiradi
+                var gv = await d.GridAsync("Товары", partial: true);
+                var r = gv?.Rows.FirstOrDefault(x => x.Selected);
+                if (r is null && gv is { Rows.Count: > 0 } && d.Now - lastNudge > 1500)
+                {
+                    lastNudge = d.Now;
+                    await d.ScrollRowsAsync("Товары", gv, 1);
+                }
+                return r is not null && OneCDriver.ParseNumber(gv!.Cell(r, "Количество")?.Text) == want;
             }, 6000, $"«{name}» miqdori {want}");
         }
         // Yakuniy tekshiruv

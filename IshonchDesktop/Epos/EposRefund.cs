@@ -23,7 +23,9 @@ public static class EposRefund
         using var client = new UzposClient(prefs.Url);
         var module = await client.GetModuleNameAsync()
             ?? throw new InvalidOperationException("Fiskal modul aniqlanmadi — E-POS Communicator ishlayotganini tekshiring.");
-        if (r.Module.Length > 0 && module != r.Module)
+        // Taqqoslash terminal raqami bo'yicha (Communicator dan yuklangan chekda modul nomi — faqat terminal)
+        var sameModule = r.TerminalId.Length > 0 ? module.Contains(r.TerminalId, StringComparison.OrdinalIgnoreCase) : module == r.Module;
+        if (r.Module.Length > 0 && !sameModule)
             throw new InvalidOperationException($"Chek «{r.Module}» fiskal modulida sotilgan, hozir esa «{module}» ulangan — qaytarish shu modulda bo'lishi kerak.");
 
         var total = r.TotalTiyin / 100m;

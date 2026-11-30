@@ -779,6 +779,25 @@ try { Directory.Delete(tmp, true); } catch { }
             Console.WriteLine($"    {p.Date:dd.MM} №{p.Number} {p.Amount:N0} {p.Counterparty} | dog:{p.Contract} | {p.GoodsName}");
     }
 }
+Console.WriteLine("Sinov nusxasi belgisi (oyna sarlavhasi)");
+{
+    Check(AppInfo.DetectBuildTag(@"C:\Users\u\AppData\Local\IshonchDbg\pub60\") == "pub60", "IshonchDbg\\pub60 → «pub60»");
+    Check(AppInfo.DetectBuildTag(@"C:\Users\u\Desktop\") is null && AppInfo.DetectBuildTag(@"C:\x\pub60\") is null, "oddiy o'rnatma — belgisiz");
+}
+
+Console.WriteLine("Markirovkasiz: sklad nomi va inventarizatsiya sanasi");
+{
+    var W = IshonchDesktop.Unmarked.UnmarkedRunner.WarehouseName;
+    Check(W("Основной склад (00-000003)") == W("Основной склад"), "sklad: oxiridagi kod hisobga olinmaydi");
+    Check(W("Основной склад(маркирован) (00-000002)") != W("Основной склад"), "sklad: «(маркирован)» boshqa sklad");
+    Check(W("Основной склад (маркирован)") != W("Основной склад"), "sklad: «(маркирован)» bo'shliq bilan ham boshqa");
+    Check(W("Основной склад (маркирован)") == W("Основной склад(маркирован) (00-000002)"), "sklad: bo'shliq va kod farqi muhim emas");
+    var D = IshonchDesktop.Unmarked.UnmarkedRunner.ListDate;
+    Check(D("30.11.2026 23:59:59") == new DateTime(2026, 11, 30, 23, 59, 59), "sana: ru");
+    Check(D("11/30/2026 11:59:59 PM") == new DateTime(2026, 11, 30, 23, 59, 59), "sana: en_US (ilgari o'qilmasdi)");
+    Check(D("11/29/2026 9:05:00 AM") < D("11/30/2026 1:00:00 AM"), "sana: en_US tartibi to'g'ri");
+}
+
 Console.WriteLine("1C oynasi: sana maydoni");
 {
     Check(IshonchDesktop.Shell.OneCWebReports.ParseDate("10/ 1/2026") == new DateOnly(2026, 10, 1), "en niqob: «10/ 1/2026»");

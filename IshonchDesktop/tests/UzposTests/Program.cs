@@ -166,6 +166,54 @@ Check(EposJournal.Find(saleRec.Id)?.RefundedBy is { Length: > 0 }, "qaytarilgan 
 Check(EposJournal.All().Count == 3, "eski yozuv qayta qo'shilmaydi");
 Check(EposJournal.Find(saleRec.Id)!.Items[0].ToSaleItem() == items[0], "qator aynan yuborilgan ko'rinishda saqlanadi");
 
+Console.WriteLine("Communicator bazasidan cheklar (faqat o'qish):");
+respond = body =>
+{
+    var m = body.GetProperty("method").GetString();
+    var page = body.TryGetProperty("params", out var pp) && pp.TryGetProperty("page", out var pg) ? pg.GetInt32() : 1;
+    if (m == "retrieveCheques")
+        return page == 1
+            ? new { error = false, data = new object[] {
+                new { id = "c1", terminal_id = "TT1", receipt_seq = 1172, total = "10282126400.0", cash = "0", card = 10282126400L, type = "sale", cheque_from = (string?)null, date_time = "20261126212245" } },
+                paginationLimit = 2, next = (int?)2, previous = (int?)null }
+            : new { error = false, data = new object[] {
+                new { id = "c2", terminal_id = "TT1", receipt_seq = 1173, total = "500000.0", cash = "0", card = 500000L, type = "refund", cheque_from = "c1", date_time = "20261127100000" } },
+                paginationLimit = 2, next = (int?)null, previous = (int?)1 };
+    if (m == "retrieveOneCheque")
+    {
+        var id = body.GetProperty("params").GetProperty("id").GetString();
+        return new { error = false, data = new { cheque = new {
+            id, terminal_id = "TT1", receipt_seq = id == "c1" ? 1172 : 1173, fiscal_sign = id == "c1" ? "851325347854" : "111", qr_code_url = "q",
+            date_time = id == "c1" ? "20261126212245" : "20261127100000", total = "500000.0", cash = "0", card = 500000L, type = id == "c1" ? "sale" : "refund",
+            cheque_from = id == "c1" ? null : "c1", external_id = "1C-1C BR00-000000000853",
+            products = new object[] { new { markCode = "0104780109152096CODE", price = 500000L, VATAmount = 53571L, vatPercent = 12, quantity = 1, packageCode = "1810879", barcode = "04780109152096", SPIC = "08450001003035037", title = "Kir yuvish mashinasi" } } } } };
+    }
+    return new { error = true, message = "NO_SUCH_METHOD_AVAILABLE" };
+};
+before = requests.Count;
+var cheques = await client.ListChequesAsync();
+Check(cheques.Count == 2 && cheques[0].ReceiptSeq == "1172" && cheques[0].TotalTiyin == 10282126400L && cheques[1].Type == "refund", "ro'yxat barcha sahifalardan, summa matndan ham o'qiladi");
+var full = await client.GetChequeAsync("c1");
+Check(full.FiscalSign == "851325347854" && full.Items.Count == 1 && full.Items[0].ClassCode == "08450001003035037" && full.Items[0].Amount == 1000
+      && full.Items[0].VatTiyin == 53571 && full.Items[0].Label == "0104780109152096CODE", "chek tovarlari: MXIK, miqdor, QQS, markirovka");
+Check(requests.Skip(before).All(r => r.GetProperty("method").GetString() is "retrieveCheques" or "retrieveOneCheque"), "faqat o'qish so'rovlari yuborildi");
+
+EposJournal.FilePath = Path.Combine(Path.GetTempPath(), "ishonch-epos-imp-" + Guid.NewGuid().ToString("N") + ".json");
+EposJournal.LegacyLogPath = Path.Combine(Path.GetTempPath(), "ishonch-nolog-" + Guid.NewGuid().ToString("N") + ".log");
+EposJournal.ResetForTests();
+var prefsMap = new Dictionary<string, IshonchDesktop.Models.EposPrefs> { ["k1"] = new() { Module = "Terminal TT1, FactoryID X" } };
+var baseList = new List<IshonchDesktop.Models.BaseEntry> { new() { Server = "s", Db = "baza80", Firm = "Purchase Dream", Inn = "307829679" } };
+prefsMap = new() { [baseList[0].ProfileKey] = new() { Module = "Terminal TT1, FactoryID X" } };
+var sale1 = EposImport.ToReceipt(full, baseList, prefsMap);
+var ref1 = EposImport.ToReceipt(await client.GetChequeAsync("c2"), baseList, prefsMap);
+Check(sale1.Firm == "Purchase Dream" && sale1.Db == "baza80" && sale1.Source == "communicator" && sale1.Time == new DateTime(2026, 11, 26, 21, 22, 45), "terminal bo'yicha firma topiladi");
+var (addedN, _) = EposJournal.Merge([sale1, ref1]);
+var again = EposJournal.Merge([sale1]);
+Check(addedN == 2 && again.Added == 0, "takror yuklashda ikki marta qo'shilmaydi");
+var all2 = EposJournal.All();
+Check(all2.Single(r => r.Kind == "refund").RefundOf == all2.Single(r => r.Kind == "sale").Id && all2.Single(r => r.Kind == "sale").RefundedBy is not null, "qaytarish asl chekka bog'lanadi");
+try { File.Delete(EposJournal.FilePath); } catch { }
+
 Console.WriteLine("Ikki marta sotishdan saqlanish (SoldLog):");
 var b = new IshonchDesktop.Models.BaseEntry { Server = "srv", Db = "t" + Guid.NewGuid().ToString("N")[..6] };
 var log1 = new SoldLog(b);

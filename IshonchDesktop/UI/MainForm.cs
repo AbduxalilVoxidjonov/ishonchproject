@@ -23,7 +23,7 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = AppInfo.DisplayName;
+        Text = AppInfo.WindowTitle;
         // Oyna va vazifalar paneli belgisi — exe ga joylangan belgi (Resources\app.ico)
         if (AppIcon.ForWindow() is { } appIcon) Icon = appIcon;
         KeyPreview = true;
