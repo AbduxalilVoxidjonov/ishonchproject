@@ -1,21 +1,23 @@
-import { ArrowUpRight, Ban, BarChart3, Receipt, History, Home, ListChecks, Moon, Settings, Sparkles, Sun, Users, type LucideIcon } from 'lucide-react';
-import { tools, type ActionDef, type SectionId } from '../lib/actions';
+import { Ban, BarChart3, CalendarCheck, Receipt, History, ListChecks, Moon, Settings, Sparkles, Sun, Users, type LucideIcon } from 'lucide-react';
+import type { SectionId } from '../lib/actions';
 import { cx } from './ui';
 
 /**
- * Chap menyu: to'q yashil fon, ikki guruh — «Asosiy» (bosh sahifa, bazalar, AI, tarix) va «Yo'nalishlar» (hisobotlar,
- * tekshiruvlar, vositalar), pastda «Sozlamalar». Tor oynada faqat belgilar qoladi.
+ * Chap menyu: to'q yashil fon, ikki guruh — «Asosiy» (faqat bazalar) va «Yo'nalishlar» (hisobotlar, tekshiruvlar, E-POS,
+ * AI, tarix, kundalik nazorat), pastda «Sozlamalar». Baza amallari (markirovka, dovernis…) faqat o'ng paneldagi
+ * baza kartasida — bu yerda takrorlanmaydi. Tor oynada faqat belgilar qoladi.
  */
 export function Sidebar({
-  section, onSection, onTool, version, dark, onToggleTheme, updateAvailable,
+  section, onSection, version, dark, onToggleTheme, updateAvailable, full = true,
 }: {
   section: SectionId;
   onSection: (s: SectionId) => void;
-  onTool: (a: ActionDef) => void;
   version: string;
   dark: boolean;
   onToggleTheme: () => void;
   updateAvailable: boolean;
+  /** false — reliz ko'rinishi: faqat bazalar, E-POS cheklari va sotilmaydigan kodlar. */
+  full?: boolean;
 }) {
   const base = 'group relative flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13.5px] font-medium transition-colors';
   const idle = 'text-slate-200/85 hover:bg-side-hover hover:text-white';
@@ -54,26 +56,16 @@ export function Sidebar({
 
       <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto" aria-label="Bo'limlar">
         {heading('Asosiy')}
-        {page('today', 'Bosh sahifa', Home)}
         {page('bases', 'Bazalar', Users)}
-        {page('ai', 'AI yordamchi', Sparkles)}
-        {page('journal', 'Tarix', History)}
 
-        {heading('Yo\'nalishlar')}
-        {page('reports', 'Hisobotlar', BarChart3)}
-        {page('checks', 'Hamma firmalar', ListChecks)}
+        {heading("Yo'nalishlar")}
+        {full && page('reports', 'Hisobotlar', BarChart3)}
+        {full && page('checks', 'Hamma firmalar', ListChecks)}
         {page('epos', 'E-POS cheklari', Receipt)}
         {page('unsellable', 'Sotilmaydigan kodlar', Ban)}
-        {tools.map((t) => {
-          const Icon = t.icon;
-          return (
-            <button key={t.key} onClick={() => onTool(t)} title={`${t.title} — ${t.description}`} className={cx(base, idle)}>
-              <Icon className="h-[17px] w-[17px] shrink-0 text-side-muted group-hover:text-slate-100" aria-hidden />
-              <span className="truncate max-lg:hidden">{t.short ?? t.title}</span>
-              <ArrowUpRight className="absolute right-2 h-3.5 w-3.5 opacity-0 transition-opacity group-hover:opacity-60 max-lg:hidden" aria-hidden />
-            </button>
-          );
-        })}
+        {full && page('ai', 'AI yordamchi', Sparkles)}
+        {full && page('journal', 'Tarix', History)}
+        {full && page('today', 'Kundalik nazorat', CalendarCheck)}
       </nav>
 
       <div className="flex flex-col gap-1 border-t border-side-border pt-3">

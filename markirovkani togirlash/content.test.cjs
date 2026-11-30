@@ -556,7 +556,11 @@ test('compact panel has one primary, collapsed details and truly hidden conditio
   assert.equal((ui.match(/class="b primary"/g)||[]).length,1);
   assert.match(ui,/data-el="perItem"/); assert.match(ui,/data-el="clock"/); assert.match(ui,/data-el="bad"/);
   assert.doesNotMatch(ui,/data-a="(?:min|close)"/);
-  assert.match(ui,/<details class="card fold" data-el="details">/); assert.match(ui,/Tafsilotlar va jurnal<\/summary>/);
+  // Jurnal dasturda ochiq turadi (kengaytmada yig'ilgan); markirovkani tekshirish — dasturda alohida bo'limda
+  assert.match(ui,/<details class="card fold" data-el="details"\$\{IS_DESKTOP \? ' open' : ''\}>/); assert.match(ui,/Jurnal va tafsilotlar<\/summary>/);
+  assert.match(ui,/<details class="card fold check"\$\{IS_DESKTOP \? ' hidden' : ''\}>/);
+  // ① Sozlamalar yig'iladi (sarlavha bosilsa), ② Cheklar — summa va bir tovardan
+  assert.match(ui,/data-el="setCard"/); assert.match(ui,/data-el="setHead"/); assert.match(ui,/\.card\.closed > :not\(\.st\)/);
   // Ishonch dasturida qo'lda boshqarish yashirin (avtomatika tugmalarni ichkaridan bosadi), Chrome kengaytmasida ko'rinadi
   assert.match(ui,/data-el="manual"\$\{IS_DESKTOP \? ' hidden' : ''\}/);
   assert.match(ui,/\[hidden\] \{ display: none !important; \}/);
@@ -1263,7 +1267,17 @@ test('definitive soliq.uz refusals are kept in a permanent bad-code database and
   const loop=source.slice(source.indexOf('      const knownBad = knownBadCode(code);'),source.indexOf('      if (atLeastOne(cellText(f.line, colQty)))'));
   assert.ok(loop.indexOf('knownBadCode(code)')<loop.indexOf('await checkMarkingCode(code)'));
   // definitive only: sold. «Not found» is not stored (the soliq.uz API sees only the logged-in firm's cabinet)
-  assert.match(loop,/const permanent = sold;/);
+  assert.ok(loop.includes('const permanent = sold || missing;'));
+  // «Bunday markirovka mavjud emas» — aniq javob: doimiy (sotib bo'lmaydigan), seans xatosi hisobiga qo'shilmaydi
+  assert.ok(loop.includes("const missing = checked.verdict === 'unknown' && !checked.notLoggedIn && isMissingCodeReason(checked.reason);"));
+  assert.ok(loop.includes('soliqUnknownInRow = checked.verdict === \'unknown\' && !missing ? soliqUnknownInRow + 1 : 0;'));
+  // isMissingCodeReason ning o'zi: «mavjud emas» / «не существует» — ha; «topilmadi», bo'sh — yo'q
+  const fnSrc = source.slice(source.indexOf('function isMissingCodeReason'), source.indexOf('function noteBadCode'));
+  const isMissing = new Function(fnSrc + '; return isMissingCodeReason;')();
+  assert.equal(isMissing('Bunday markirovka mavjud emas'), true);
+  assert.equal(isMissing('Такая маркировка не существует'), true);
+  assert.equal(isMissing('markirovka topilmadi'), false);
+  assert.equal(isMissing(''), false);
   assert.match(loop,/if \(permanent\) rememberBadDb\(item, code, reason, checked\)/);
   // an older «markirovka topilmadi» entry is ignored and the code is asked again
   ctx.state.stir='307813525';ctx.state.badDb={OLD:{name:'X',reason:'markirovka topilmadi',stir:'307813525'}};

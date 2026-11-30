@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using IshonchDesktop.UI;
@@ -270,6 +270,10 @@ public static class SoliqBridge
         var reason = json.TryGetProperty("reason", out var r) ? r.GetString() ?? "" : json.TryGetProperty("error", out var e) ? e.GetString() ?? "" : "noma'lum";
         return new ProductInfo("", "", "", reason);
     }
+
+    /// <summary>my.soliq.uz «Bunday markirovka mavjud emas» / «не существует» deb aniq javob berdimi (kod umuman yo'q).</summary>
+    public static bool IsMissingCode(string? reason) =>
+        reason is { Length: > 0 } && Regex.IsMatch(reason, @"mavjud\s+emas|не\s+существует", RegexOptions.IgnoreCase);
 
     static bool IsLoginPage(WebTab tab) => (tab.Core?.Source ?? "").Contains("/login", StringComparison.OrdinalIgnoreCase);
 

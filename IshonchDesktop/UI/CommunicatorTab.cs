@@ -1,4 +1,4 @@
-using IshonchDesktop.Epos;
+﻿using IshonchDesktop.Epos;
 using IshonchDesktop.Marking;
 using IshonchDesktop.Models;
 
@@ -36,6 +36,8 @@ public sealed class CommunicatorTab : UserControl
     readonly Button loadBtn = new() { Text = "1C chekidan yuklash", AutoSize = true };
     readonly Button ikpuBtn = new() { Text = "IKPU va qadoqni to'ldirish", AutoSize = true };
     readonly Button checkBtn = new() { Text = "Kodlarni tekshirish", AutoSize = true };
+    /// <summary>1C dagi «Маркировка» oynasi kabi: barcha kodlar, qidirish va o'chirish.</summary>
+    readonly Button marksBtn = new() { Text = "🏷  Markirovkalar", AutoSize = true };
     readonly CheckBox confirmReal = new() { Text = "Bu HAQIQIY fiskal chek yaratishini tushunaman", AutoSize = true, ForeColor = Color.Firebrick };
     readonly Button sellBtn = new() { Text = "Sotish (fiskal chek)", AutoSize = true };
     readonly Label summary = new() { AutoSize = true, Anchor = AnchorStyles.Left, Padding = new Padding(0, 4, 0, 4), Font = new Font("Segoe UI Semibold", 10.5f), ForeColor = Color.FromArgb(15, 23, 42) };
@@ -119,10 +121,10 @@ public sealed class CommunicatorTab : UserControl
         conn.SetFlowBreak(refreshBtn, true);
 
         var actions = Card();
-        foreach (var b in new[] { loadBtn, ikpuBtn, checkBtn }) { PanelStyle.Secondary(b).Margin = new Padding(0, 0, 8, 0); b.Padding = new Padding(8, 3, 8, 3); }
-        var hint = Text0("Katakni bosing va Ctrl+C — nusxa (bir nechta katak: Shift / Ctrl bilan, o‘ng tugma — menyu). IKPU va Qadoqni ikki marta bosib o‘zgartirsa bo‘ladi.");
+        foreach (var b in new[] { loadBtn, ikpuBtn, checkBtn, marksBtn }) { PanelStyle.Secondary(b).Margin = new Padding(0, 0, 8, 0); b.Padding = new Padding(8, 3, 8, 3); }
+        var hint = Text0("O‘ng tugma — menyu: kodni o‘chirish, miqdorni kamaytirish, qatorni o‘chirish, nusxalash. IKPU va Qadoqni ikki marta bosib o‘zgartirsa bo‘ladi.");
         hint.Margin = new Padding(6, 8, 0, 0);
-        actions.Controls.AddRange(new Control[] { loadBtn, ikpuBtn, checkBtn, hint });
+        actions.Controls.AddRange(new Control[] { loadBtn, ikpuBtn, checkBtn, marksBtn, hint });
 
         var gridHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(1), BackColor = PanelStyle.Border };
         gridHost.Controls.Add(grid);
@@ -159,6 +161,11 @@ public sealed class CommunicatorTab : UserControl
         gridMenu.Items.Add("Nusxalash", null, (_, _) => CopySelection()).ToolTipText = "Ctrl+C";
         gridMenu.Items.Add("Qatorni to‘liq nusxalash", null, (_, _) => CopyRows());
         gridMenu.Items.Add("Qatordagi barcha markirovka kodlari", null, (_, _) => CopyCodes());
+        // 1C dagidek tahrir: kodni o'chirish, miqdorni kamaytirish, qatorni o'chirish (faqat shu chekda — 1C hujjatini o'zgartirmaydi)
+        gridMenu.Items.Add(new ToolStripSeparator());
+        gridMenu.Items.Add("🏷  Shu tovarning markirovkalari (o‘chirish)…", null, (_, _) => { if (CurrentLine() is { } i) OpenCodes(i); });
+        gridMenu.Items.Add("➖  Miqdorni kamaytirish…", null, (_, _) => { if (CurrentLine() is { } i) ReduceQuantity(i); });
+        gridMenu.Items.Add("🗑  Qatorni o‘chirish", null, (_, _) => { if (CurrentLine() is { } i) RemoveLine(i); });
         grid.ContextMenuStrip = gridMenu;
         grid.KeyDown += (_, e) =>
         {
@@ -195,6 +202,7 @@ public sealed class CommunicatorTab : UserControl
         loadBtn.Click += (_, _) => LoadReceipt();
         ikpuBtn.Click += async (_, _) => await FillIkpuAndPackagesAsync();
         checkBtn.Click += async (_, _) => await CheckCodesAsync();
+        marksBtn.Click += (_, _) => OpenCodes(null);
         sellBtn.Click += async (_, _) => await SellAsync();
         confirmReal.CheckedChanged += (_, _) => UpdateButtons();
         grid.CellEndEdit += (_, e) => OnCellEdited(e.RowIndex, e.ColumnIndex);
@@ -401,6 +409,81 @@ public sealed class CommunicatorTab : UserControl
         return items;
     }
 
+    // ---- 1C dagidek tahrir: markirovka, miqdor, qator ------------------------------------------------------
+
+    int? CurrentLine() => grid.CurrentCell is { RowIndex: var r } && r >= 0 && r < lines.Count ? r : null;
+
+    bool CanEdit()
+    {
+        if (!selling) return true;
+        Log("Chek hozir yuborilmoqda — o‘zgartirib bo‘lmaydi.");
+        return false;
+    }
+
+    /// <summary>Markirovka oynasi (hamma kodlar yoki bitta tovarniki): tanlangan kodlar chekdan o'chiriladi.</summary>
+    void OpenCodes(int? onlyLine)
+    {
+        if (!CanEdit()) return;
+        if (!lines.Any(l => l.IsMarked)) { Log("Chekda markirovkali tovar yo‘q."); return; }
+        using var d = new MarkingCodesDialog(lines, onlyLine);
+        d.ShowDialog(FindForm());
+        if (d.Removed.Count == 0) return;
+        foreach (var (i, code) in d.Removed)
+        {
+            lines[i] = lines[i].WithoutCode(code);
+            Log($"✂ {lines[i].Name}: kod o‘chirildi — {Mask(code)} (qoldi {lines[i].Source.Quantity:0.###} dona).");
+        }
+        DropEmptyLines();
+        Log("Diqqat: shu o‘zgarishni 1C hujjatida ham qiling (chek va 1C bir xil bo‘lsin).");
+        RefreshGrid();
+    }
+
+    void ReduceQuantity(int i)
+    {
+        if (!CanEdit()) return;
+        var l = lines[i];
+        using var f = new Form
+        {
+            Text = "Miqdorni kamaytirish", FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+            MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false, ClientSize = new Size(420, 130), Font = PanelStyle.Base, BackColor = PanelStyle.Back,
+        };
+        var label = new Label { Text = $"{l.Name}\nHozir: {l.Source.Quantity:0.###} dona. Yangi miqdor:", Location = new Point(12, 10), Size = new Size(396, 40) };
+        var box = new NumericUpDown
+        {
+            Location = new Point(12, 54), Width = 120, Minimum = 0, Maximum = l.Source.Quantity, Value = Math.Max(0, l.Source.Quantity - 1),
+            DecimalPlaces = l.Source.Quantity == Math.Floor(l.Source.Quantity) ? 0 : 3, TextAlign = HorizontalAlignment.Right,
+        };
+        var ok = PanelStyle.Primary(new Button { Text = "Kamaytirish", Location = new Point(208, 88), Size = new Size(110, 32), DialogResult = DialogResult.OK });
+        var cancel = PanelStyle.Secondary(new Button { Text = "Bekor", Location = new Point(324, 88), Size = new Size(84, 32), DialogResult = DialogResult.Cancel });
+        f.Controls.AddRange(new Control[] { label, box, ok, cancel });
+        f.AcceptButton = ok; f.CancelButton = cancel;
+        if (f.ShowDialog(FindForm()) != DialogResult.OK || box.Value >= l.Source.Quantity) return;
+        var dropped = l.IsMarked ? l.Source.Codes.Skip((int)Math.Ceiling(box.Value)).Take((int)Math.Ceiling(l.Source.Quantity) - (int)Math.Ceiling(box.Value)).ToList() : new List<string>();
+        lines[i] = l.WithQuantity(box.Value);
+        Log($"➖ {l.Name}: {l.Source.Quantity:0.###} → {box.Value:0.###} dona" + (dropped.Count > 0 ? $", chekdan chiqqan kodlar: {string.Join(", ", dropped.Select(Mask))}" : "") + ".");
+        DropEmptyLines();
+        Log("Diqqat: shu o‘zgarishni 1C hujjatida ham qiling (chek va 1C bir xil bo‘lsin).");
+        RefreshGrid();
+    }
+
+    void RemoveLine(int i)
+    {
+        if (!CanEdit()) return;
+        var l = lines[i];
+        if (MessageBox.Show(this, $"«{l.Name}» ({l.Source.Quantity:0.###} dona, {l.Total:N2} so'm) chekdan o'chirilsinmi?", "Qatorni o'chirish",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        lines.RemoveAt(i);
+        Log($"🗑 {l.Name}: qator chekdan o‘chirildi. Diqqat: 1C hujjatida ham o‘chiring.");
+        RefreshGrid();
+    }
+
+    /// <summary>Miqdori qolmagan qatorlar chekdan chiqadi.</summary>
+    void DropEmptyLines()
+    {
+        for (var k = lines.Count - 1; k >= 0; k--)
+            if (lines[k].Source.Quantity <= 0) { Log($"{lines[k].Name}: dona qolmadi — qator chekdan chiqdi."); lines.RemoveAt(k); }
+    }
+
     void OnCellEdited(int row, int col)
     {
         if (row < 0 || row >= lines.Count || col is not (ColIkpu or ColPack)) return;
@@ -537,6 +620,9 @@ public sealed class CommunicatorTab : UserControl
                 var why = raw.TryGetProperty("operation", out var op) && op.GetString() is { Length: > 0 } o ? $" ({o})" : "";
                 return (false, "sotilgan yoki boshqa STIR da" + why + " — my.soliq.uz", "my.soliq.uz");
             }
+            // «Bunday markirovka mavjud emas» — my.soliq.uz ning aniq javobi: kod sotilmaydi (sotib bo'lmaydiganlar ro'yxatiga tushadi)
+            var reason = raw.TryGetProperty("reason", out var rs) ? rs.GetString() ?? "" : "";
+            if (SoliqBridge.IsMissingCode(reason)) return (false, "mavjud emas (" + reason + ") — my.soliq.uz", "my.soliq.uz");
             // «unknown» (topilmadi, tarix tushunarsiz): fiskal moduldan so'raladi
         }
         if (l.ClassCode.Length != 17) return (false, "tekshirib bo'lmadi: tovarning IKPU si yo'q", "tekshirilmadi");
@@ -827,6 +913,7 @@ public sealed class CommunicatorTab : UserControl
         var any = lines.Count > 0;
         ikpuBtn.Enabled = any;
         checkBtn.Enabled = any;
+        marksBtn.Enabled = lines.Any(l => l.IsMarked);
         sellBtn.Enabled = any && lines.All(l => l.Problem() is null) && confirmReal.Checked;
     }
 

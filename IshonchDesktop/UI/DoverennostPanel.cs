@@ -121,6 +121,7 @@ public sealed class DoverennostPanel : UserControl
     {
         if (InvokeRequired) { BeginInvoke(() => Log(text, kind)); return; }
         IshonchDesktop.Models.Log.Write("Dovernis: " + text);
+        if (kind is "warn" or "error") tab.PanelAttention(); // yig'ilgan suzuvchi panel ko'rinsin
         logBox.SelectionColor = kind switch { "warn" => Color.FromArgb(180, 83, 9), "error" => PanelStyle.Danger, "ok" => Color.FromArgb(21, 128, 61), _ => Color.FromArgb(51, 65, 85) };
         logBox.AppendText($"{DateTime.Now:HH:mm:ss}  {text}\n");
         logBox.ScrollToCaret();

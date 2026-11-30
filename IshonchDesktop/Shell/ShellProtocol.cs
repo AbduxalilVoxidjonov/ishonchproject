@@ -20,7 +20,7 @@ public sealed record BaseDto(int Id, int? No, string Firm, string Inn, string Ac
     string Sector, string Url, int? PinOrder);
 
 /// <param name="Platform">"windows" yoki "mac" — macOS da Windows ga xos bo'limlar (1C oynasi, markirovka panellari) ko'rsatilmaydi.</param>
-public sealed record AppDto(string Name, string Version, string SupportPhone, string SupportTelegram, string DataFolder, string Platform = "windows");
+public sealed record AppDto(string Name, string Version, string SupportPhone, string SupportTelegram, string DataFolder, string Platform = "windows", bool Full = true);
 
 public sealed record UpdateDto(bool Checking, string? Banner);
 

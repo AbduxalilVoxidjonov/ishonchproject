@@ -1,4 +1,4 @@
-using IshonchDesktop.Marking;
+﻿using IshonchDesktop.Marking;
 using IshonchDesktop.Models;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -27,6 +27,10 @@ public sealed class WebTab : UserControl
     readonly NavButton zoomPlus = new("\uE710", "Kattalashtirish (Ctrl +)");
     readonly NavButton zoomReset = new("100%", "Asl masshtab (Ctrl 0)", text: true);
     readonly NavButton zoomMinus = new("\uE738", "Kichraytirish (Ctrl −)");
+    // Yon panel ochiq bo'lganda ko'rinadi: panelni 1C yonida yoki alohida suzuvchi oynada ko'rsatish
+    // Suzuvchi panel × bilan yig'ilganda shu tugmaga «kiradi» (ish to'xtamaydi); bosilsa oyna o'z joyida qayta chiqadi
+    readonly NavButton panelMenu = new("≡  Panel", "Suzuvchi panelni ko'rsatish / yig'ish", text: true) { Visible = false };
+    readonly NavButton panelMode = new("", "Panelni 1C yonida yoki 1C ustida suzib yuradigan alohida oynada ko'rsatish (tanlov eslab qolinadi)", text: true) { Visible = false };
 
     // Brauzerdagi kabi qadamlar
     static readonly double[] ZoomSteps = { 0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0 };
@@ -85,6 +89,14 @@ public sealed class WebTab : UserControl
         bar.Controls.Add(zoomMinus);
         bar.Controls.Add(zoomReset);
         bar.Controls.Add(zoomPlus);
+        panelMode.Dock = DockStyle.Right;
+        panelMode.Width = LogicalToDeviceUnits(150);
+        panelMode.Click += (_, _) => TogglePanelMode();
+        bar.Controls.Add(panelMode);
+        panelMenu.Dock = DockStyle.Right;
+        panelMenu.Width = LogicalToDeviceUnits(84);
+        panelMenu.Click += (_, _) => { if (floatCollapsed) ExpandFloating(); else CollapseFloating(); };
+        bar.Controls.Add(panelMenu);
         bar.Controls.Add(Gap(8, DockStyle.Left));
         // my.soliq.uz tabida: bir bosishda «Markirovka kodini tekshirish» bo'limiga o'tadi
         if (profileKey == "soliq" || profileKey.StartsWith("soliq-"))
@@ -193,14 +205,11 @@ public sealed class WebTab : UserControl
             ZoomStore.Set(ProfileKey, view.ZoomFactor);
             _ = Unmarked.OneCRoom.OnResizedAsync(core);
         };
-        // 1C avtomatikasi uchun sahifaning haqiqiy joyi (CSS piksel): boshqaruvchi o'lchami / (DPI × masshtab).
-        // Oyna yoki panel o'lchami o'zgarsa 1C sahifasi qayta moslanadi (kerak bo'lsa kichraytirib sig'diriladi)
+        // 1C avtomatikasi uchun sahifaning haqiqiy joyi: boshqaruvchi o'lchami ekran pikselida (CSS pikselga OneCRoom sahifaning
+        // devicePixelRatio si bilan o'tkazadi — ikkinchi monitorda DPI boshqacha bo'lsa ham to'g'ri). Oyna yoki panel o'lchami
+        // o'zgarsa 1C sahifasi qayta moslanadi (kerak bo'lsa kichraytirib sig'diriladi)
         Unmarked.OneCRoom.Register(core, () =>
-        {
-            if (IsDisposed || view.ClientSize.Width <= 0 || view.ClientSize.Height <= 0) return null;
-            var k = view.DeviceDpi / 96.0 * view.ZoomFactor;
-            return (view.ClientSize.Width / k, view.ClientSize.Height / k);
-        });
+            IsDisposed || view.ClientSize.Width <= 0 || view.ClientSize.Height <= 0 ? null : (view.ClientSize.Width, view.ClientSize.Height));
         view.Resize += (_, _) => _ = Unmarked.OneCRoom.OnResizedAsync(core);
         core.NewWindowRequested += (_, e) => { e.Handled = true; OpenRequested?.Invoke(this, e.Uri); };
         core.SourceChanged += (_, _) => address.Text = core.Source;
@@ -274,7 +283,7 @@ public sealed class WebTab : UserControl
         try
         {
             await Ready;
-            if (IsDisposed || split.Panel2Collapsed || view.CoreWebView2 is not { } core) return;
+            if (IsDisposed || split.Panel2Collapsed || view.CoreWebView2 is not { } core) return; // faqat yonda turgan panel
             await Unmarked.OneCRoom.FixAsync(core, true);
             // 1C sahifasi hali yuklanmagan bo'lsa (kirish oynasi) moslash qo'llanmay qoladi — panel ochiq ekan har 3 soniyada
             // tekshiriladi (qo'llangan bo'lsa hech narsa qilmaydi)
@@ -295,14 +304,40 @@ public sealed class WebTab : UserControl
     public void HideSidePanel()
     {
         split.Panel2Collapsed = true;
+        floatShown = false;
+        floatCollapsed = false;
+        floatForm?.Hide();
+        panelMode.Visible = false;
+        panelMenu.Visible = false;
         fixTimer?.Stop();
         if (view.CoreWebView2 is { } core) _ = Unmarked.OneCRoom.FixAsync(core, false);
     }
 
-    /// <summary>Panel kengligi oyna kengligiga mos: 1/3 ga yaqin, lekin 340-560 px (DPI ga moslanadi) oralig'ida.</summary>
+    /// <summary>Panel kengligi oyna kengligiga mos: 1/3 ga yaqin, lekin 340-560 px (DPI ga moslanadi) oralig'ida.
+    /// Sozlamada «alohida oyna» tanlangan bo'lsa — panel 1C ustida suzuvchi oynada ochiladi, 1C to'liq kenglikda qoladi.</summary>
     public void ShowSidePanel(int width, string key = "marking")
     {
-        if (sidePanels.TryGetValue(key, out var panel) && !split.Panel2.Controls.Contains(panel))
+        currentKey = key;
+        if (!sidePanels.TryGetValue(key, out var panel) || panel.IsDisposed) return;
+        UpdatePanelModeButton();
+        panelMode.Visible = true;
+        if (Floating)
+        {
+            split.Panel2Collapsed = true;
+            ShowFloating(panel);
+            // Suzuvchi oynada 1C to'liq kenglikda va foydalanuvchi masshtabida qoladi — «qotirish» (bir xil kenglikda chizish)
+            // faqat panel yonda turganda kerak. Yondan o'tilgan bo'lsa — qotirish olinadi
+            fixTimer?.Stop();
+            if (view.CoreWebView2 is { } core) _ = Unmarked.OneCRoom.FixAsync(core, false);
+            return;
+        }
+        // Yonda: suzuvchi oynadan qaytariladi
+        floatShown = false;
+        floatCollapsed = false;
+        panelMenu.Visible = false;
+        SetOwnCloseVisible(panel, true);
+        floatForm?.Hide();
+        if (!split.Panel2.Controls.Contains(panel))
         {
             split.Panel2.Controls.Clear();
             split.Panel2.Controls.Add(panel);
@@ -310,20 +345,177 @@ public sealed class WebTab : UserControl
         split.Panel2Collapsed = false;
         BeginInvoke(() =>
         {
-            try
+            // Tab hali joylashmagan (yangi ochilgan, ko'rinmagan) — kenglik haqiqiy o'lcham kelganda qo'yiladi; aks holda
+            // panel noto'g'ri joyda qotib qolib, 1C ning bir qismini yopardi
+            if (!ApplySideWidth() && !waitingLayout)
             {
-                var min = LogicalToDeviceUnits(340);
-                var max = LogicalToDeviceUnits(560);
-                var wanted = Math.Clamp((int)(split.Width * 0.34), min, max);
-                // Juda tor oynada asosiy sahifa uchun joy qolsin
-                wanted = Math.Min(wanted, Math.Max(LogicalToDeviceUnits(240), split.Width - LogicalToDeviceUnits(260)));
-                split.SplitterDistance = Math.Max(LogicalToDeviceUnits(200), split.Width - wanted - split.SplitterWidth);
+                waitingLayout = true;
+                void OnSize(object? _, EventArgs __)
+                {
+                    if (split.Panel2Collapsed || ApplySideWidth()) { split.SizeChanged -= OnSize; waitingLayout = false; }
+                }
+                split.SizeChanged += OnSize;
             }
-            catch { /* o'lcham hali yo'q */ }
             // Panel ochiq ekan 1C sahifasi bir xil kenglikda chizilib oynaga sig'diriladi (qotiriladi). Tab hali tayyor
             // bo'lmasa (panel dastur ochilishi bilan ochilgan) — tayyor bo'lgach qo'llanadi
             _ = FixWhenReadyAsync();
         });
+    }
+
+    // ---- suzuvchi panel oynasi ----------------------------------------------------------------
+
+    static bool Floating => ZoomStore.Settings?.DockedPanels != true;
+    /// <summary>Suzuvchi oyna oxirgi qo'yilgan joyi (dastur yopilguncha eslab qolinadi).</summary>
+    static Rectangle? lastFloatBounds;
+    Form? floatForm;
+    bool floatShown;
+    /// <summary>Suzuvchi oyna × bilan «≡ Panel» tugmasiga yig'ilgan (panel ochiq, ish davom etadi).</summary>
+    bool floatCollapsed;
+    string? currentKey;
+
+    void UpdatePanelModeButton()
+    {
+        panelMode.Text = Floating ? "Yonga biriktirish" : "Alohida oyna";
+        panelMode.Invalidate();
+    }
+
+    void TogglePanelMode()
+    {
+        if (ZoomStore.Settings is not { } settings || currentKey is null) return;
+        settings.DockedPanels = !settings.DockedPanels;
+        settings.Save();
+        ShowSidePanel(0, currentKey);
+    }
+
+    void ShowFloating(Control panel)
+    {
+        var owner = FindForm();
+        if (floatForm is null || floatForm.IsDisposed)
+        {
+            floatForm = new Form
+            {
+                FormBorderStyle = FormBorderStyle.SizableToolWindow, ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+                MinimumSize = new Size(LogicalToDeviceUnits(320), LogicalToDeviceUnits(300)), BackColor = Color.White,
+            };
+            var w = LogicalToDeviceUnits(470);
+            var area = owner?.Bounds ?? Screen.FromControl(this).WorkingArea;
+            var h = Math.Min(area.Height - LogicalToDeviceUnits(80), LogicalToDeviceUnits(820));
+            var bounds = lastFloatBounds ?? new Rectangle(area.Right - w - LogicalToDeviceUnits(24), area.Bottom - h - LogicalToDeviceUnits(24), w, h);
+            // Ekrandan tashqarida qolmasin (monitor almashgan bo'lsa)
+            if (!Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(bounds))) bounds = new Rectangle(area.Right - w - 24, area.Bottom - h - 24, w, h);
+            floatForm.Bounds = bounds;
+            floatForm.Move += (_, _) => { if (floatForm.WindowState == FormWindowState.Normal) lastFloatBounds = floatForm.Bounds; };
+            floatForm.Resize += (_, _) => { if (floatForm.WindowState == FormWindowState.Normal) lastFloatBounds = floatForm.Bounds; };
+            // Oyna × — panel yopilmaydi: tepadagi «≡ Panel» tugmasiga yig'iladi (jarayon to'xtamaydi)
+            floatForm.FormClosing += (_, e) =>
+            {
+                if (e.CloseReason != CloseReason.UserClosing) return;
+                e.Cancel = true;
+                CollapseFloating();
+            };
+            if (owner is not null) floatForm.Show(owner); else floatForm.Show();
+        }
+        if (!floatForm.Controls.Contains(panel))
+        {
+            split.Panel2.Controls.Remove(panel);
+            floatForm.Controls.Clear();
+            floatForm.Controls.Add(panel);
+        }
+        // Bitta × qolsin: suzuvchi oynada panelning o'z «✕» i yashiriladi (oynaning × i yig'adi)
+        SetOwnCloseVisible(panel, false);
+        floatForm.Text = PanelTitle(panel) is { Length: > 0 } t ? t : "Panel";
+        floatShown = true;
+        floatCollapsed = false;
+        panelMenu.Visible = true;
+        floatForm.Visible = Visible;
+        if (floatForm.Visible) floatForm.BringToFront();
+        UpdatePanelMenu();
+    }
+
+    /// <summary>
+    /// Jarayon e'tibor so'radi (xato, ogohlantirish, pauza): panel «≡ Panel» ga yig'ilgan bo'lsa — o'z joyida qayta chiqadi.
+    /// Istalgan oqimdan chaqirish mumkin.
+    /// </summary>
+    public void PanelAttention()
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired) { try { BeginInvoke(PanelAttention); } catch { /* tab yopilgan */ } return; }
+        if (floatShown && floatCollapsed) ExpandFloating();
+    }
+
+    void CollapseFloating()
+    {
+        if (!floatShown) return;
+        floatCollapsed = true;
+        floatForm?.Hide();
+        UpdatePanelMenu();
+    }
+
+    void ExpandFloating()
+    {
+        if (!floatShown || floatForm is not { IsDisposed: false } f) return;
+        floatCollapsed = false;
+        f.Visible = Visible;
+        if (f.Visible) { f.BringToFront(); f.Activate(); }
+        UpdatePanelMenu();
+    }
+
+    void UpdatePanelMenu()
+    {
+        panelMenu.Text = floatCollapsed ? "≡  Panel" : "−  Yig'ish";
+        panelMenu.Invalidate();
+    }
+
+    /// <summary>Panel sarlavhasidagi «✕» (panelni butunlay yopadi, jarayonni to'xtatadi) — suzuvchi oynada yashiriladi.</summary>
+    static void SetOwnCloseVisible(Control root, bool visible)
+    {
+        foreach (Control c in root.Controls)
+        {
+            if (c is Button { Text: "✕" } b) b.Visible = visible;
+            else if (c.HasChildren) SetOwnCloseVisible(c, visible);
+        }
+    }
+
+    /// <summary>Suzuvchi oyna sarlavhasi: paneldagi eng katta sarlavha yozuvi (masalan «Markirovkasiz sotish»).</summary>
+    static string PanelTitle(Control root)
+    {
+        Label? best = null;
+        void Walk(Control c)
+        {
+            foreach (Control x in c.Controls)
+            {
+                if (x is Label l && l.Text.Length is > 0 and < 60 && (best is null || l.Font.Size > best.Font.Size)) best = l;
+                if (x.HasChildren) Walk(x);
+            }
+        }
+        Walk(root);
+        return best?.Text ?? "";
+    }
+
+    /// <summary>Boshqa tabga o'tilganda suzuvchi oyna yashirinadi, qaytilganda chiqadi.</summary>
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (floatForm is { IsDisposed: false } f && floatShown && !floatCollapsed) f.Visible = Visible;
+    }
+
+    bool waitingLayout;
+
+    /// <summary>Panel kengligini qo'yadi; false — tab hali joylashmagan (o'lcham yo'q), keyinroq qayta urinish kerak.</summary>
+    bool ApplySideWidth()
+    {
+        if (split.Width < LogicalToDeviceUnits(600)) return false;
+        try
+        {
+            var min = LogicalToDeviceUnits(340);
+            var max = LogicalToDeviceUnits(560);
+            var wanted = Math.Clamp((int)(split.Width * 0.34), min, max);
+            // Juda tor oynada asosiy sahifa uchun joy qolsin
+            wanted = Math.Min(wanted, Math.Max(LogicalToDeviceUnits(240), split.Width - LogicalToDeviceUnits(260)));
+            split.SplitterDistance = Math.Max(LogicalToDeviceUnits(200), split.Width - wanted - split.SplitterWidth);
+            return true;
+        }
+        catch { return false; /* o'lcham hali yo'q */ }
     }
 
     protected override void Dispose(bool disposing)
@@ -332,6 +524,7 @@ public sealed class WebTab : UserControl
         {
             Marking?.Dispose();
             fixTimer?.Dispose();
+            floatForm?.Dispose();
             view.Dispose();
         }
         base.Dispose(disposing);

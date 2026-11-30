@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Threading;
 using Ishonch.ComWorker;
@@ -7,7 +7,12 @@ using Ishonch.ComWorker;
 //            failonce (FAKE_MARKER fayli yo'q bo'lsa — yaratadi va ulanishda xato beradi; keyingi jarayon ulanadi)
 //            directonly (ProgID ro'yxatdan o'tmagan, DLL yo'li bilan ulanadi) · needversion (faqat 8.3.24 DLL bilan ulanadi)
 var mode = Environment.GetEnvironmentVariable("FAKE_MODE") ?? "ok";
-return WorkerLoop.Run(Console.In, Console.Out, new FakeBackend(mode));
+// Haqiqiy worker (IshonchComWorker) kabi: oqimlar to'g'ridan-to'g'ri UTF-8 — konsol kod sahifasi (866, 437…) kirill
+// matnlarni (login, registr nomlari, 1C xatolari) buzmasin
+var utf8 = new System.Text.UTF8Encoding(false);
+var input = new System.IO.StreamReader(Console.OpenStandardInput(), utf8);
+var output = new System.IO.StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = false };
+return WorkerLoop.Run(input, output, new FakeBackend(mode));
 
 sealed class FakeBackend(string mode) : IWorkerBackend
 {

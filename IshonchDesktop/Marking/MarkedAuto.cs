@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.Json;
 using IshonchDesktop.Models;
 using IshonchDesktop.UI;
@@ -57,7 +57,7 @@ public sealed class MarkedAuto : IDisposable
             .ish-go { flex:3 1 auto; padding:10px 8px; font-size:13px; }
             #ishAuto input.ish-bad { border-color:#ef4444; outline:2px solid #fecaca; }`;
           const send = (action) => {
-            const q = (n) => document.querySelector('#ishAuto [data-x="' + n + '"], #ishCount [data-x="' + n + '"]');
+            const q = (n) => document.querySelector('#ishAuto [data-x="' + n + '"], #ishAutoAct [data-x="' + n + '"], #ishCount [data-x="' + n + '"]');
             window.chrome?.webview?.postMessage({ kind: 'ishAuto', action,
               warehouse: q('wh')?.value || '', count: Number(q('count')?.value) || 1, post: !!q('post')?.checked, invDate: q('inv')?.value || '',
               markup: Number(String(q('markup')?.value || '0').replace(',', '.')) || 0 });
@@ -73,6 +73,8 @@ public sealed class MarkedAuto : IDisposable
             q('sellDoc').disabled = !!s.running;
             q('pause').disabled = !s.running;
             q('pause').textContent = s.paused ? '▶ Davom' : '⏸ Pauza';
+            // Ish boshlanganda ① Sozlamalar yig'iladi (jurnal va holat ko'rinsin), tugagach o'z holicha qoladi
+            if (!!s.running !== !!window.__ishWasRunning) { window.__ishWasRunning = !!s.running; if (s.running) window.__ishSettingsOpen?.(false); }
             const st = document.getElementById('ishAutoStatus');
             if (st) { st.textContent = s.status || ''; st.className = 'ish-st ' + (s.level || ''); }
           };
@@ -101,13 +103,13 @@ public sealed class MarkedAuto : IDisposable
             box.innerHTML = (inSlots ? '' : '<div class="ish-h">⚡ Avtomatik cheklar</div>') +
               '<div class="row"><label class="field" style="flex:1 1 100%"><span>Inventarizatsiya sanasi va vaqti</span><input class="inp" data-x="inv" type="datetime-local" step="1"></label></div>' +
               '<div class="row"><label class="field" style="flex:1 1 100%"><span>Sklad (1C dagi nomi)</span><input class="inp" data-x="wh" type="text" placeholder="masalan: МАРКИРОВАН (EPOS)"></label></div>' +
-              '<div class="row"><label style="align-self:flex-end;padding-bottom:6px"><input type="checkbox" data-x="post"> Provesti qilish</label></div>' +
+              (inSlots ? '' : '<div class="row"><label style="align-self:flex-end;padding-bottom:6px"><input type="checkbox" data-x="post"> Provesti qilish</label></div>') +
               (inSlots ? '' : '<div class="muted">Umumiy summa — pastdagi «Maqsad summa» maydoniga (hamma cheklar uchun).</div>');
             const act = document.createElement('div');
             act.id = 'ishAutoAct'; act.className = inSlots ? 'ish-in' : 'ish-auto';
-            act.innerHTML = '<div class="row"><button class="b primary ish-go" data-x="go">▶ Avto boshlash</button><button class="b small" data-x="pause" disabled>⏸ Pauza</button><button class="b small" data-x="stop" disabled title="Joriy tovar tugagach chek terilgani bilan yopiladi va provesti qilinadi, terilmagan summa maydonga qaytadi. Chekni yopmasdan to‘xtatish — «⏸ Pauza» (shu joyidan davom etadi)">■ To‘xtatish</button></div>' +
-              '<div class="row"><button class="b small" data-x="sellDoc" title="1C da hozir ochiq turgan Реализация hujjatini (dastur yaratmagan bo‘lsa ham) markirovka kodlari bilan E-POS orqali sotish">📄 Ochiq 1C hujjatini E-POS orqali sotish</button></div>' +
-              '<div class="row"><button class="b small" data-x="reset" title="Jarayonni to‘xtatadi, joriy chekni tozalaydi va keyingi «Avto boshlash» da inventarizatsiyani qaytadan yangilaydi. Ishlatilgan kodlar va xato bazasi saqlanadi">⟲ Boshiga qaytarish va inventarizatsiyani yangilash</button></div>' +
+            act.innerHTML = (inSlots ? '<div class="row"><label><input type="checkbox" data-x="post"> Hujjatlarni provesti qilish</label></div>' : '') +
+              '<div class="row"><button class="b primary ish-go" data-x="go">▶ Boshlash</button><button class="b small" data-x="pause" disabled>⏸ Pauza</button><button class="b small" data-x="stop" disabled title="Joriy tovar tugagach chek terilgani bilan yopiladi va provesti qilinadi, terilmagan summa maydonga qaytadi. Chekni yopmasdan to‘xtatish — «⏸ Pauza» (shu joyidan davom etadi)">■ To‘xtatish</button></div>' +
+              '<div class="row"><button class="b small" data-x="sellDoc" title="1C da hozir ochiq turgan Реализация hujjatini (dastur yaratmagan bo‘lsa ham) markirovka kodlari bilan E-POS orqali sotish">📄 Ochiq hujjatni sotish</button><button class="b small" data-x="reset" title="Jarayonni to‘xtatadi, joriy chekni tozalaydi va keyingi «Boshlash» da inventarizatsiyani qaytadan yangilaydi. Ishlatilgan kodlar va xato bazasi saqlanadi">⟲ Boshiga qaytarish</button></div>' +
               '<div class="ish-st" id="ishAutoStatus"></div>';
             // «Nechta chek» — «Maqsad summa» bilan bir qatorda, uning yonida
             const cnt = document.createElement('label');
@@ -129,12 +131,14 @@ public sealed class MarkedAuto : IDisposable
             act.querySelector('[data-x="stop"]').onclick = () => send('stop');
             act.querySelector('[data-x="sellDoc"]').onclick = () => send('sellDoc');
             act.querySelector('[data-x="pause"]').onclick = () => send('pause');
-            act.querySelector('[data-x="reset"]').onclick = () => { if (confirm('Joriy chek tozalanib, inventarizatsiya keyingi «Avto boshlash» da qaytadan yangilansinmi? (ishlatilgan kodlar va xato bazasi saqlanadi)')) send('reset'); };
+            act.querySelector('[data-x="reset"]').onclick = () => { if (confirm('Joriy chek tozalanib, inventarizatsiya keyingi «Boshlash» da qaytadan yangilansinmi? (ishlatilgan kodlar va xato bazasi saqlanadi)')) send('reset'); };
             box.querySelector('[data-x="inv"]').onchange = () => send('save');
             box.querySelector('[data-x="wh"]').onchange = () => send('save');
             cnt.querySelector('[data-x="count"]').onchange = () => send('save');
-            box.querySelector('[data-x="post"]').onchange = () => send('save');
+            (box.querySelector('[data-x="post"]') || act.querySelector('[data-x="post"]')).onchange = () => send('save');
             const s = window.__ishAutoState; if (s) window.__ishAutoApply({ ...s, init: true });
+            // Sklad va sana kiritilgan bo'lsa ① Sozlamalar yig'iq ochiladi (kam o'zgaradi) — jurnalga joy qoladi
+            setTimeout(() => { if (box.querySelector('[data-x="wh"]').value.trim() && box.querySelector('[data-x="inv"]').value) window.__ishSettingsOpen?.(false); }, 300);
           };
           setInterval(build, 500);
         })();
@@ -226,6 +230,7 @@ public sealed class MarkedAuto : IDisposable
         if (report && level is "warn" or "err") ProblemLog.Report(Feature.Marked, level, text, baseEntry, details);
         statusText = text;
         statusLevel = level;
+        if (level is "warn" or "err") oneC.PanelAttention(); // yig'ilgan suzuvchi panel ko'rinsin
         if (panel.IsDisposed) return;
         if (panel.InvokeRequired) { try { panel.BeginInvoke(() => Push()); } catch { } return; }
         Push();
@@ -299,7 +304,7 @@ public sealed class MarkedAuto : IDisposable
                 await PanelClickAsync("abort", CancellationToken.None);
                 Status("Majburan to'xtatildi va joriy chek tozalandi (1C sahifasi qayta yuklanadi). Ombor qoldig‘i saqlandi.", "warn");
             }
-            else Status("Boshiga qaytarildi: joriy chek tozalandi. Inventarizatsiya keyingi «▶ Avto boshlash» da qaytadan yangilanadi.", "ok");
+            else Status("Boshiga qaytarildi: joriy chek tozalandi. Inventarizatsiya keyingi «▶ Boshlash» da qaytadan yangilanadi.", "ok");
             // Bitta tugma: boshiga qaytarish inventarizatsiyani ham yangilashga qo'yadi (ishlatilgan markirovkalar saqlanadi)
             prefs.CapturedOn = null;
             settings.Save();
@@ -429,9 +434,9 @@ public sealed class MarkedAuto : IDisposable
             var r = await runner.PostCurrentAsync();
             if (!r.Ok) throw new OneCException("Chekni provesti qilib bo'lmadi: " + string.Join(" | ", r.Messages.Take(2)));
             done = true;
-            Status(finishing ? "To'xtatildi: terilgan qismi bilan chek yopildi va provesti qilindi ✓ Qolgani uchun summani kiritib «▶ Avto boshlash» ni bosing." : "Chek davom ettirildi va provesti qilindi ✓", "ok");
+            Status(finishing ? "To'xtatildi: terilgan qismi bilan chek yopildi va provesti qilindi ✓ Qolgani uchun summani kiritib «▶ Boshlash» ni bosing." : "Chek davom ettirildi va provesti qilindi ✓", "ok");
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { Status("To'xtatildi — «▶ Avto boshlash» bosilsa yana qolgan joyidan davom ettirish taklif qilinadi.", "warn"); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { Status("To'xtatildi — «▶ Boshlash» bosilsa yana qolgan joyidan davom ettirish taklif qilinadi.", "warn"); }
         catch (OneCException e) { Status(e.Message, "err"); }
         catch (Exception e) { Log.Error("MarkedAuto", e); Status("Kutilmagan xato: " + e.Message, "err"); }
         finally
@@ -478,7 +483,7 @@ public sealed class MarkedAuto : IDisposable
             var cleared = Str(await PanelStateAsync(ct), "start") != "Davom";
             cts.Dispose(); cts = null;
             Status(cleared
-                ? "Panelda oldingi tugallanmagan chek bor edi — u tozalandi. «Maqsad summa» ni kiriting va «▶ Avto boshlash» ni qayta bosing."
+                ? "Panelda oldingi tugallanmagan chek bor edi — u tozalandi. «Maqsad summa» ni kiriting va «▶ Boshlash» ni qayta bosing."
                 : "Panelda tugallanmagan chek bor va uni tozalab bo'lmadi: «③ Qo'lda boshqarish» → «⛔ To'liq to'xtatish» ni ikki marta bosing, keyin qayta boshlang.", cleared ? "warn" : "err");
             return;
         }
@@ -793,7 +798,7 @@ public sealed class MarkedAuto : IDisposable
     }
 
     static string RestNote(decimal? closed, decimal? rest) => closed is null ? "" :
-        $" Chek jami: {closed:N0} so'm." + (rest is > 0 ? $" Qolgan {rest:N0} so'm «Maqsad summa» ga yozildi — «▶ Avto boshlash» bosilsa yangi chekka teriladi." : "");
+        $" Chek jami: {closed:N0} so'm." + (rest is > 0 ? $" Qolgan {rest:N0} so'm «Maqsad summa» ga yozildi — «▶ Boshlash» bosilsa yangi chekka teriladi." : "");
 
     bool sellingDoc;
 

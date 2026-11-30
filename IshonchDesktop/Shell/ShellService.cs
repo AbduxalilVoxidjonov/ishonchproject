@@ -78,7 +78,7 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
     {
         var pins = settings.PinnedBases;
         return new ShellStateDto(
-            new AppDto(AppInfo.DisplayName, AppInfo.Text, AppInfo.SupportPhone, AppInfo.SupportTelegram, Paths.AppData, OperatingSystem.IsWindows() ? "windows" : "mac"),
+            new AppDto(AppInfo.DisplayName, AppInfo.Text, AppInfo.SupportPhone, AppInfo.SupportTelegram, Paths.AppData, OperatingSystem.IsWindows() ? "windows" : "mac", FullUi),
             store.Bases.Select(b => ShellProtocol.ToDto(b, pins)).ToList(),
             selectedId is int id && store.Bases.Any(b => b.Id == id) ? id : null,
             update);
@@ -345,6 +345,9 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
 
     /// <summary>Bu kompyuterda 1C COM ishlatsa bo'ladimi (faqat Windows).</summary>
     protected virtual bool ComSupported => false;
+
+    /// <summary>To'liq ko'rinish (sinov nusxasi) yoki reliz ko'rinishi — bo'limlarni shell-ui o'zi yashiradi.</summary>
+    protected virtual bool FullUi => true;
 
     /// <summary>1C platformasi va COM holati (foydalanuvchiga matn).</summary>
     protected virtual string ComStatus() => "1C COM faqat Windows da ishlaydi — bu kompyuterda OData (veb-server) orqali ulaniladi.";

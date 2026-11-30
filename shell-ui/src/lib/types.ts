@@ -28,6 +28,8 @@ export interface AppInfo {
   dataFolder: string;
   /** "windows" yoki "mac": macOS da Windows ga xos bo'limlar ko'rsatilmaydi. */
   platform: 'windows' | 'mac';
+  /** To'liq ko'rinish (sinov nusxasi). false — reliz ko'rinishi: faqat bazalar, E-POS cheklari, sotilmaydigan kodlar, qisqa sozlamalar. */
+  full?: boolean;
 }
 
 export interface ShellState {

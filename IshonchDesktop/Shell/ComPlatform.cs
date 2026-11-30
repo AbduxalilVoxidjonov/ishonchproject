@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.Versioning;
 using IshonchCore.OneC.Com;
@@ -138,9 +138,10 @@ public static class ComPlatform
         var installs = Installs();
         if (installs.Count == 0)
             return ThinClientOnly() is { } thin
-                ? $"Kompyuterda faqat 1C yupqa klienti bor ({thin}) — unda COM komponenti (comcntr.dll) bo'lmaydi. COM uchun 1C:Предприятие " +
-                  "platformasini to'liq o'rnating (o'rnatishda «Сервер 1С:Предприятия» shart emas, «1С:Предприятие» va «Модули расширения» yetarli). Hozircha OData ishlatiladi."
-                : "1C platformasi topilmadi (comcntr.dll yo'q). COM ishlamaydi — OData ishlatiladi.";
+                ? $"Bu kompyuterda faqat 1C yupqa klienti o'rnatilgan ({thin}) — unda COM qismi (comcntr.dll) bo'lmaydi, shuning uchun COM ishlamaydi. " +
+                  "Bazalar serverda turgani muammo emas: COM serverdagi bazaga ham ulanadi, faqat shu kompyuterda 1C platformasi to'liq o'rnatilgan bo'lishi kerak " +
+                  "(«1С:Предприятие» va «Модули расширения», serverdagi versiya bilan bir xil) — buni administrator o'rnatadi. Hozircha «1C oynasi» usulini tanlang."
+                : "1C platformasi topilmadi (comcntr.dll yo'q) — COM ishlamaydi. «1C oynasi» usulini tanlang yoki shu kompyuterga 1C platformasini to'liq o'rnating.";
         var newest = installs[0];
         var regs = Registrations().ToList();
         var registered = regs.Count == 0
@@ -151,21 +152,30 @@ public static class ComPlatform
     }
 
     /// <summary>
-    /// comcntr.dll topilmaganda: %LOCALAPPDATA%\Programs\1cv8* da yupqa klient (bin\1cv8c.exe) o'rnatilganmi — shu bo'lsa uning
-    /// versiyasi (foydalanuvchiga nega COM ishlamasligini aniq aytish uchun), aks holda null.
+    /// comcntr.dll topilmaganda: yupqa klient (bin\1cv8c.exe, comcntr.dll siz) o'rnatilganmi — %LOCALAPPDATA%\Programs\1cv8*,
+    /// Program Files\1cv8* va Program Files (x86)\1cv8* da. Shu bo'lsa uning versiyasi (foydalanuvchiga nega COM ishlamasligini aniq
+    /// aytish uchun), aks holda null.
     /// </summary>
     static string? ThinClientOnly()
     {
-        var programs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs");
-        try
+        var roots = new[]
         {
-            if (!Directory.Exists(programs)) return null;
-            foreach (var root in Directory.EnumerateDirectories(programs, "1cv8*"))
-            foreach (var dir in Directory.EnumerateDirectories(root))
-                if (File.Exists(Path.Combine(dir, "bin", "1cv8c.exe")) && !File.Exists(Path.Combine(dir, "bin", "comcntr.dll")))
-                    return Path.GetFileName(dir);
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+        };
+        foreach (var programs in roots.Where(r => r.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                if (!Directory.Exists(programs)) continue;
+                foreach (var root in Directory.EnumerateDirectories(programs, "1cv8*"))
+                foreach (var dir in Directory.EnumerateDirectories(root))
+                    if (File.Exists(Path.Combine(dir, "bin", "1cv8c.exe")) && !File.Exists(Path.Combine(dir, "bin", "comcntr.dll")))
+                        return Path.GetFileName(dir);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         return null;
     }
 

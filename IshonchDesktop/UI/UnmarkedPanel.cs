@@ -48,6 +48,14 @@ public sealed class UnmarkedPanel : UserControl
     readonly Button close = PanelStyle.Secondary(new Button { Text = "✕", Width = 32, Dock = DockStyle.Right });
     readonly RichTextBox logBox = new() { ReadOnly = true, Dock = DockStyle.Fill, BackColor = Color.White, Font = new Font("Consolas", 9f), BorderStyle = BorderStyle.None };
     CancellationTokenSource? cts;
+    readonly ProgressBar progressBar = new() { Height = 10, Style = ProgressBarStyle.Continuous };
+    readonly Label progressText = new() { Dock = DockStyle.Top, Height = 24, Font = PanelStyle.Bold, ForeColor = Color.FromArgb(15, 23, 42), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+    Panel? progressCard;
+    Action<bool>? openSettings, openChecks;
+    int progressNow, progressTotal, progressDone;
+    decimal progressSum;
+    static readonly System.Text.RegularExpressions.Regex ReceiptHead = new(@"^— (\d+)/(\d+)-chek —$");
+    static readonly System.Text.RegularExpressions.Regex ReceiptPosted = new(@"^(\d+)-chek (provesti qilindi|yozildi)[^≈]*(≈([\d\s .,]+) so'm)?");
 
     public string BaseTitle { get; }
     public bool Running { get; private set; }
@@ -105,20 +113,39 @@ public sealed class UnmarkedPanel : UserControl
             g.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100 - leftPercent));
             return g;
         }
-        Panel Section(string number, string caption, TableLayoutPanel g, Control? below = null)
+        // Karta sarlavhasi bosilsa yig'iladi/yoyiladi: yig'ilganda bir qatorda qisqa xulosa (sklad · foiz · sana) — jurnalga joy qoladi
+        (Panel Card, Action<bool> SetOpen) Section(string number, string caption, TableLayoutPanel g, Func<string> summary, Control? below = null)
         {
-            var c = PanelStyle.CardPanel(new Padding(12, 8, 4, 6));
+            var c = PanelStyle.CardPanel(new Padding(12, 6, 4, 4));
             c.Dock = DockStyle.Top;
-            var head = new Label { Text = number + "  " + caption, Dock = DockStyle.Top, Height = 26, Font = PanelStyle.Bold, ForeColor = PanelStyle.Accent, TextAlign = ContentAlignment.MiddleLeft };
+            var head = new Label
+            {
+                Dock = DockStyle.Top, Height = 26, Font = PanelStyle.Bold, ForeColor = PanelStyle.Accent, TextAlign = ContentAlignment.MiddleLeft,
+                AutoEllipsis = true, Cursor = Cursors.Hand,
+            };
+            tips.SetToolTip(head, "Bosing — yig'ish / yoyish");
             if (below is not null) c.Controls.Add(below);
             c.Controls.Add(g);
             c.Controls.Add(head);
+            var open = true;
             // Kartaning balandligi ichidagiga moslanadi
-            void Fit() => c.Height = head.Height + g.PreferredSize.Height + (below?.Height ?? 0) + c.Padding.Vertical + 2;
+            void Fit()
+            {
+                head.Text = open ? $"{number}  {caption}  ▾" : $"{number}  {caption}  ▸   {summary()}";
+                c.Height = head.Height + (open ? g.PreferredSize.Height + (below?.Height ?? 0) : 0) + c.Padding.Vertical + 2;
+            }
+            void SetOpen(bool on)
+            {
+                open = on;
+                g.Visible = on;
+                if (below is not null) below.Visible = on;
+                Fit();
+            }
+            head.Click += (_, _) => SetOpen(!open);
             Load += (_, _) => Fit();
             g.SizeChanged += (_, _) => Fit();
             c.Height = 200;
-            return c;
+            return (c, SetOpen);
         }
 
         var setGrid = Grid(64);
@@ -127,7 +154,9 @@ public sealed class UnmarkedPanel : UserControl
         var dateField = Field("Inventarizatsiya sanasi va vaqti", inventoryDate, "Qoldiq shu sana va vaqt holatida olinadi");
         setGrid.Controls.Add(dateField, 0, 1);
         setGrid.SetColumnSpan(dateField, 2);
-        var setCard = Section("①", "Sozlamalar", setGrid);
+        var (setCard, setOpen) = Section("①", "Sozlamalar", setGrid,
+            () => $"{(warehouse.Text.Trim() is { Length: > 0 } w ? w : "sklad?")} · {percent.Text}% · {inventoryDate.Value:dd.MM HH:mm}");
+        openSettings = setOpen;
 
         var checkGrid = Grid(64);
         checkGrid.Controls.Add(Field("Umumiy summa (NDS bilan, so'm)", target, "Hamma cheklarning jami summasi — cheklarga har xil bo'linadi"), 0, 0);
@@ -137,7 +166,9 @@ public sealed class UnmarkedPanel : UserControl
         var checks = new Panel { Dock = DockStyle.Top, Height = 48, Padding = new Padding(0, 2, 0, 0), BackColor = PanelStyle.Card };
         checks.Controls.Add(refresh);
         checks.Controls.Add(post);
-        var checkCard = Section("②", "Cheklar", checkGrid, checks);
+        var (checkCard, checkOpen) = Section("②", "Cheklar", checkGrid,
+            () => $"{target.Text} so'm · {count.Value} ta chek · {lines.Value} qator", checks);
+        openChecks = checkOpen;
 
         var buttons = new TableLayoutPanel { Dock = DockStyle.Top, Height = 48, ColumnCount = 3, Padding = new Padding(0, 8, 0, 4) };
         buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
@@ -147,11 +178,15 @@ public sealed class UnmarkedPanel : UserControl
         buttons.Controls.Add(pause, 1, 0);
         buttons.Controls.Add(stop, 2, 0);
 
-        var hint = new Label
-        {
-            Dock = DockStyle.Top, Height = 48, Padding = new Padding(2, 0, 2, 4), ForeColor = PanelStyle.Muted,
-            Text = "Summa cheklarga har xil bo'linadi. Inventarizatsiya → Без НДС → foiz → 12% → tepadan N qator → miqdorlar → provesti. Ish paytida 1C ga tegmang.",
-        };
+        // Joriy holat: nechanchi chek ketyapti, nechtasi tayyor — doim ko'rinib turadi (jurnalni o'qish shart emas)
+        var progressCard = PanelStyle.CardPanel(new Padding(10, 6, 10, 8));
+        progressCard.Dock = DockStyle.Top;
+        progressCard.Height = 56;
+        progressCard.Visible = false;
+        progressBar.Dock = DockStyle.Top;
+        progressCard.Controls.Add(progressBar);
+        progressCard.Controls.Add(progressText);
+        this.progressCard = progressCard;
 
         // Jurnal kartasi
         var logCard = PanelStyle.CardPanel(new Padding(8));
@@ -160,14 +195,22 @@ public sealed class UnmarkedPanel : UserControl
         logCard.Controls.Add(new Label { Text = "Jurnal", Dock = DockStyle.Top, Height = 20, Font = PanelStyle.Bold, ForeColor = Color.FromArgb(51, 65, 85) });
 
         Controls.Add(logCard);
-        Controls.Add(hint);
-        var eposRow = new Panel { Dock = DockStyle.Top, Height = 84, Padding = new Padding(0, 0, 0, 6) };
-        eposRow.Controls.Add(epos);
-        eposRow.Controls.Add(sellDoc);
+        // E-POS tugmalari bir qatorda yonma-yon
+        var eposRow = new TableLayoutPanel { Dock = DockStyle.Top, Height = 46, ColumnCount = 2, Padding = new Padding(0, 0, 0, 6) };
+        eposRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        eposRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        epos.Margin = new Padding(0, 0, 4, 0);
+        sellDoc.Margin = new Padding(4, 0, 0, 0);
+        sellDoc.Dock = DockStyle.Fill;
+        sellDoc.Text = "📄  Ochiq hujjatni sotish";
+        tips.SetToolTip(sellDoc, "1C da hozir ochiq turgan Реализация hujjatini E-POS orqali sotish");
+        eposRow.Controls.Add(epos, 0, 0);
+        eposRow.Controls.Add(sellDoc, 1, 0);
         eposRow.Visible = baseEntry is not null && getSoliqTab is not null;
         epos.Click += (_, _) => ChooseReceiptToSell();
         sellDoc.Click += async (_, _) => await SellOpenDocumentAsync();
         Controls.Add(eposRow);
+        Controls.Add(progressCard);
         Controls.Add(buttons);
         Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8 });
         Controls.Add(checkCard);
@@ -197,7 +240,7 @@ public sealed class UnmarkedPanel : UserControl
         if (IsDisposed) return;
         var left = posted.Items.Count(p => !p.Sold);
         epos.Enabled = left > 0 && !Running;
-        epos.Text = left > 0 ? $"🧾  E-POS orqali sotish ({left} ta chek)" : "🧾  E-POS orqali sotish";
+        epos.Text = left > 0 ? $"🧾  E-POS sotish ({left} ta chek)" : "🧾  E-POS sotish";
     }
 
     /// <summary>Sotilmagan chekni tanlaydi (bittasi bo'lsa — o'zi) va E-POS sotish oynasini ochadi.</summary>
@@ -298,6 +341,9 @@ public sealed class UnmarkedPanel : UserControl
         logBox.SelectionColor = color;
         logBox.AppendText($"{DateTime.Now:HH:mm:ss}  {text}\n");
         logBox.ScrollToCaret();
+        UpdateProgress(text);
+        // Yig'ilgan suzuvchi panel: xato yoki ogohlantirish bo'lsa ko'rinsin
+        if (level is "err" or "warn") tab.PanelAttention();
     }
 
     static decimal? Parse(string s) =>
@@ -358,7 +404,17 @@ public sealed class UnmarkedPanel : UserControl
         pause.Enabled = true;
         stop.Enabled = true;
         cts = new CancellationTokenSource();
-        if (!resume) logBox.Clear();
+        if (!resume)
+        {
+            logBox.Clear();
+            progressNow = progressDone = 0;
+            progressSum = 0;
+        }
+        progressTotal = (int)count.Value;
+        ShowProgress();
+        // Ish paytida sozlamalar yig'iladi — jurnal va holat ko'rinib tursin
+        openSettings?.Invoke(false);
+        openChecks?.Invoke(false);
         try
         {
             if (prefs.RefreshInventory && prefs.Warehouse.Length == 0)
@@ -399,6 +455,8 @@ public sealed class UnmarkedPanel : UserControl
             {
                 start.Text = "▶  Boshlash";
                 start.Enabled = true;
+                ShowProgress();
+                openChecks?.Invoke(true);
                 UpdateEposButton();
                 pause.Enabled = false;
                 stop.Enabled = false;
@@ -406,6 +464,37 @@ public sealed class UnmarkedPanel : UserControl
             cts?.Dispose();
             cts = null;
         }
+    }
+
+    /// <summary>Jurnal yozuvidan joriy holat: «— 8/100-chek —» → nechanchi chek; «8-chek provesti qilindi ✓ (… ≈69 499 282,96 so'm)» → tayyorlar va summa.</summary>
+    void UpdateProgress(string text)
+    {
+        if (progressCard is null) return;
+        var h = ReceiptHead.Match(text);
+        if (h.Success)
+        {
+            progressNow = int.Parse(h.Groups[1].Value);
+            progressTotal = int.Parse(h.Groups[2].Value);
+        }
+        else
+        {
+            var p = ReceiptPosted.Match(text);
+            if (!p.Success) return;
+            progressDone = Math.Max(progressDone + 1, int.Parse(p.Groups[1].Value));
+            if (p.Groups[4].Success && decimal.TryParse(System.Text.RegularExpressions.Regex.Replace(p.Groups[4].Value, @"[^\d,]", "").Replace(',', '.'), NumberStyles.Number, CultureInfo.InvariantCulture, out var sum))
+                progressSum += sum;
+        }
+        ShowProgress();
+    }
+
+    void ShowProgress()
+    {
+        if (progressCard is null || progressTotal <= 0) return;
+        progressCard.Visible = true;
+        progressBar.Maximum = progressTotal;
+        progressBar.Value = Math.Clamp(progressDone, 0, progressTotal);
+        var state = Running ? $"{progressNow}/{progressTotal}-chek ishlanmoqda" : $"{progressDone}/{progressTotal} ta chek tayyor";
+        progressText.Text = state + $"  ·  tayyor: {progressDone}" + (progressSum > 0 ? $"  ·  ≈{progressSum.ToString("N0", CultureInfo.GetCultureInfo("ru-RU"))} so'm" : "");
     }
 
     protected override void Dispose(bool disposing)

@@ -288,6 +288,8 @@ public sealed class ShellHost : UserControl, IUpdateView
 
         readonly Dictionary<string, OneCWebReports> webReports = new();
 
+        protected override bool FullUi => AppInfo.FullUi;
+
         protected override IOneCWebReports? WebReports(BaseEntry b) =>
             host.OneCTab is not { } open ? null
                 : webReports.TryGetValue(b.ProfileKey, out var w) ? w
