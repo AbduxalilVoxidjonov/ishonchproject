@@ -197,7 +197,9 @@ public sealed class WebTab : UserControl
         var core = view.CoreWebView2;
         core.Settings.AreDevToolsEnabled = true;
         core.Settings.IsZoomControlEnabled = true; // Ctrl + g'ildirak / "+" / "-" / 0 ham ishlaydi
-        view.ZoomFactor = ZoomStore.Get(ProfileKey);
+        // 1C bazalari doim 100% da ochiladi (tasodifan Ctrl+g'ildirak bilan o'zgargan masshtab keyingi safar qolmasin —
+        // 1C sahifasi oynaga o'zi moslanadi); boshqa tablar oxirgi masshtabini eslab qoladi
+        view.ZoomFactor = ProfileKey.StartsWith("1c-", StringComparison.OrdinalIgnoreCase) ? 1.0 : ZoomStore.Get(ProfileKey);
         UpdateZoomLabel();
         view.ZoomFactorChanged += (_, _) =>
         {
@@ -420,6 +422,9 @@ public sealed class WebTab : UserControl
             split.Panel2.Controls.Remove(panel);
             floatForm.Controls.Clear();
             floatForm.Controls.Add(panel);
+            // Boshqa panel ochildi: oldingisining holati («3/20-chek…») tugmada qolib ketmasin
+            panelStatus = "";
+            panelAlert = false;
         }
         // Bitta × qolsin: suzuvchi oynada panelning o'z «✕» i yashiriladi (oynaning × i yig'adi)
         SetOwnCloseVisible(panel, false);
@@ -440,7 +445,26 @@ public sealed class WebTab : UserControl
     {
         if (IsDisposed) return;
         if (InvokeRequired) { try { BeginInvoke(PanelAttention); } catch { /* tab yopilgan */ } return; }
-        if (floatShown && floatCollapsed) ExpandFloating();
+        // Yig'ilgan panel o'zi ochilib ketmaydi (1C da ishlashga xalal bermasin): tepadagi tugma «⚠» bilan belgilanadi
+        if (floatShown && floatCollapsed && !panelAlert) { panelAlert = true; UpdatePanelMenu(); }
+    }
+
+    string panelStatus = "";
+    bool panelAlert;
+
+    /// <summary>
+    /// Jarayonning qisqa holati (masalan «3/20-chek · ≈98 537 828 so'm»): panel yig'ilgan bo'lsa tepadagi «≡» tugmasida
+    /// ko'rinib turadi. Istalgan oqimdan chaqirish mumkin.
+    /// </summary>
+    public void SetPanelStatus(string text)
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired) { try { BeginInvoke(() => SetPanelStatus(text)); } catch { /* tab yopilgan */ } return; }
+        text = text.Replace('\n', ' ').Trim();
+        if (text.Length > 70) text = text[..70] + "…";
+        if (panelStatus == text) return;
+        panelStatus = text;
+        if (floatShown) UpdatePanelMenu();
     }
 
     void CollapseFloating()
@@ -455,6 +479,7 @@ public sealed class WebTab : UserControl
     {
         if (!floatShown || floatForm is not { IsDisposed: false } f) return;
         floatCollapsed = false;
+        panelAlert = false;
         f.Visible = Visible;
         if (f.Visible) { f.BringToFront(); f.Activate(); }
         UpdatePanelMenu();
@@ -462,7 +487,10 @@ public sealed class WebTab : UserControl
 
     void UpdatePanelMenu()
     {
-        panelMenu.Text = floatCollapsed ? "≡  Panel" : "−  Yig'ish";
+        panelMenu.Text = floatCollapsed ? "≡  " + (panelAlert ? "⚠ " : "") + (panelStatus.Length > 0 ? panelStatus : "Panel") : "−  Yig'ish";
+        panelMenu.ForeColor = floatCollapsed && panelAlert ? Color.FromArgb(180, 60, 0) : SystemColors.ControlText;
+        var w = TextRenderer.MeasureText(panelMenu.Text, panelMenu.Font).Width + LogicalToDeviceUnits(22);
+        panelMenu.Width = Math.Clamp(w, LogicalToDeviceUnits(84), LogicalToDeviceUnits(460));
         panelMenu.Invalidate();
     }
 
@@ -472,6 +500,16 @@ public sealed class WebTab : UserControl
         foreach (Control c in root.Controls)
         {
             if (c is Button { Text: "✕" } b) b.Visible = visible;
+            // Veb-panel (Markirovkali chek): sarlavhadagi «✕» (.ish-x) sahifa ichida yashiriladi
+            else if (c is Microsoft.Web.WebView2.WinForms.WebView2 { CoreWebView2: { } core })
+                try
+                {
+                    _ = core.ExecuteScriptAsync(
+                        "(()=>{const h=document.documentElement;h.dataset.ishFloat='" + (visible ? "0" : "1") + "';" +
+                        "if(!document.getElementById('ishFloatCss')){const s=document.createElement('style');s.id='ishFloatCss';" +
+                        "s.textContent='html[data-ish-float=\"1\"].ish-x{display:none!important}';document.head.appendChild(s);}})()");
+                }
+                catch (Exception e) { Log.Error("SetOwnCloseVisible", e); }
             else if (c.HasChildren) SetOwnCloseVisible(c, visible);
         }
     }
@@ -563,7 +601,7 @@ sealed class NavButton : Control
             using var b = new SolidBrush(down ? Color.FromArgb(203, 213, 225) : Color.FromArgb(226, 232, 240));
             if (text) { using var p = Rounded(r, d / 2); g.FillPath(b, p); } else g.FillEllipse(b, r);
         }
-        TextRenderer.DrawText(g, Text, Font, r, Enabled ? Color.FromArgb(51, 65, 85) : Color.FromArgb(176, 186, 200),
+        TextRenderer.DrawText(g, Text, Font, r, !Enabled ? Color.FromArgb(176, 186, 200) : ForeColor != SystemColors.ControlText ? ForeColor : Color.FromArgb(51, 65, 85),
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
     }
 

@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -120,16 +120,79 @@ public static class ProblemLog
         catch { /* jurnal yozilmasa ham ish davom etadi */ }
     }
 
+    /// <summary>
+    /// Qo'shimcha yuboruvchilar belgilari (fayl qo'shimchasi: ".tg", ".share"): har biri problems.jsonl ni o'z joyidan o'qiydi.
+    /// Fayl almashtirilganda ular ham hisobga olinadi — yuborib ulgurmagan yozuvlar 5 MB gacha o'chirilmaydi.
+    /// </summary>
+    internal static readonly HashSet<string> Cursors = new();
+
+    public static string CursorFile(string suffix) => FilePath + suffix;
+
+    internal static long ReadCursor(string suffix)
+    {
+        try { return long.TryParse(File.ReadAllText(CursorFile(suffix)).Trim(), out var v) ? v : 0; }
+        catch { return 0; }
+    }
+
+    internal static void WriteCursor(string suffix, long offset) => File.WriteAllText(CursorFile(suffix), offset.ToString());
+
+    /// <summary>Belgi hali yo'q bo'lsa — fayl oxiriga qo'yiladi (yangi yuboruvchi eski yozuvlarni yubormaydi).</summary>
+    internal static void InitCursorAtEnd(string suffix)
+    {
+        lock (Gate)
+        {
+            Cursors.Add(suffix);
+            if (!File.Exists(CursorFile(suffix))) WriteCursor(suffix, File.Exists(FilePath) ? new FileInfo(FilePath).Length : 0);
+        }
+    }
+
+    /// <summary>Belgidan keyingi to'liq qatorlar (oxiri \n bilan), ko'pi bilan maxBytes. Buzilgan qatorlar tashlanadi.</summary>
+    internal static (List<string> Lines, long Start, long End) ReadPending(string suffix, int maxBytes)
+    {
+        lock (Gate)
+        {
+            var lines = new List<string>();
+            if (!File.Exists(FilePath)) return (lines, 0, 0);
+            using var s = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var start = ReadCursor(suffix);
+            if (start > s.Length) { start = 0; WriteCursor(suffix, 0); }
+            s.Seek(start, SeekOrigin.Begin);
+            var buf = new byte[Math.Min(s.Length - start, maxBytes)];
+            var read = s.Read(buf, 0, buf.Length);
+            var last = Array.LastIndexOf(buf, (byte)'\n', Math.Max(0, read - 1));
+            if (last < 0)
+            {
+                if (read == maxBytes) WriteCursor(suffix, start + read); // bitta qator juda katta — o'tkazib yuboriladi
+                return (lines, start, start);
+            }
+            foreach (var l in Encoding.UTF8.GetString(buf, 0, last + 1).Split('\n'))
+            {
+                var t = l.Trim().TrimStart('﻿');
+                if (t.StartsWith('{') && t.EndsWith('}')) lines.Add(t);
+            }
+            return (lines, start, start + last + 1);
+        }
+    }
+
+    /// <summary>Yuborilgach belgi suriladi (shu orada fayl almashtirilgan bo'lsa — surilmaydi).</summary>
+    internal static void AdvanceCursor(string suffix, long start, long end)
+    {
+        lock (Gate)
+            if (ReadCursor(suffix) == start) WriteCursor(suffix, end);
+    }
+
     /// <summary>Fayl katta bo'lsa: hammasi yuborilgan bo'lsa o'chiriladi, aks holda 5 MB dan keyin eski nusxaga o'tkaziladi.</summary>
     static void Rotate()
     {
         var f = new FileInfo(FilePath);
         if (!f.Exists || f.Length < 2_000_000) return;
-        if (ReadSent() >= f.Length || f.Length > 5_000_000)
+        var othersDone = Cursors.All(c => !File.Exists(CursorFile(c)) || ReadCursor(c) >= f.Length);
+        if ((ReadSent() >= f.Length && othersDone) || f.Length > 5_000_000)
         {
             File.Copy(FilePath, FilePath + ".old", overwrite: true);
             File.Delete(FilePath);
             WriteSent(0);
+            foreach (var c in Cursors) if (File.Exists(CursorFile(c))) WriteCursor(c, 0);
         }
     }
 

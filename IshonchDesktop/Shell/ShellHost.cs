@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -57,6 +57,7 @@ public sealed class ShellHost : UserControl, IUpdateView
     public event Action<BaseEntry?>? OpenMarkCheck;
     public event Action? OpenElektr;
     public event Action? OpenCrm;
+    public event Action? OpenDidox;
     /// <summary>Yordam bo'limidagi amal (<see cref="ShellProtocol.HelpActions"/>).</summary>
     public event Action<string>? HelpAction;
     public event Action? CheckUpdatesClicked;
@@ -422,6 +423,7 @@ public sealed class ShellHost : UserControl, IUpdateView
                 case "batchDebtor": host.OpenBatchDebtor?.Invoke(); break;
                 case "elektr": host.OpenElektr?.Invoke(); break;
                 case "crm": host.OpenCrm?.Invoke(); break;
+                case "didox": host.OpenDidox?.Invoke(); break;
             }
         }
 

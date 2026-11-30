@@ -1,17 +1,23 @@
-import { Ban, BarChart3, CalendarCheck, Receipt, History, ListChecks, Moon, Settings, Sparkles, Sun, Users, type LucideIcon } from 'lucide-react';
-import type { SectionId } from '../lib/actions';
+import { useState } from 'react';
+import { Ban, BarChart3, CalendarCheck, ChevronDown, LayoutGrid, Receipt, History, ListChecks, Moon, Settings, Sparkles, Sun, Users, type LucideIcon } from 'lucide-react';
+import { actions, type ActionDef, type SectionId } from '../lib/actions';
 import { cx } from './ui';
 
 /**
  * Chap menyu: to'q yashil fon, ikki guruh — «Asosiy» (faqat bazalar) va «Yo'nalishlar» (hisobotlar, tekshiruvlar, E-POS,
- * AI, tarix, kundalik nazorat), pastda «Sozlamalar». Baza amallari (markirovka, dovernis…) faqat o'ng paneldagi
+ * AI, tarix, kundalik nazorat, sozlamalar). «Yo'nalishlar» yopilib-ochiladi: boshida yopiq, ochilsa — foydalanuvchi o'zi
+ * yopmaguncha ochiq qoladi (keyingi ishga tushishda ham). Baza amallari (markirovka, dovernis…) faqat o'ng paneldagi
  * baza kartasida — bu yerda takrorlanmaydi. Tor oynada faqat belgilar qoladi.
  */
+const NAV_OPEN_KEY = 'ishonch.navOpen';
+
 export function Sidebar({
-  section, onSection, version, dark, onToggleTheme, updateAvailable, full = true,
+  section, onSection, onTool, version, dark, onToggleTheme, updateAvailable, full = true,
 }: {
   section: SectionId;
   onSection: (s: SectionId) => void;
+  /** «Asosiy» dagi tezkor amallar (Main Ishonch, my.soliq.uz): bosilsa o'z tabi ochiladi. */
+  onTool: (a: ActionDef) => void;
   version: string;
   dark: boolean;
   onToggleTheme: () => void;
@@ -19,6 +25,14 @@ export function Sidebar({
   /** false — reliz ko'rinishi: faqat bazalar, E-POS cheklari va sotilmaydigan kodlar. */
   full?: boolean;
 }) {
+  const [open, setOpen] = useState(() => {
+    try { return localStorage.getItem(NAV_OPEN_KEY) === '1'; } catch { return false; }
+  });
+  const toggle = () => setOpen((v) => {
+    try { localStorage.setItem(NAV_OPEN_KEY, v ? '0' : '1'); } catch { /* saqlanmasa ham ishlaydi */ }
+    return !v;
+  });
+
   const base = 'group relative flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13.5px] font-medium transition-colors';
   const idle = 'text-slate-200/85 hover:bg-side-hover hover:text-white';
   const active = 'bg-side-active text-white';
@@ -36,6 +50,18 @@ export function Sidebar({
       {badge && <span className="ml-auto h-2 w-2 rounded-full bg-emerald-400 max-lg:absolute max-lg:right-2 max-lg:top-2" />}
     </button>
   );
+
+  // Tez-tez kerak bo'ladigan ikki amal bazalar ostida turadi: Main Ishonch (CRM) va my.soliq.uz (tanlangan baza firmasi uchun)
+  const tool = (key: string, title: string) => {
+    const a = actions.find((x) => x.key === key);
+    if (!a) return null; // bu platformada yo'q (macOS)
+    return (
+      <button key={key} onClick={() => onTool(a)} title={`${a.title} — ${a.description}`} className={cx(base, idle)}>
+        <a.icon className="h-[17px] w-[17px] shrink-0 text-side-muted group-hover:text-slate-100" aria-hidden />
+        <span className="truncate max-lg:hidden">{title}</span>
+      </button>
+    );
+  };
 
   const heading = (text: string) => (
     <>
@@ -57,20 +83,43 @@ export function Sidebar({
       <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto" aria-label="Bo'limlar">
         {heading('Asosiy')}
         {page('bases', 'Bazalar', Users)}
+        {tool('didox', 'Didox')}
+        {tool('soliq', 'my.soliq.uz')}
+        {tool('crm', 'Main Ishonch')}
+        {tool('elektr', 'Elektr (HET)')}
 
-        {heading("Yo'nalishlar")}
-        {full && page('reports', 'Hisobotlar', BarChart3)}
-        {full && page('checks', 'Hamma firmalar', ListChecks)}
-        {page('epos', 'E-POS cheklari', Receipt)}
-        {page('unsellable', 'Sotilmaydigan kodlar', Ban)}
-        {full && page('ai', 'AI yordamchi', Sparkles)}
-        {full && page('journal', 'Tarix', History)}
-        {full && page('today', 'Kundalik nazorat', CalendarCheck)}
+        <div className="my-2 border-t border-side-border lg:hidden" />
+        <button
+          onClick={toggle}
+          aria-expanded={open}
+          title={open ? "Yo'nalishlarni yopish" : "Yo'nalishlarni ochish"}
+          className={cx(
+            'group relative mb-1 mt-5 flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider transition-colors hover:bg-side-hover hover:text-white max-lg:mt-0 max-lg:justify-center max-lg:px-0 max-lg:py-2',
+            // Yopiq turganda ochiq sahifa shu guruh ichida bo'lsa — sarlavha belgilanadi (qayerdaligi ko'rinsin)
+            !open && section !== 'bases' ? 'bg-side-active text-white' : 'text-side-muted',
+          )}
+        >
+          <LayoutGrid className="h-[17px] w-[17px] shrink-0 lg:hidden" aria-hidden />
+          <span className="max-lg:hidden">Yo'nalishlar</span>
+          {!open && updateAvailable && <span className="h-2 w-2 rounded-full bg-emerald-400 max-lg:absolute max-lg:right-2 max-lg:top-2" />}
+          <ChevronDown className={cx('ml-auto h-3.5 w-3.5 shrink-0 transition-transform max-lg:hidden', !open && '-rotate-90')} aria-hidden />
+        </button>
+        {open && (
+          <>
+            {full && page('reports', 'Hisobotlar', BarChart3)}
+            {full && page('checks', 'Hamma firmalar', ListChecks)}
+            {page('epos', 'E-POS cheklari', Receipt)}
+            {page('unsellable', 'Sotilmaydigan kodlar', Ban)}
+            {full && page('ai', 'AI yordamchi', Sparkles)}
+            {full && page('journal', 'Tarix', History)}
+            {full && page('today', 'Kundalik nazorat', CalendarCheck)}
+            {page('help', 'Sozlamalar', Settings, updateAvailable)}
+          </>
+        )}
       </nav>
 
       <div className="flex flex-col gap-1 border-t border-side-border pt-3">
-        {page('help', 'Sozlamalar', Settings, updateAvailable)}
-        <div className="mt-2 flex items-center justify-between px-2 max-lg:flex-col max-lg:gap-2">
+        <div className="flex items-center justify-between px-2 max-lg:flex-col max-lg:gap-2">
           <span className="text-xs text-side-muted max-lg:hidden">v{version}</span>
           <button
             onClick={onToggleTheme}

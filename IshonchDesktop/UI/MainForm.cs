@@ -1,4 +1,4 @@
-using IshonchDesktop.Models;
+﻿using IshonchDesktop.Models;
 using UpdateInstaller = IshonchDesktop.Update.UpdateInstaller;
 using IshonchDesktop.Update;
 using IshonchDesktop.Shell;
@@ -59,11 +59,16 @@ public sealed class MainForm : Form
         home.OpenMarkCheck += OpenMarkCheck;
         home.OpenElektr += () => OpenElektrTab();
         home.OpenCrm += () => OpenCrmTab();
+        home.OpenDidox += () => OpenDidoxTab();
         home.SelectionChanged += b => settings.LastBaseId = b.Id;
 
         updater = new UpdateCoordinator(this, settings, home);
         problems = new ProblemSender(settings.Collector);
         problems.Start();
+        telegram = new TelegramSender(TelegramSender.BuiltIn);
+        telegram.Start();
+        share = new ShareSender(ShareSender.Configured);
+        share.Start();
         BuildMenu();
         UpdateInstaller.CleanupOld(Environment.ProcessPath ?? "");
 
@@ -84,6 +89,8 @@ public sealed class MainForm : Form
         FormClosed += (_, _) =>
         {
             problems.Dispose();
+            telegram.Dispose();
+            share.Dispose();
             if (updater.PendingRestart is { } exe)
                 try { UpdateInstaller.Launch(exe); } catch (Exception e) { Log.Error("restart", e); }
         };
@@ -97,6 +104,8 @@ public sealed class MainForm : Form
 
     readonly UpdateCoordinator updater;
     readonly ProblemSender problems;
+    readonly TelegramSender telegram;
+    readonly ShareSender share;
 
     /// <summary>Yangi interfeysdagi «Yordam va sozlamalar» bo'limi amallari.</summary>
     void BuildMenu()
@@ -153,6 +162,7 @@ public sealed class MainForm : Form
                 if (key == ElektrKey) OpenElektrTab(select: false);
                 else if (key == UnsellableKey) OpenUnsellableTab(select: false);
                 else if (key == CrmKey) OpenCrmTab(select: false);
+                else if (key == DidoxKey) OpenDidoxTab(select: false);
                 else if (key == "soliq") OpenSoliqTab(null, select: false);
                 else if (key.StartsWith("soliq-") && store.Bases.FirstOrDefault(b => "soliq-" + b.Inn == key) is { } sb) OpenSoliqTab(sb, select: false);
                 else if (store.Bases.FirstOrDefault(b => b.ProfileKey == key) is { } bb) OpenBase(bb, select: false);
@@ -349,6 +359,19 @@ public sealed class MainForm : Form
         var tab = new WebTab("Main Ishonch", CrmKey, "https://main.ishonchsale.uz/mf2/new-payments");
         tab.BeforeNavigate = t => Crm.ContractFiller.AttachAsync(t, () => store.Bases);
         return AddWebTab(tab, CrmKey, select);
+    }
+
+    const string DidoxKey = "didox";
+
+    /// <summary>Didox (didox.uz) — elektron hujjatlar kabineti, o'z profilida (kirish saqlanib qoladi).</summary>
+    WebTab OpenDidoxTab(bool select = true)
+    {
+        if (FindTab(DidoxKey) is { } existing)
+        {
+            if (select) tabs.SelectedTab = existing;
+            return existing.Controls.OfType<WebTab>().First();
+        }
+        return AddWebTab(new WebTab("Didox", DidoxKey, "https://didox.uz/"), DidoxKey, select);
     }
 
     WebTab OpenSoliqTab(BaseEntry? b, bool select = true)

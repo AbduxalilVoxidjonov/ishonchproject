@@ -80,6 +80,25 @@ reload.Load();
 Check(reload.Count == 6, "diskdan qayta o'qildi");
 Check(reload.Add(a) == 0, "qayta o'qilgandan keyin ham takrorlanmaydi");
 
+// ---- umumiy papka (fayl serveri) ----
+Console.WriteLine("Umumiy papka");
+{
+    var shareRoot = Path.Combine(tmp, "share");
+    var pcDir = Path.Combine(shareRoot, "KASSA1_ali");
+    Directory.CreateDirectory(pcDir);
+    var pcFile = Path.Combine(pcDir, "2026-11.jsonl");
+    string Line(string id, string msg) => $"{{\"id\":\"{id}\",\"time\":\"2026-11-30T21:45:00+05:00\",\"level\":\"err\",\"feature\":\"E-POS\",\"db\":\"baza96\",\"pc\":\"KASSA1\",\"message\":\"{msg}\"}}\n";
+    File.WriteAllText(pcFile, Line("s1", "birinchi") + Line("s2", "ikkinchi") + "{\"id\":\"s3\",\"mes");   // oxirgisi hali yozilmoqda
+    var shareStore = new ProblemStore(Path.Combine(tmp, "store-share"));
+    var reader = new ShareReader(shareRoot, shareStore.Folder);
+    Check(reader.Poll(shareStore) == 2, "papkadagi to'liq qatorlar o'qiladi (yarim qator kutadi)");
+    Check(reader.Poll(shareStore) == 0, "qayta o'qilganda takrorlanmaydi");
+    File.WriteAllText(pcFile, Line("s1", "birinchi") + Line("s2", "ikkinchi") + Line("s3", "uchinchi"));
+    Check(reader.Poll(shareStore) == 1 && shareStore.Snapshot().Any(p => p.Message == "uchinchi" && p.Source == "papka KASSA1_ali"), "yozib tugatilgan qator keyingi safar qo'shiladi");
+    Check(new ShareReader(shareRoot, shareStore.Folder).Poll(shareStore) == 0, "o'qilgan joy saqlanadi (yangi ishga tushishda ham)");
+    Check(new ShareReader(Path.Combine(tmp, "yoq"), shareStore.Folder).Poll(shareStore) == -1, "papka bo'lmasa -1");
+}
+
 // ---- HTTP + Ishonch dasturi ----
 Console.WriteLine("HTTP");
 int FreePort() { var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); var p = ((IPEndPoint)l.LocalEndpoint).Port; l.Stop(); return p; }

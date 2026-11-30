@@ -61,6 +61,9 @@ jobs:
           LogCollectorKey: ${{ secrets.LOG_COLLECTOR_KEY }}
           # Shartnoma maqsadini aniqlash uchun Gemini kaliti (Secrets: GEMINI_API_KEY); berilmasa maqsad oddiy qoidalar bilan
           GeminiApiKey: ${{ secrets.GEMINI_API_KEY }}
+          # Xatolarni Telegram botga yuborish (Secrets: TELEGRAM_BOT_TOKEN, Variables: TELEGRAM_CHAT_ID); berilmasa yuborilmaydi
+          TelegramBotToken: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TelegramChatId: ${{ vars.TELEGRAM_CHAT_ID }}
         run: >
           dotnet publish IshonchDesktop/IshonchDesktop.csproj -c Release -r win-x64 --self-contained true
           -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true

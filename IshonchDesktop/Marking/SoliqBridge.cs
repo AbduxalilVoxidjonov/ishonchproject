@@ -125,6 +125,122 @@ public static class SoliqBridge
     static bool NotFoundText(string body) =>
         Regex.IsMatch(body, "topilmadi|топилмади|не найден|not found", RegexOptions.IgnoreCase);
 
+    static object NotLoggedIn() => new { ok = true, verdict = "unknown", reason = NotLoggedInMessage, notLoggedIn = true };
+
+    /// <summary>Markirovka API si (sahifa ichidan, sayt tokeni bilan). null — token yo'q yoki javob tushunarsiz.</summary>
+    static async Task<(int Status, string Body)?> ApiCallAsync(Microsoft.Web.WebView2.Core.CoreWebView2 core, string code)
+    {
+        var expr = "(async()=>{const t=localStorage.getItem('token');if(!t)return JSON.stringify({noToken:true});"
+            + "const r=await fetch(" + JsonSerializer.Serialize(ApiUrl) + ",{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+t},"
+            + "body:JSON.stringify({lang:'uz_latn',language:'uz_latn',cis:" + JsonSerializer.Serialize(code) + "})});"
+            + "return JSON.stringify({status:r.status,body:await r.text()});})()";
+        var raw = await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+            JsonSerializer.Serialize(new { expression = expr, awaitPromise = true, returnByValue = true }));
+        using var outer = JsonDocument.Parse(raw);
+        if (!outer.RootElement.TryGetProperty("result", out var res) || !res.TryGetProperty("value", out var v) || v.ValueKind != JsonValueKind.String)
+            return null;
+        using var wrap = JsonDocument.Parse(v.GetString()!);
+        var w = wrap.RootElement;
+        if (w.TryGetProperty("noToken", out _)) return null;
+        return (w.GetProperty("status").GetInt32(), w.GetProperty("body").GetString() ?? "");
+    }
+
+    static readonly SemaphoreSlim RefreshGate = new(1, 1);
+    static DateTime lastRefresh = DateTime.MinValue;
+
+    /// <summary>
+    /// Seans eskirgan: my.soliq.uz sahifasi qayta yuklanadi — sayt kirish ma'lumotidan yangi token oladi. Bir nechta parallel
+    /// tekshiruv bir vaqtda 401 olsa, sahifa faqat bir marta yangilanadi (20 s ichida qayta yangilanmaydi).
+    /// </summary>
+    static async Task RefreshSessionAsync(WebTab tab, Microsoft.Web.WebView2.Core.CoreWebView2 core)
+    {
+        await RefreshGate.WaitAsync();
+        try
+        {
+            if (DateTime.UtcNow - lastRefresh < TimeSpan.FromSeconds(20)) return;
+            lastRefresh = DateTime.UtcNow;
+            IshonchDesktop.Models.Log.Write("my.soliq.uz seansi eskirgan (401) — sahifa yangilanmoqda");
+            core.Reload();
+            await tab.WaitNavigatedAsync();
+            await Task.Delay(2500);
+        }
+        catch (Exception e) { IshonchDesktop.Models.Log.Write("my.soliq.uz yangilash: " + e.Message); }
+        finally { RefreshGate.Release(); }
+    }
+
+    // ---- seansni tirik saqlash --------------------------------------------------------------------
+    // my.soliq.uz seansi bir muddat so'rov bo'lmasa tugaydi va keyingi tekshiruvlar «topilmadi»/401 qaytaradi.
+    // Shuning uchun oxirgi tekshirilgan kod bilan har 3 daqiqada bitta yengil so'rov yuboriladi (tab ochiq va kirilgan bo'lsa).
+
+    static System.Windows.Forms.Timer? keepAliveTimer;
+    // Har my.soliq.uz tabi (firma) uchun oxirgi muvaffaqiyatli tekshirilgan kod — seans shu kod bilan «turtib» turiladi
+    static readonly ConditionalWeakTable<WebTab, string[]> KeepAliveCodes = new();
+    static readonly List<WeakReference<WebTab>> KeepAliveTabs = new();
+    static bool keepAliveBusy;
+
+    static void KeepAlive(WebTab tab, string code)
+    {
+        if (KeepAliveCodes.TryGetValue(tab, out var slot)) slot[0] = code;
+        else
+        {
+            KeepAliveCodes.Add(tab, new[] { code });
+            lock (KeepAliveTabs) KeepAliveTabs.Add(new WeakReference<WebTab>(tab));
+        }
+        if (keepAliveTimer is not null || SynchronizationContext.Current is not WindowsFormsSynchronizationContext) return;
+        keepAliveTimer = new System.Windows.Forms.Timer { Interval = (int)TimeSpan.FromMinutes(3).TotalMilliseconds };
+        keepAliveTimer.Tick += async (_, _) => await PingAsync();
+        keepAliveTimer.Start();
+    }
+
+    static string KeepAliveCode(WebTab tab) => KeepAliveCodes.TryGetValue(tab, out var slot) ? slot[0] : "";
+
+    /// <summary>
+    /// Har ochiq my.soliq.uz tabiga bitta yengil so'rov. Seans tugagan bo'lsa (401) sahifaga tegilmaydi — foydalanuvchi u yerda
+    /// ishlayotgan bo'lishi mumkin; keyingi tekshiruvning o'zi sahifani yangilaydi. Hech qachon istisno tashlamaydi (taymerdan chaqiriladi).
+    /// </summary>
+    static async Task PingAsync()
+    {
+        if (keepAliveBusy) return;
+        keepAliveBusy = true;
+        try
+        {
+            List<WebTab> tabs;
+            lock (KeepAliveTabs)
+            {
+                KeepAliveTabs.RemoveAll(w => !w.TryGetTarget(out _));
+                tabs = KeepAliveTabs.Select(w => w.TryGetTarget(out var t) ? t : null).OfType<WebTab>().ToList();
+            }
+            foreach (var tab in tabs)
+            {
+                try
+                {
+                    var code = KeepAliveCode(tab);
+                    if (code.Length == 0 || tab.IsDisposed || tab.Core is not { } core) continue;
+                    if (!(core.Source ?? "").StartsWith(Origin, StringComparison.OrdinalIgnoreCase) || IsLoginPage(tab)) continue;
+                    var gate = ApiLock(tab);
+                    if (!await gate.WaitAsync(0)) continue; // hozir tekshiruv ketmoqda — seans baribir tirik
+                    try { await ApiCallAsync(core, code); }
+                    finally { gate.Release(); }
+                }
+                catch (Exception e) { IshonchDesktop.Models.Log.Write("my.soliq.uz seans tekshiruvi: " + e.Message); }
+            }
+        }
+        catch (Exception e) { IshonchDesktop.Models.Log.Write("my.soliq.uz seans tekshiruvi: " + e.Message); }
+        finally { keepAliveBusy = false; }
+    }
+
+    /// <summary>my.soliq.uz seansi tirikmi (401 emasmi). Sahifa qidiruvi «topilmadi» desa — seans tugaganini ajratish uchun.</summary>
+    static async Task<bool> SessionAliveAsync(WebTab tab)
+    {
+        try
+        {
+            var code = KeepAliveCode(tab);
+            if (tab.Core is not { } core || code.Length == 0) return true;
+            return await ApiCallAsync(core, code) is not { Status: 401 or 403 };
+        }
+        catch { return true; }
+    }
+
     static async Task<object?> FastCheckAsync(Func<Task<WebTab>> getTab, string code, string ours)
     {
         var tab = await getTab();
@@ -137,26 +253,32 @@ public static class SoliqBridge
                 || (core.Source ?? "").Contains("/login", StringComparison.OrdinalIgnoreCase))
                 return null;
 
-            var expr = "(async()=>{const t=localStorage.getItem('token');if(!t)return JSON.stringify({noToken:true});"
-                + "const r=await fetch(" + JsonSerializer.Serialize(ApiUrl) + ",{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+t},"
-                + "body:JSON.stringify({lang:'uz_latn',language:'uz_latn',cis:" + JsonSerializer.Serialize(code) + "})});"
-                + "return JSON.stringify({status:r.status,body:await r.text()});})()";
-            var raw = await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
-                JsonSerializer.Serialize(new { expression = expr, awaitPromise = true, returnByValue = true }));
-            using var outer = JsonDocument.Parse(raw);
-            if (!outer.RootElement.TryGetProperty("result", out var res) || !res.TryGetProperty("value", out var v) || v.ValueKind != JsonValueKind.String)
-                return null;
-            using var wrap = JsonDocument.Parse(v.GetString()!);
-            var w = wrap.RootElement;
-            if (w.TryGetProperty("noToken", out _)) return null;
-            var status = w.GetProperty("status").GetInt32();
-            var body = w.GetProperty("body").GetString() ?? "";
+            var reply = await ApiCallAsync(core, code);
+            if (reply is null) return null;
+            var (status, body) = reply.Value;
+            // Bo'sh javob (sayt bir zum javob bermadi) — bir marta qayta so'raladi
+            if (body.Trim().Length == 0)
+            {
+                await Task.Delay(800);
+                if (await ApiCallAsync(core, code) is not { } again) return null;
+                (status, body) = again;
+            }
+            // Seans tugagan («401 User not found»): sahifa yangilanadi (sayt tokenni qayta oladi) va yana bir urinish.
+            // Baribir 401 bo'lsa — «topilmadi» emas, «qayta kiring» deb qaytariladi (kod tashlab ketilmaydi)
+            if (status is 401 or 403)
+            {
+                await RefreshSessionAsync(tab, core);
+                if (IsLoginPage(tab) || await ApiCallAsync(core, code) is not { } retry) return NotLoggedIn();
+                (status, body) = retry;
+                if (status is 401 or 403) return NotLoggedIn();
+            }
             if (Interlocked.Increment(ref apiLogged) <= 3)
                 IshonchDesktop.Models.Log.Write($"soliq-api {status}: {(body.Length > 1500 ? body[..1500] : body)}");
             if (status != 200)
                 IshonchDesktop.Models.ProblemLog.Report(IshonchDesktop.Models.Feature.Soliq, "warn",
                     $"soliq-api {status}: {(body.Length > 300 ? body[..300] : body)}", inn: ours);
-            if (status is 401 or 403) return null;
+            if (body.Trim().Length == 0) return null;
+            if (status == 200) KeepAlive(tab, code);
 
             // «Ushbu markirovka kodi topilmadi» (yoki «не найден») — holat kodidan qat'i nazar: kod darhol tashlanadi,
             // sekin sahifa qidiruviga o'tilmaydi
@@ -334,6 +456,12 @@ public static class SoliqBridge
                 {
                     if (IsLoginPage(tab)) return new { ok = true, verdict = "unknown", reason = NotLoggedInMessage, notLoggedIn = true };
                     var reason = result.TryGetProperty("reason", out var rs) ? rs.GetString() : null;
+                    // «Topilmadi» seans tugagani sababli bo'lishi mumkin — u holda kod tashlanmaydi, qayta kirish so'raladi
+                    if ((string.IsNullOrEmpty(reason) || reason == "markirovka topilmadi") && !await SessionAliveAsync(tab))
+                    {
+                        await RefreshSessionAsync(tab, tab.Core!);
+                        return NotLoggedIn();
+                    }
                     return new { ok = true, verdict = "unknown", reason = string.IsNullOrEmpty(reason) ? "markirovka topilmadi" : reason, notFound = string.IsNullOrEmpty(reason) || reason == "markirovka topilmadi" };
                 }
 

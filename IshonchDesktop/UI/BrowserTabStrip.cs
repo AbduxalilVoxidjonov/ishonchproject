@@ -1,4 +1,4 @@
-using System.Drawing.Drawing2D;
+﻿using System.Drawing.Drawing2D;
 
 namespace IshonchDesktop.UI;
 
@@ -171,6 +171,7 @@ public sealed class BrowserTabStrip : Control
             : key.StartsWith("1c-") ? Color.FromArgb(220, 38, 38)
             : key.StartsWith("soliq") ? Color.FromArgb(22, 163, 74)
             : key == "crm" ? Color.FromArgb(124, 58, 237)
+            : key == "didox" ? Color.FromArgb(37, 99, 235)
             : Color.FromArgb(100, 116, 139);
         if (i == 0)
         {
@@ -182,7 +183,7 @@ public sealed class BrowserTabStrip : Control
         }
         using var b = new SolidBrush(color);
         g.FillEllipse(b, r);
-        var label = key.StartsWith("1c-") ? "1C" : key.StartsWith("soliq") ? "S" : key == "crm" ? "M" : "";
+        var label = key.StartsWith("1c-") ? "1C" : key.StartsWith("soliq") ? "S" : key == "crm" ? "M" : key == "didox" ? "D" : "";
         if (label.Length == 0) return;
         using var f = new Font("Segoe UI", label.Length > 1 ? 5.8f : 7f, FontStyle.Bold);
         TextRenderer.DrawText(g, label, f, r, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);

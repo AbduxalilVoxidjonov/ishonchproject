@@ -368,6 +368,8 @@
       if (activeTask) return log('Chekni bekor qilib bo‘lmadi: joriy amal tugamadi. «⛔ To‘liq to‘xtatish» ni bosing.', 'error');
     } else if (activeTask) return log('Chekni hozir bekor qilib bo‘lmaydi: joriy amal bajarilmoqda.', 'error');
     if (podborCheckbox()) { try { await closePodbor(); } catch { /* hujjat baribir saqlanmasdan yopiladi */ } }
+    // Bekor qilingan chek to'xtab qolgan tovar keyingi chekda yana birinchi bo'lib chiqmasin
+    if (state.plan?.sequential && state.items[state.seqNext]?.qty > 0) seqPast(state.items[state.seqNext]);
     rollbackReceipt();
     resetReceiptState();
     log('⏭ Chek bekor qilindi: terilgan tovarlar qoldiqqa, kodlari ishlatilmaganlarga qaytarildi. 1C hujjati saqlanmasdan yopiladi, keyingi chek qolgan tovarlardan boshlanadi.', 'warn');
@@ -886,7 +888,9 @@
       if (!Number.isFinite(line) || !(line > 0)) continue;
       picks.push([i, q]);
       total = round2(total + line);
-      next = (i + 1) % n;
+      // Tovar tugamaguncha keyingisiga o'tilmaydi: bu chekka qoldig'ining bir qismi olingan bo'lsa (maqsadga yetildi yoki
+      // «bir tovardan» cheklovi) — keyingi chek shu tovarning o'zidan davom etadi; butun qoldig'i olingan bo'lsa — keyingisidan
+      next = q < Math.floor(it.stock) ? i : (i + 1) % n;
     }
     return { picks, total, next };
   }
@@ -933,7 +937,12 @@
       item.status = 'pending';
       item.note = '';
     }
-    state.seqNext = next;
+    // Ketma-ket joy hali tugamagan tovarda turgan bo'lsa (bu chekka qoldig'ining bir qismi olingan) — o'sha yerda qoladi:
+    // qo'shimcha tovarlar shu chekni to'ldiradi xolos, keyingi chek baribir tugamagan tovardan davom etadi
+    const here = state.items[from];
+    const unfinished = here && here.qty > 0 && here.status !== 'kam' && here.status !== 'skip'
+      && Math.floor(sellableItems({ quiet: true })[from]?.stock ?? 0) > here.qty;
+    if (!unfinished) state.seqNext = next;
     log(`Chek maqsadga yetmadi (${fmtSum(have)} / ${fmtSum(target)}) — yana ${picks.length} xil tovar qo‘shildi.`, 'warn');
     return true;
   }
@@ -1430,6 +1439,28 @@
       log('Pauzadan keyin kursor jadvalga qaytarildi.');
     };
 
+    // ↓ keyingi kodga o'tadi. Ko'rinadigan qatorlar tugaganda 1C keyingilarini serverdan yuklaydi (fokus bir zum yo'qoladi
+    // yoki eski qatorda turadi) — fokus boshqa kodga o'tguncha kutiladi; o'tmasa — ro'yxat oxiri (sikl «seen» bilan to'xtaydi)
+    const nextRow = async (from) => {
+      await cdp({ type: 'key', key: 'ArrowDown' });
+      await sleep(T.afterCell);
+      const until = Date.now() + 3000;
+      while (Date.now() < until) {
+        const f = focusedCell(grid);
+        if (f && f.col === colQty && cellText(f.line, colCode) !== from) return;
+        await sleep(150);
+      }
+      // Fokus yo'qolib qolgan bo'lsa — ko'rinib turgan oxirgi qatorni ko'rinadigan joyga tortib, yana bir bor ↓
+      const f = focusedCell(grid);
+      if (f?.line) {
+        f.line.scrollIntoView({ block: 'nearest' });
+        if (cellText(f.line, colCode) === from) {
+          await cdp({ type: 'key', key: 'ArrowDown' });
+          await sleep(T.afterCell * 2);
+        }
+      }
+    };
+
     const seen = new Set();
     state.pendingCodes = [];
     let placed = 0;
@@ -1454,8 +1485,7 @@
       if (used && used.receiptId !== state.receiptId) {
         noteBadCode(item, code, position, 'oldingi chekda ishlatilgan');
         log(`↷ ${item.name}: ${position}-kod oldingi chekda ishlatilgan, qayta olinmadi.`, 'warn');
-        await cdp({ type: 'key', key: 'ArrowDown' });
-        await sleep(T.afterCell);
+        await nextRow(code);
         continue;
       }
 
@@ -1464,8 +1494,7 @@
         knownBad.seen = (knownBad.seen || 1) + 1;
         noteBadCode(item, code, position, `xato bazasida: ${knownBad.reason}`);
         log(`↷ ${item.name}: ${position}-kod xato bazasida (${knownBad.reason}), soliq.uz tekshirilmadi.`, 'info');
-        await cdp({ type: 'key', key: 'ArrowDown' });
-        await sleep(T.afterCell);
+        await nextRow(code);
         continue;
       }
 
@@ -1506,8 +1535,7 @@
         const permanent = sold || missing;
         if (permanent) rememberBadDb(item, code, reason, checked);
         log(`↷ ${item.name}: ${position}-kod ${reason}, tashlandi${permanent ? ' (xato bazasiga yozildi)' : ''}.`, permanent ? 'info' : 'warn');
-        await cdp({ type: 'key', key: 'ArrowDown' });
-        await sleep(T.afterCell);
+        await nextRow(code);
         continue;
       }
       // IKPU 1C dagi bilan solishtirilmaydi: E-POS orqali sotishda IKPU my.soliq.uz dagi (kodning MXIK i) bo'yicha
@@ -1531,8 +1559,7 @@
           await waitFor(() => document.activeElement?.tagName !== 'INPUT', 4000, `«${code}» kodidan 1 olib tashlanishi`, { pausable: false });
         }
         log(`↷ ${item.name}: ${position}-kod ${reason} — shu chekka olinmadi, keyingisi olinadi.`, 'info');
-        await cdp({ type: 'key', key: 'ArrowDown' });
-        await sleep(T.afterCell);
+        await nextRow(code);
         continue;
       }
       if (codeIkpu && !itemIkpu) {
@@ -1579,8 +1606,7 @@
       }
       if (placed >= need) break;
       assertFocus((el) => el === gridBody(grid) || focusInMarkingGrid(el), 'markirovka jadvali');
-      await cdp({ type: 'key', key: 'ArrowDown' });
-      await sleep(T.afterCell);
+      await nextRow(code);
     }
     return placed;
   }
@@ -1929,6 +1955,7 @@
     }
     if (placed < need) {
       item.status = 'kam';
+      seqPast(item);
       item.note = `Markirovka kodi yetmadi: ${placed} / ${need}`;
       log(`⚠ ${item.name}: faqat ${placed} dona (${need} kerak).`, 'warn');
     }
@@ -1989,6 +2016,7 @@
         touched.push({ item, status: item.status, note: item.note });
         if (placed < need) {
           item.status = 'kam';
+          seqPast(item);
           item.note = `Markirovka kodi yetmadi: ${placed} / ${need}`;
           log(`⚠ ${item.name}: faqat ${placed} dona (${need} kerak).`, 'warn');
         }
@@ -2058,6 +2086,15 @@
   const MAX_SKIPS_IN_ROW = 3;
 
   /**
+   * Ketma-ket terish joyi shu tovarda turgan bo'lsa — undan keyingisiga suriladi. Tovar muammo chiqarganda chaqiriladi
+   * (kodlari yetmadi, xato berdi, cheki bekor qilindi): aks holda har yangi chek yana shu tovardan boshlanib, bir joyda aylanardi.
+   */
+  function seqPast(item) {
+    const n = state.items.indexOf(item);
+    if (n >= 0 && state.seqNext === n) state.seqNext = (n + 1) % state.items.length;
+  }
+
+  /**
    * A product failed before anything was transferred: close Подбор (dropping the 1s typed in it) and go on
    * with the next product. Returns false when Подбор could not be closed — it must not be reused.
    */
@@ -2067,11 +2104,15 @@
       try { await closePodbor(); } catch { return false; }
     }
     item.status = 'skip';
+    seqPast(item);
     item.note = `Xato, tashlab ketildi: ${String(error?.message || error)}`;
     state.current = null;
     log(`↷ ${item.name}: ${String(error?.message || error)}. Tovar tashlab ketildi, keyingisiga o‘tildi.`, 'warn');
     return true;
   }
+
+  /** render() oxirgi marta qaysi tovarni ko'rinadigan joyga surgani (har chizishda qayta surmaslik uchun). */
+  var renderedIndex = -1;
 
   async function runLoop() {
     if (state.legacyModeBlocked) return log('Eski markirovkasiz chek davom ettirilmaydi. Noaniq o‘tkazish bo‘lsa avval natijasini tasdiqlang; so‘ng yangi bo‘sh Реализация hujjatini ochib «Yangi chekni boshlash» ni bosing.', 'error');
@@ -2125,6 +2166,17 @@
         }
         const item = state.items[state.index];
         const due = (i) => i.status === 'pending' || (i.status === 'xato' && i.placed < i.qty);
+        // Terilmaydigan tovarlar (bu chek rejasida 0 dona, tashlab ketilgan yoki allaqachon terilgan) bittalab emas,
+        // birdaniga o'tib ketiladi: har biri uchun saqlash va ro'yxatni qayta chizish (yuzlab tovar) vaqt olardi
+        if (!due(item)) {
+          let j = state.index + 1;
+          while (j < state.items.length && !due(state.items[j])) j++;
+          state.index = j;
+          state.current = null;
+          save();
+          render();
+          continue;
+        }
         if (BATCH_SIZE > 1 && !batchOff && due(item)) {
           const indexes = [];
           for (let j = state.index; j < state.items.length && indexes.length < BATCH_SIZE; j++) if (due(state.items[j])) indexes.push(j);
@@ -2364,9 +2416,23 @@
     }
   }
 
+  /**
+   * «Ochiq Реализация hujjatini tanlang» nega chiqqanini jurnalning o'zidan tushunish uchun: sahifadagi «Подбор» tugmalari
+   * (nechta, nechtasi ko'rinadi, qaysi formalarda) va «Товар маркирован» belgisi bor formalar. Hech qachon xato tashlamaydi.
+   */
+  function documentDiagnostics() {
+    try {
+      const buttons = [...document.querySelectorAll('a[id*="Подбор"]')];
+      const seen = buttons.filter(isVisible);
+      const marked = [...document.querySelectorAll('[id$="_ЕстьМаркировка"]')];
+      const ids = (list) => [...new Set(list.map((e) => e.id.replace(/^form(\d+)_/, 'f$1:')))].slice(0, 6).join(', ') || '—';
+      return ` [tashxis: «Подбор» ${buttons.length} ta, ko‘rinadigani ${seen.length} (${ids(seen.length ? seen : buttons)}); «Товар маркирован» ${marked.length} ta, ko‘rinadigani ${marked.filter(isVisible).length}]`;
+    } catch { return ''; }
+  }
+
   function assertDocument(bind = false) {
     const prefix = formPrefix(salesPodborButton());
-    if (!prefix) throw docError('Ochiq Реализация hujjatini tanlang.');
+    if (!prefix) throw docError(`Ochiq Реализация hujjatini tanlang.${documentDiagnostics()}`);
     const warehouse = document.getElementById(`${prefix}_Склад_i0`)?.value?.trim() || '';
     if (!norm(state.source?.warehouse)) throw docError('Manba ombori yo‘q: inventarizatsiyani qayta o‘qing.');
     if (!norm(warehouse) || norm(warehouse) !== norm(state.source.warehouse)) throw docError('Реализация ombori manba ombori bilan bir xil bo‘lsin.');
@@ -2723,14 +2789,26 @@
           `<div class="item${n === state.index && state.status !== 'done' ? ' cur' : ''}${i.status === 'skip' ? ' skip' : ''}" title="${escapeHtml(i.note || `${i.name} — omborda ${i.stock ?? i.qty}, narx ${fmtSum(i.price || 0)}`)}"><span>${icon[i.status] || '•'} ${escapeHtml(i.name)}</span><span>${i.placed}/${i.qty}</span></div>`
       )
       .join('');
+    // Joriy tovar faqat ro'yxatning o'zi ichida ko'rinadigan joyga suriladi (va faqat tovar almashganda): scrollIntoView butun
+    // panelni ham surardi — foydalanuvchi panelni yuqoriga aylantira olmay qolardi
     const cur = el('list').querySelector('.cur');
-    if (cur) cur.scrollIntoView({ block: 'nearest' });
+    if (cur && renderedIndex !== state.index) {
+      renderedIndex = state.index;
+      const box = el('list');
+      const top = cur.offsetTop - box.offsetTop;
+      if (top < box.scrollTop) box.scrollTop = top;
+      else if (top + cur.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = top + cur.offsetHeight - box.clientHeight;
+    }
 
-    el('log').innerHTML = state.log
+    // Jurnal oxirida turilgan bo'lsagina yangi yozuvga ergashadi: foydalanuvchi yuqoriga aylantirgan bo'lsa — joyida qoladi
+    const logBox = el('log');
+    const atEnd = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 24;
+    const keepTop = logBox.scrollTop;
+    logBox.innerHTML = state.log
       .slice(-80)
       .map((l) => `<div class="${l.level}">[${l.time}] ${escapeHtml(l.text)}</div>`)
       .join('');
-    el('log').scrollTop = el('log').scrollHeight;
+    logBox.scrollTop = atEnd ? logBox.scrollHeight : keepTop;
 
     btn('checkCode').disabled = checking || !!checkBusyReason();
     btn('checkCode').textContent = checking ? 'Tekshirilmoqda…' : 'Tekshirish';

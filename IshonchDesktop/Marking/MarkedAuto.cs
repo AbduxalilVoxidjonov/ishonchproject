@@ -230,7 +230,8 @@ public sealed class MarkedAuto : IDisposable
         if (report && level is "warn" or "err") ProblemLog.Report(Feature.Marked, level, text, baseEntry, details);
         statusText = text;
         statusLevel = level;
-        if (level is "warn" or "err") oneC.PanelAttention(); // yig'ilgan suzuvchi panel ko'rinsin
+        oneC.SetPanelStatus(text); // yig'ilgan panel tugmasida: nechanchi chek, qancha summa
+        if (level is "warn" or "err") oneC.PanelAttention(); // yig'ilgan panel tugmasi «⚠» bilan belgilanadi
         if (panel.IsDisposed) return;
         if (panel.InvokeRequired) { try { panel.BeginInvoke(() => Push()); } catch { } return; }
         Push();

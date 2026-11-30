@@ -15,6 +15,8 @@ public sealed class CollectorSettings
     public int Port { get; set; } = 5077;
     /// <summary>Ishonch dasturlari yuboradigan kalit (bo'sh bo'lsa kalit tekshirilmaydi).</summary>
     public string Key { get; set; } = "";
+    /// <summary>Ishonch dasturlari xatolarni yozadigan umumiy papka (fayl serveri); bo'sh bo'lsa o'qilmaydi.</summary>
+    public string ShareFolder { get; set; } = ShareReader.DefaultFolder;
 
     public static CollectorSettings Load(string folder)
     {

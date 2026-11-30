@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using IshonchDesktop.Epos;
 using IshonchDesktop.Models;
 using IshonchDesktop.UI;
@@ -86,6 +86,14 @@ public sealed class MarkingSession : IDisposable
         pcore.WebResourceRequested += ServePanelFile;
         panel = new PageChannel(pcore, PanelOrigin) { Rpc = HandlePanelRpc, Event = OnPanelEvent };
         await pcore.AddScriptToExecuteOnDocumentCreatedAsync(MkResources.PanelScript());
+        // Suzuvchi oynada panelning o'z «✕» i ko'rinmaydi — oynaning × i yig'adi (bitta × qoladi). Yonga biriktirilganda
+        // WebTab shu belgini almashtiradi; bu — sahifa (qayta) yuklanganda boshlang'ich holat
+        await pcore.AddScriptToExecuteOnDocumentCreatedAsync(
+            "(()=>{const f='" + (ZoomStore.Settings?.DockedPanels == true ? "0" : "1") + "';" +
+            "const go=()=>{const h=document.documentElement;if(!h)return;if(!h.dataset.ishFloat)h.dataset.ishFloat=f;" +
+            "if(document.getElementById('ishFloatCss')||!document.head)return;const s=document.createElement('style');s.id='ishFloatCss';" +
+            "s.textContent='html[data-ish-float=\"1\"] .ish-x{display:none!important}';document.head.appendChild(s);};" +
+            "go();addEventListener('DOMContentLoaded',go);})();");
         if (auto is not null)
         {
             await pcore.AddScriptToExecuteOnDocumentCreatedAsync(MarkedAuto.PanelScript);

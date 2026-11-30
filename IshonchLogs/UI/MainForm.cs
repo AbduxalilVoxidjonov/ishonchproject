@@ -1,4 +1,4 @@
-using System.Net.NetworkInformation;
+﻿using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using IshonchLogs.Core;
 
@@ -14,6 +14,8 @@ public sealed class MainForm : Form
     CollectorSettings settings;
     CollectorServer? server;
     string serverState = "";
+    ShareReader? share;
+    readonly System.Windows.Forms.Timer sharePoll = new() { Interval = 60_000 };
 
     readonly DateTimePicker from = new() { Format = DateTimePickerFormat.Short, Width = 110 };
     readonly DateTimePicker to = new() { Format = DateTimePickerFormat.Short, Width = 110 };
@@ -95,8 +97,30 @@ public sealed class MainForm : Form
             store.Load();
             Refill();
             await StartServerAsync();
+            StartShare();
         };
         FormClosing += async (_, _) => { if (server is not null) await server.DisposeAsync(); };
+    }
+
+    /// <summary>Umumiy papka (fayl serveri) har daqiqada o'qiladi — Ishonch dasturlari xatolarni o'sha yerga yozadi.</summary>
+    void StartShare()
+    {
+        sharePoll.Stop();
+        share = string.IsNullOrWhiteSpace(settings.ShareFolder) ? null : new ShareReader(settings.ShareFolder.Trim(), store.Folder);
+        if (share is null) { UpdateStatus(); return; }
+        sharePoll.Tick -= OnSharePoll;
+        sharePoll.Tick += OnSharePoll;
+        sharePoll.Start();
+        OnSharePoll(null, EventArgs.Empty);
+    }
+
+    bool polling;
+    async void OnSharePoll(object? sender, EventArgs e)
+    {
+        if (polling || share is not { } r) return;
+        polling = true;
+        try { await Task.Run(() => r.Poll(store)); }
+        finally { polling = false; UpdateStatus(); }
     }
 
     static Label Caption(string text) => new() { Text = text, AutoSize = true, Padding = new Padding(0, 6, 0, 0) };
@@ -129,7 +153,7 @@ public sealed class MainForm : Form
             .DefaultIfEmpty("127.0.0.1")
             .ToList();
 
-    void UpdateStatus() => status.Text = $"{serverState}   |   Jami: {store.Count} ta, ko'rsatilgan: {shown.Count} ta   |   Papka: {store.Folder}";
+    void UpdateStatus() => status.Text = $"{serverState}{(share is { State.Length: > 0 } sr ? "   |   " + sr.State : "")}   |   Jami: {store.Count} ta, ko'rsatilgan: {shown.Count} ta   |   Papka: {store.Folder}";
 
     ProblemFilter Filter()
     {
@@ -291,7 +315,7 @@ public sealed class MainForm : Form
         dlg.AcceptButton = ok;
         dlg.CancelButton = cancel;
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        settings = new CollectorSettings { Port = (int)port.Value, Key = key.Text.Trim() };
+        settings = new CollectorSettings { Port = (int)port.Value, Key = key.Text.Trim(), ShareFolder = settings.ShareFolder };
         settings.Save(store.Folder);
         await StartServerAsync();
     }

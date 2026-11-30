@@ -579,6 +579,8 @@ public sealed class UnmarkedRunner
         }, 30000, "inventarizatsiyani provesti qilish");
         await d.DelayAsync(300);
         invNumber = (await d.ValueAsync("_Номер_i0"))?.Trim();
+        refreshedNumber = invNumber is { Length: > 0 } ? invNumber : null;
+        refreshedDay = UnmarkedOptions.ParseOneCDate(await d.ValueAsync("_Дата_i0"))?.Date;
         log($"Inventarizatsiya № {invNumber} sklad qoldig'i bo'yicha to'ldirildi va provesti qilindi (summa {sumText})", "info");
 
         if (keepOpen) return; // markirovkali chek uchun hujjat ochiq qoladi («Olish» shu jadvaldan o'qiydi)
@@ -595,7 +597,11 @@ public sealed class UnmarkedRunner
     /// <summary>Ro'yxatdagi (ko'rinib turgan) inventarizatsiyalardan shu skladning eng oxirgisi.</summary>
     static OneCDriver.GridRow? LatestFor(OneCDriver.GridView g, string warehouse) => LatestKey(g, warehouse)?.Row;
 
-    static (OneCDriver.GridRow Row, DateTime Date, string Num)? LatestKey(OneCDriver.GridView g, string warehouse)
+    /// <param name="prefer">Shu raqamli hujjat (masalan shu ishda yangilangan inventarizatsiya) ko'rinsa — sanasidan qat'i nazar shu olinadi.</param>
+    /// <summary>LatestKey kutilgan (prefer) hujjatni topganini bildiruvchi belgi (sana o'rnida).</summary>
+    static readonly DateTime Preferred = DateTime.MaxValue;
+
+    static (OneCDriver.GridRow Row, DateTime Date, string Num)? LatestKey(OneCDriver.GridView g, string warehouse, string? prefer = null, DateTime? preferDay = null)
     {
         var dateCol = g.ColIndex("Дата");
         var whCol = g.ColIndex("Склад");
@@ -607,6 +613,9 @@ public sealed class UnmarkedRunner
             if (WarehouseName(wh) != WarehouseName(warehouse)) continue;
             var dt = dateCol is not null && r.Cells.TryGetValue(dateCol, out var dc) ? ListDate(dc.Text) ?? DateTime.MinValue : DateTime.MinValue;
             var num = numCol is not null && r.Cells.TryGetValue(numCol, out var nc) ? nc.Text.Trim() : "";
+            // 1C raqamlashni har yili boshidan boshlaydi: raqam bir xil, lekin sanasi boshqa (eski yil) hujjat olinmaydi
+            if (prefer is { Length: > 0 } && num == prefer && (preferDay is null || dt == DateTime.MinValue || dt.Date == preferDay.Value.Date))
+                return (r, Preferred, num);
             if (best is null || Newer((dt, num), (best.Value.Date, best.Value.Num))) best = (r, dt, num);
         }
         return best;
@@ -643,7 +652,11 @@ public sealed class UnmarkedRunner
     /// «Список» ro'yxatidan shu skladning eng oxirgi (sana, vaqt, raqam bo'yicha) hujjati. Ekranda faqat bir qismi ko'rinadi,
     /// shuning uchun ro'yxatning boshi (Ctrl+Home) va oxiri (Ctrl+End) ko'riladi; topilgan qator ko'rinib turgan holda qaytariladi.
     /// </summary>
-    async Task<OneCDriver.GridRow?> FindLatestAsync(string warehouse)
+    /// <param name="prefer">
+    /// Kutilgan hujjat raqami (shu ishda yangilangan inventarizatsiya): ko'rinsa — shu olinadi; ro'yxatning oxirida ko'rinmasa,
+    /// boshqasini olishga shoshilmasdan ro'yxat sahifa-sahifa ko'riladi.
+    /// </param>
+    async Task<OneCDriver.GridRow?> FindLatestAsync(string warehouse, string? prefer = null, DateTime? preferDay = null)
     {
         var g = await d.GridAsync("Список");
         if (g is null || g.Rows.Count == 0) return null;
@@ -659,9 +672,21 @@ public sealed class UnmarkedRunner
             // Dinamik ro'yxat Ctrl+End/Home dan keyin qatorlarni g'ildirak aylantirilmaguncha chizmasligi mumkin:
             // 1,5 soniyada qator ko'rinmasa bir qatorga aylantirib turtamiz
             var lastNudge = d.Now;
+            // Ctrl+End/Home dan keyin 1C ro'yxatni bir zumda emas, biroz keyin suradi: eski qatorlar o'qilib qolmasligi uchun
+            // qatorlar ikki marta ketma-ket (300 ms oraliq) bir xil chiqquncha kutiladi (ko'pi bilan ~3 s)
+            string Sig(OneCDriver.GridView v) => string.Join("\n", v.Rows.Select(r => string.Join("|", r.Cells.OrderBy(c => c.Key).Select(c => c.Value.Text.Trim()))));
+            string? prevSig = null;
+            var settleUntil = d.Now + 3000;
             var view = await d.WaitRefAsync(async () =>
             {
-                if ((await d.GridAsync("Список")) is { Rows.Count: > 0 } v) return v;
+                if ((await d.GridAsync("Список")) is { Rows.Count: > 0 } v)
+                {
+                    var sig = Sig(v);
+                    if (sig == prevSig || d.Now > settleUntil) return v;
+                    prevSig = sig;
+                    await d.DelayAsync(300);
+                    return null;
+                }
                 if (d.Now - lastNudge > 1500 && await d.GridAsync("Список") is { } empty)
                 {
                     lastNudge = d.Now;
@@ -674,7 +699,7 @@ public sealed class UnmarkedRunner
                 && ListDate(c.Text) is { } p ? p : (DateTime?)null)
                 .OfType<DateTime>().ToList();
             descending = dates.Count >= 2 && dates[0] > dates[^1];
-            return LatestKey(view, warehouse);
+            return LatestKey(view, warehouse, prefer, preferDay);
         }
 
         // Odatda ro'yxat sana bo'yicha o'sib boradi: eng yangisi oxirida. Teskari tartiblangan bo'lsa yoki oxirida
@@ -693,12 +718,24 @@ public sealed class UnmarkedRunner
                     if (w > 0) await d.DelayAsync(300);
                     nv = await d.GridAsync("Список");
                 }
-                if (nv is { Rows.Count: > 0 } && LatestKey(nv, warehouse) is { } k) return k;
+                if (nv is { Rows.Count: > 0 } && LatestKey(nv, warehouse, prefer, preferDay) is { } k && (prefer is null || k.Date == Preferred)) return k;
             }
             return null;
         }
 
         var bottom = await At("End");
+        // Kutilgan hujjat (yangilangan inventarizatsiya) oxirida ko'rindi — shu
+        if (prefer is not null && bottom is { } b0 && b0.Date == Preferred) return b0.Row;
+        // Kutilgan hujjat oxirida yo'q: ro'yxat yuqoriga qarab qidiriladi, keyin boshidan; topilmasa — eng yangisi
+        // (ro'yxat «Дата» bo'yicha teskari tartiblangan bo'lsa — eng yangisi tepada: avval boshi ko'riladi, keyin sahifa-sahifa)
+        if (prefer is not null)
+        {
+            var topPref = await At("Home");
+            if (topPref is { } t0 && t0.Date == Preferred) return t0.Row;
+            if (await Scan(1) is { } downPref && downPref.Date == Preferred) return downPref.Row;
+            prefer = null;
+            bottom = await At("End");
+        }
         if (bottom is not null && !descending) return bottom.Value.Row;
         if (bottom is null && !descending && await Scan(-1) is { } up) return up.Row;
         var top = await At("Home");
@@ -708,9 +745,11 @@ public sealed class UnmarkedRunner
     }
 
     /// <summary>Ochiq hujjatning sanasini tanlangan sana va vaqtga (soniyasigacha) yozadi; berilmasa bugun 23:59:59.</summary>
-    async Task SetInventoryDateAsync()
+    Task SetInventoryDateAsync() => SetDocumentDateAsync(opt.InventoryDate ?? UnmarkedOptions.DefaultInventoryDate(), "Inventarizatsiya");
+
+    /// <summary>Ochiq hujjatning sanasini (inventarizatsiya yoki Реализация) berilgan sana va vaqtga (soniyasigacha) yozadi.</summary>
+    async Task SetDocumentDateAsync(DateTime when, string what)
     {
-        var when = opt.InventoryDate ?? UnmarkedOptions.DefaultInventoryDate();
         when = new DateTime(when.Year, when.Month, when.Day, when.Hour, when.Minute, when.Second);
         var want = when.ToString("dd.MM.yyyy HH:mm:ss", CultureInfo.InvariantCulture);
         bool Same(string? v) => UnmarkedOptions.ParseOneCDate(v) == when;
@@ -755,9 +794,9 @@ public sealed class UnmarkedRunner
                 await AnswerRefillAsync();
             }
         }
-        if (!ok) throw new OneCException($"Inventarizatsiya sanasini «{want}» qilib bo'lmadi (maydonda: «{await d.ValueAsync("_Дата_i0")}»)");
+        if (!ok) throw new OneCException($"{what} sanasini «{want}» qilib bo'lmadi (maydonda: «{await d.ValueAsync("_Дата_i0")}»)");
         await AnswerRefillAsync();
-        log($"Inventarizatsiya sanasi: {want}", "info");
+        log($"{what} sanasi: {want}", "info");
     }
 
     /// <summary>
@@ -801,6 +840,10 @@ public sealed class UnmarkedRunner
 
     /// <summary>Shu ishda tanlangan inventarizatsiya raqami — keyingi cheklarda ro'yxatdan qidirmasdan olinadi.</summary>
     string? pickedInventory;
+    /// <summary>Shu ishda yangilangan inventarizatsiya raqami: Реализация ga aynan shu tanlanadi.</summary>
+    string? refreshedNumber;
+    /// <summary>Uning sanasi (kun): raqam boshqa yilda takrorlangan bo'lsa adashmaslik uchun.</summary>
+    DateTime? refreshedDay;
 
     async Task LoadInventoryAsync()
     {
@@ -871,7 +914,11 @@ public sealed class UnmarkedRunner
         OneCDriver.GridRow? pick = null;
         if (pickedInventory is { } known)
             pick = grid.Rows.FirstOrDefault(r => RowSig(r) == known);
-        if (pick is null && !string.IsNullOrWhiteSpace(opt.Warehouse)) pick = await FindLatestAsync(opt.Warehouse);
+        // Shu ishda inventarizatsiya yangilangan bo'lsa — aynan o'shasi (raqami bo'yicha) qidiriladi: ro'yxatda undan eskisi
+        // «eng yangi» bo'lib ko'rinib qolmasin (masalan ro'yxat hali surilib ulgurmagan bo'lsa)
+        var expected = refreshedNumber;
+        if (pick is not null && expected is not null && !pick.Cells.Values.Any(c => c.Text.Trim() == expected)) pick = null;
+        if (pick is null && !string.IsNullOrWhiteSpace(opt.Warehouse)) pick = await FindLatestAsync(opt.Warehouse, expected, refreshedDay);
         if (pick is not null) pickedInventory = RowSig(pick);
         if (pick is null)
         {
@@ -884,6 +931,9 @@ public sealed class UnmarkedRunner
         else
         {
             log("Tanlangan inventarizatsiya: " + string.Join(" | ", pick.Cells.Values.Select(c => c.Text.Trim()).Where(t => t.Length > 0).Take(3)), "info");
+            // Shu ishda yangilangan inventarizatsiya emas, boshqasi tanlandi (masalan uning sanasi Реализация dan keyin) — ogohlantiriladi
+            if (refreshedNumber is { } fresh && !pick.Cells.Values.Any(c => c.Text.Trim() == fresh))
+                log($"Diqqat: yangilangan inventarizatsiya № {fresh} ro'yxatda topilmadi — boshqasi olindi.", "warn");
         }
         var anyCell = pick!.Cells.Values.First();
         await d.ClickAsync(anyCell.At);
