@@ -29,7 +29,7 @@ public static class EposRefund
         var total = r.TotalTiyin / 100m;
         var text = "Bu HAQIQIY QAYTARISH (vozvrat) cheki yaratadi va OFD ga yuboriladi.\n\n"
             + $"Firma: {r.Firm} ({r.Inn})\nBaza: {r.Db}\nAsl chek: № {r.ReceiptSeq}, fiskal belgi {r.FiscalSign}, {r.Time:dd.MM.yyyy HH:mm}\n"
-            + $"Tovarlar: {r.Items.Count} qator\nQaytariladigan summa: {total:N2} so'm\n\nDavom etamizmi?";
+            + $"Tovarlar: {r.Items.Count} qator\nQaytariladigan summa: {total:N2} so'm (karta)\n\nDavom etamizmi?";
         if (MessageBox.Show(owner, text, "Chekni qaytarish", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             return "Qaytarish bekor qilindi.";
 
@@ -41,13 +41,13 @@ public static class EposRefund
         {
             if (EposJournal.Find(id)?.RefundedBy is not null) throw new InvalidOperationException("Bu chek allaqachon qaytarilgan.");
             var original = new SaleResult(r.TerminalId, r.ReceiptSeq, r.FiscalSign, r.DateTime, r.QrUrl);
-            var result = await client.RefundAsync(r.Items.Select(i => i.ToSaleItem()).ToList(), r.CashTiyin, r.CardTiyin, original,
+            var result = await client.RefundAsync(r.Items.Select(i => i.ToSaleItem()).ToList(), 0, r.TotalTiyin, original,
                 "R-" + r.ExternalId, confirmRealFiscalReceipt: true);
             EposJournal.Add(new EposReceipt
             {
                 Kind = "refund", Firm = r.Firm, Inn = r.Inn, Db = r.Db, ProfileKey = r.ProfileKey, Module = module,
                 TerminalId = result.TerminalId, ReceiptSeq = result.ReceiptSeq, FiscalSign = result.FiscalSign, DateTime = result.DateTime,
-                QrUrl = result.QrCodeUrl, CashTiyin = r.CashTiyin, CardTiyin = r.CardTiyin, ExternalId = "R-" + r.ExternalId,
+                QrUrl = result.QrCodeUrl, CashTiyin = 0, CardTiyin = r.TotalTiyin, ExternalId = "R-" + r.ExternalId,
                 Items = r.Items, RefundOf = r.Id,
             });
             Log.Write($"E-POS qaytarish: {r.Db} chek №{r.ReceiptSeq} → qaytarish №{result.ReceiptSeq}, FP {result.FiscalSign}");

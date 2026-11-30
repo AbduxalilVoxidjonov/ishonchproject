@@ -19,7 +19,7 @@ export interface SheetColumn<T> {
  * tanlangan qator och ko'k. Pastda ixtiyoriy «Jami» qatori. Faqat ko'rsatadi — ma'lumot va saralash chaqiruvchida.
  */
 export function SheetTable<T>({
-  rows, columns, rowKey, selected, onSelect, rowTone, empty, className,
+  rows, columns, rowKey, selected, onSelect, rowTone, empty, className, size = 'md', totalLabel = 'Jami',
 }: {
   rows: T[];
   columns: SheetColumn<T>[];
@@ -29,15 +29,21 @@ export function SheetTable<T>({
   rowTone?: (row: T) => 'muted' | 'warn' | 'bad' | undefined;
   empty?: ReactNode;
   className?: string;
+  /** lg — kattaroq shrift va qator balandligi (asosiy ro'yxatlar uchun). */
+  size?: 'md' | 'lg';
+  /** «Jami» qatorining birinchi bo'sh katagidagi yozuv. */
+  totalLabel?: string;
 }) {
+  const lg = size === 'lg';
   const hasTotal = columns.some((c) => c.total !== undefined);
-  const head = 'sticky top-0 z-10 border border-slate-300 bg-slate-100 px-2 py-1.5 text-left text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200';
-  const cellB = 'border border-slate-200 px-2 py-1 dark:border-slate-700';
+  const head = cx('sticky top-0 z-10 whitespace-nowrap border border-slate-300 bg-slate-100 text-left font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200',
+    lg ? 'px-3 py-2.5 text-[13px]' : 'px-2 py-1.5 text-xs');
+  const cellB = cx('border border-slate-200 dark:border-slate-700', lg ? 'px-3 py-2' : 'px-2 py-1');
   return (
     <div className={cx('overflow-auto rounded-lg border border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-900', className)}>
-      <table className="w-full border-collapse text-[13px] text-slate-800 dark:text-slate-100">
+      <table className={cx('w-full border-collapse text-slate-800 dark:text-slate-100', lg ? 'text-[14.5px]' : 'text-[13px]')}>
         <colgroup>
-          <col style={{ width: 44 }} />
+          <col style={{ width: lg ? 52 : 44 }} />
           {columns.map((c) => <col key={c.key} style={c.width !== undefined ? { width: c.width } : undefined} />)}
         </colgroup>
         <thead>
@@ -78,7 +84,9 @@ export function SheetTable<T>({
           <tfoot>
             <tr className="sticky bottom-0 bg-slate-100 font-semibold dark:bg-slate-800">
               <td className={cellB} />
-              {columns.map((c) => <td key={c.key} className={cx(cellB, c.numeric && 'text-right tabular-nums')}>{c.total}</td>)}
+              {columns.map((c, i) => (
+                <td key={c.key} className={cx(cellB, c.numeric && 'text-right tabular-nums')}>{c.total ?? (i === 0 ? totalLabel : null)}</td>
+              ))}
             </tr>
           </tfoot>
         )}

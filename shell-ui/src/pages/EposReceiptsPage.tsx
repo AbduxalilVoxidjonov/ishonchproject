@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ClipboardCopy, Loader2, Receipt, RotateCcw, Search, Undo2 } from 'lucide-react';
 import { bridge } from '../lib/bridge';
 import { formatDate, formatMoney } from '../lib/format';
@@ -13,6 +13,17 @@ const inputCls =
 const fmtTime = (t: string) => `${formatDate(t.slice(0, 10))} ${t.slice(11, 19)}`;
 const maskCode = (c: string) => (c.length <= 14 ? c : `${c.slice(0, 8)}…${c.slice(-6)}`);
 const tsvNum = (n: number) => n.toFixed(2).replace('.', ',');
+
+function Pill({ tone, children }: { tone: 'ok' | 'warn' | 'bad'; children: ReactNode }) {
+  return (
+    <span className={cx('inline-flex items-center rounded-full px-2.5 py-0.5 text-[13px] font-medium',
+      tone === 'ok' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+        : tone === 'warn' ? 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
+          : 'bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300')}>
+      {children}
+    </span>
+  );
+}
 
 function Kpi({ title, count, sum, tone }: { title: string; count: number; sum: number; tone?: string }) {
   return (
@@ -68,26 +79,26 @@ export function EposReceiptsPage({ onCopy, onNotify }: { onCopy: (text: string) 
   const byId = useMemo(() => new Map(all.map((r) => [r.id, r])), [all]);
 
   const columns: SheetColumn<EposReceipt>[] = [
-    { key: 'time', title: 'Sana va vaqt', width: 150, cell: (r) => fmtTime(r.time) },
-    { key: 'firm', title: 'Firma', width: 210, cell: (r) => r.firm || <span className="text-slate-400">{r.db}</span> },
-    { key: 'inn', title: 'STIR', width: 95, cell: (r) => r.inn },
+    { key: 'time', title: 'Sana va vaqt', width: 170, cell: (r) => fmtTime(r.time) },
+    { key: 'firm', title: 'Firma', width: 240, cell: (r) => <span className="font-medium">{r.firm || r.db}</span> },
+    { key: 'inn', title: 'STIR', width: 110, cell: (r) => r.inn || '—' },
     { key: 'db', title: 'Baza', width: 90, cell: (r) => r.db },
-    { key: 'module', title: 'Fiskal modul', width: 140, cell: (r) => r.module || r.terminalId },
-    { key: 'seq', title: 'Chek №', width: 70, numeric: true, cell: (r) => r.receiptSeq },
-    { key: 'fp', title: 'Fiskal belgi', width: 120, cell: (r) => r.fiscalSign },
-    { key: 'items', title: 'Tovar', width: 60, numeric: true, cell: (r) => (r.legacy ? '—' : r.items.length) },
+    { key: 'module', title: 'Fiskal modul', width: 160, cell: (r) => r.module || r.terminalId || '—' },
+    { key: 'seq', title: 'Chek №', width: 80, numeric: true, cell: (r) => r.receiptSeq },
+    { key: 'fp', title: 'Fiskal belgi', width: 135, cell: (r) => <span className="tabular-nums">{r.fiscalSign}</span> },
+    { key: 'items', title: 'Tovar', width: 90, numeric: true, cell: (r) => (r.legacy ? <span className="text-xs text-slate-400" title="Eski yozuv: tovarlar saqlanmagan">eski yozuv</span> : r.items.length) },
     {
-      key: 'total', title: 'Jami, so\'m', width: 130, numeric: true,
-      cell: (r) => <span className={r.kind === 'refund' ? 'text-red-600 dark:text-red-400' : ''}>{r.kind === 'refund' ? '−' : ''}{formatMoney(r.total)}</span>,
+      key: 'total', title: 'Jami, so\'m', width: 160, numeric: true,
+      cell: (r) => <span className={cx('font-semibold', r.kind === 'refund' && 'text-red-600 dark:text-red-400')}>{r.kind === 'refund' ? '−' : ''}{formatMoney(r.total)}</span>,
       total: formatMoney(saleSum - refundSum),
     },
     {
-      key: 'kind', title: 'Turi / holat', width: 150,
+      key: 'kind', title: 'Turi / holat', width: 170,
       cell: (r) => r.kind === 'refund'
-        ? <span className="font-medium text-red-600 dark:text-red-400">Qaytarish{r.refundOf && byId.get(r.refundOf) ? ` (№ ${byId.get(r.refundOf)!.receiptSeq})` : ''}</span>
+        ? <Pill tone="bad">Qaytarish{r.refundOf && byId.get(r.refundOf) ? ` (№ ${byId.get(r.refundOf)!.receiptSeq})` : ''}</Pill>
         : r.refundedBy
-          ? <span className="text-amber-700 dark:text-amber-400">Qaytarilgan{byId.get(r.refundedBy) ? ` (№ ${byId.get(r.refundedBy)!.receiptSeq})` : ''}</span>
-          : <span className="text-emerald-700 dark:text-emerald-400">Sotuv</span>,
+          ? <Pill tone="warn">Qaytarilgan{byId.get(r.refundedBy) ? ` (№ ${byId.get(r.refundedBy)!.receiptSeq})` : ''}</Pill>
+          : <Pill tone="ok">Sotuv</Pill>,
     },
   ];
 
@@ -124,7 +135,7 @@ export function EposReceiptsPage({ onCopy, onNotify }: { onCopy: (text: string) 
   };
 
   return (
-    <div className="mx-auto flex h-full max-w-7xl flex-col">
+    <div className="flex h-full flex-col">
       <PageHeader title="E-POS cheklari" subtitle="E-POS orqali sotilgan va qaytarilgan fiskal cheklar — barcha firmalar">
         <div className="flex gap-2">
           <Button icon={RotateCcw} onClick={load}>Yangilash</Button>
@@ -158,9 +169,10 @@ export function EposReceiptsPage({ onCopy, onNotify }: { onCopy: (text: string) 
         </div>
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-rows-[3fr_2fr] gap-3">
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,7fr)_minmax(0,3fr)] gap-3">
         <SheetTable
           className="min-h-0"
+          size="lg"
           rows={rows}
           columns={columns}
           rowKey={(r) => r.id}
@@ -175,7 +187,7 @@ export function EposReceiptsPage({ onCopy, onNotify }: { onCopy: (text: string) 
             {current ? (
               <span className="text-sm text-slate-600 dark:text-slate-300">
                 <b>{current.kind === 'refund' ? 'Qaytarish' : 'Sotuv'} cheki № {current.receiptSeq}</b> · {current.firm} · fiskal belgi {current.fiscalSign}
-                {current.fiscalTime && ` · ${current.fiscalTime}`} · karta {formatMoney(current.card)}, naqd {formatMoney(current.cash)}
+                {current.fiscalTime && ` · ${current.fiscalTime}`} · to'lov: karta
               </span>
             ) : <span className="text-sm text-slate-500">Yuqoridan chekni tanlang — tovarlari shu yerda</span>}
             <div className="ml-auto flex gap-2">
@@ -191,7 +203,7 @@ export function EposReceiptsPage({ onCopy, onNotify }: { onCopy: (text: string) 
           {current?.legacy ? (
             <p className="p-4 text-sm text-slate-500">Bu eski yozuv: chek tovarlari saqlanmagan (jami {formatMoney(current.total)} so'm). Yangi sotuvlarda tovarlar to'liq yoziladi.</p>
           ) : (
-            <SheetTable className="m-2 min-h-0 flex-1" rows={(current?.items ?? []).map((x, i) => ({ ...x, i }))} columns={itemColumns}
+            <SheetTable className="m-2 min-h-0 flex-1" size="lg" rows={(current?.items ?? []).map((x, i) => ({ ...x, i }))} columns={itemColumns}
               rowKey={(x) => String(x.i)} empty="Chek tanlanmagan" />
           )}
         </Card>
