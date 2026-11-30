@@ -136,7 +136,11 @@ public static class ComPlatform
     public static string Status()
     {
         var installs = Installs();
-        if (installs.Count == 0) return "1C platformasi topilmadi (comcntr.dll yo'q). COM ishlamaydi — OData ishlatiladi.";
+        if (installs.Count == 0)
+            return ThinClientOnly() is { } thin
+                ? $"Kompyuterda faqat 1C yupqa klienti bor ({thin}) — unda COM komponenti (comcntr.dll) bo'lmaydi. COM uchun 1C:Предприятие " +
+                  "platformasini to'liq o'rnating (o'rnatishda «Сервер 1С:Предприятия» shart emas, «1С:Предприятие» va «Модули расширения» yetarli). Hozircha OData ishlatiladi."
+                : "1C platformasi topilmadi (comcntr.dll yo'q). COM ishlamaydi — OData ishlatiladi.";
         var newest = installs[0];
         var regs = Registrations().ToList();
         var registered = regs.Count == 0
@@ -144,6 +148,25 @@ public static class ComPlatform
             : "COM ro'yxatdan o'tgan (" + string.Join(", ", regs.Select(r => (r.Is64 ? "64" : "32") + "-bit").Distinct()) + ")";
         var others = installs.Count > 1 ? $" Jami {installs.Count} ta platforma topildi." : "";
         return $"1C {newest.Version} ({(newest.Is64 ? "64" : "32")}-bit) o'rnatilgan.{others} {registered}.";
+    }
+
+    /// <summary>
+    /// comcntr.dll topilmaganda: %LOCALAPPDATA%\Programs\1cv8* da yupqa klient (bin\1cv8c.exe) o'rnatilganmi — shu bo'lsa uning
+    /// versiyasi (foydalanuvchiga nega COM ishlamasligini aniq aytish uchun), aks holda null.
+    /// </summary>
+    static string? ThinClientOnly()
+    {
+        var programs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs");
+        try
+        {
+            if (!Directory.Exists(programs)) return null;
+            foreach (var root in Directory.EnumerateDirectories(programs, "1cv8*"))
+            foreach (var dir in Directory.EnumerateDirectories(root))
+                if (File.Exists(Path.Combine(dir, "bin", "1cv8c.exe")) && !File.Exists(Path.Combine(dir, "bin", "comcntr.dll")))
+                    return Path.GetFileName(dir);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return null;
     }
 
     static string WorkersRoot => Path.Combine(Path.GetDirectoryName(Paths.Updates)!, "comworker");

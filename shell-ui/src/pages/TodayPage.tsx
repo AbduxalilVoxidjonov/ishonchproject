@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlarmClock, AlertTriangle, Landmark, Loader2, Plus, RefreshCw, Scale, Trash2, TrendingDown, TrendingUp, Wallet, Receipt, type LucideIcon } from 'lucide-react';
+import { AlarmClock, AlertTriangle, CheckCircle2, Circle, Landmark, Loader2, Plus, RefreshCw, Scale, Trash2, TrendingDown, TrendingUp, Wallet, Receipt, type LucideIcon } from 'lucide-react';
 import { bridge } from '../lib/bridge';
 import { formatDate, formatMoney, isoDate } from '../lib/format';
-import type { BaseInfo, CheckReport, CurrencyRate, Reminder, RemindersState } from '../lib/types';
+import type { BaseInfo, CheckReport, CurrencyRate, Integrations, Reminder, RemindersState } from '../lib/types';
 import { CheckView } from '../components/CheckView';
 import { Button, Card, PageHeader, cx } from '../components/ui';
 
@@ -24,9 +24,44 @@ function Kpi({ title, value, icon: Icon, tone }: { title: string; value: number 
 const repeatText: Record<Reminder['repeat'], string> = { monthly: 'Har oy', quarterly: 'Har chorak (yan, apr, iyul, okt)', yearly: 'Har yili', once: 'Bir marta' };
 
 /** «Bugun» — tanlangan baza bo'yicha asosiy ko'rsatkichlar va tekshiruv, Markaziy bank kurslari, yaqinlashayotgan muddatlar. */
-export function TodayPage({ selected, onPickBase, onNotify }: {
+const months = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
+const weekdays = ['yakshanba', 'dushanba', 'seshanba', 'chorshanba', 'payshanba', 'juma', 'shanba'];
+
+function greeting(d: Date) {
+  const h = d.getHours();
+  return h < 5 ? 'Xayrli tun' : h < 11 ? 'Xayrli tong' : h < 17 ? 'Xayrli kun' : 'Xayrli kech';
+}
+
+/** «Boshlash uchun qadamlar»: baza tanlash, AI kaliti, Telegram — bajarilganlari belgilanadi. */
+function Steps({ selected, info, onPickBase, onOpenSettings }: {
+  selected: BaseInfo | null; info: Integrations | null; onPickBase: () => void; onOpenSettings: () => void;
+}) {
+  const steps = [
+    { done: !!selected, title: selected ? `Baza tanlandi — ${selected.firm}` : 'Bazani tanlang', action: onPickBase, label: 'Tanlash' },
+    { done: !!info?.aiConfigured, title: 'AI yordamchini ulang', action: onOpenSettings, label: 'Ulash' },
+    { done: !!info?.telegramConfigured, title: 'Telegram eslatmalarini ulang', action: onOpenSettings, label: 'Ulash' },
+  ];
+  if (steps.every((s) => s.done)) return null;
+  return (
+    <Card className="p-4">
+      <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Boshlash uchun {steps.length} qadam</h2>
+      <div className="mt-2 divide-y divide-slate-100 dark:divide-slate-800">
+        {steps.map((s, i) => (
+          <div key={i} className="flex items-center gap-3 py-2 text-sm">
+            {s.done ? <CheckCircle2 className="h-5 w-5 shrink-0 text-brand-600" /> : <Circle className="h-5 w-5 shrink-0 text-slate-300" />}
+            <span className={cx('min-w-0 flex-1 truncate', s.done ? 'text-slate-500 line-through decoration-slate-300' : 'text-slate-800 dark:text-slate-100')}>{s.title}</span>
+            {!s.done && <Button variant="primary" className="h-8" onClick={s.action}>{s.label}</Button>}
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+export function TodayPage({ selected, onPickBase, onOpenSettings, onNotify }: {
   selected: BaseInfo | null;
   onPickBase: () => void;
+  onOpenSettings: () => void;
   onNotify: (text: string, tone: 'success' | 'error') => void;
 }) {
   const [date, setDate] = useState(() => isoDate(new Date()));
@@ -37,10 +72,13 @@ export function TodayPage({ selected, onPickBase, onNotify }: {
   const [ratesError, setRatesError] = useState<string | null>(null);
   const [rem, setRem] = useState<RemindersState | null>(null);
   const [adding, setAdding] = useState(false);
+  const [info, setInfo] = useState<Integrations | null>(null);
+  const now = new Date();
 
   useEffect(() => {
     bridge.call<CurrencyRate[]>('rates.get').then(setRates).catch((e) => setRatesError(e instanceof Error ? e.message : String(e)));
     bridge.call<RemindersState>('reminders.list').then(setRem).catch(() => undefined);
+    bridge.call<Integrations>('settings.get').then(setInfo).catch(() => undefined);
   }, []);
   useEffect(() => { setReport(null); setError(null); }, [selected?.id]);
 
@@ -58,7 +96,10 @@ export function TodayPage({ selected, onPickBase, onNotify }: {
 
   return (
     <div className="mx-auto flex h-full max-w-6xl flex-col">
-      <PageHeader title="Bugun" subtitle={selected ? `${selected.firm} · ${selected.db}` : 'Bazani tanlang — ko\'rsatkichlar va tekshiruv shu baza bo\'yicha'}>
+      <PageHeader
+        title={greeting(now)}
+        subtitle={`${now.getDate()}-${months[now.getMonth()]}, ${weekdays[now.getDay()]}` + (selected ? ` · ${selected.firm} · ${selected.db}` : ' · bazani tanlang — ko\'rsatkichlar va tekshiruv shu baza bo\'yicha')}
+      >
         {selected ? (
           <div className="flex items-end gap-2">
             <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} aria-label="Sana holatiga" />
@@ -71,6 +112,7 @@ export function TodayPage({ selected, onPickBase, onNotify }: {
 
       <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[1fr_300px]">
         <div className="flex min-h-0 flex-col gap-4">
+          <Steps selected={selected} info={info} onPickBase={onPickBase} onOpenSettings={onOpenSettings} />
           {selected && (
             <div className="grid grid-cols-2 gap-3 xl:grid-cols-5">
               <Kpi title="Kassa" value={k?.cash} icon={Wallet} tone="text-emerald-500" />

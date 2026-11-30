@@ -231,7 +231,7 @@ export function BasesPage({
           {selected ? (
             <>
               <div className="flex items-start gap-3">
-                <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-brand-500 to-violet-600 text-sm font-bold text-white">
+                <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-800 text-sm font-bold text-white">
                   {initials(selected.firm)}
                 </div>
                 <div className="min-w-0">

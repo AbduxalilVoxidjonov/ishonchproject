@@ -21,30 +21,28 @@ export function TopBar({
           <button onClick={onDismissBanner} className="ml-auto rounded p-0.5 hover:bg-white/15" title="Yopish"><X className="h-4 w-4" /></button>
         </div>
       )}
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-slate-200 bg-white/80 px-5 backdrop-blur dark:border-slate-800 dark:bg-slate-950/80">
-        <button
-          onClick={onPickBase}
-          className="flex min-w-0 items-center gap-2 rounded-lg border border-slate-200 px-3 py-1.5 text-left text-sm hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
-          title="Joriy baza — boshqasini tanlash"
-        >
-          <Building2 className="h-4 w-4 shrink-0 text-brand-600 dark:text-brand-400" />
-          {selected ? (
-            <span className="min-w-0 truncate">
-              <span className="font-medium text-slate-900 dark:text-white">{selected.firm}</span>
-              <span className="ml-2 text-slate-500 dark:text-slate-400">{selected.db}</span>
-            </span>
-          ) : (
-            <span className="text-slate-500">Baza tanlanmagan</span>
-          )}
-        </button>
-
+      <header className="grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-slate-200 bg-white px-5 dark:border-slate-800 dark:bg-slate-950">
+        <div />
         <button
           onClick={onOpenPalette}
-          className="ml-auto flex h-9 w-72 max-w-[40%] items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-500 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:hover:border-slate-600"
+          className="flex h-9 w-[420px] max-w-[46vw] items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-500 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:hover:border-slate-600"
         >
           <Search className="h-4 w-4 shrink-0" />
-          <span className="truncate">Baza yoki amal qidirish…</span>
+          <span className="truncate">Qidirish: baza yoki amal…</span>
           <span className="ml-auto flex gap-1 max-md:hidden"><Kbd>Ctrl</Kbd><Kbd>K</Kbd></span>
+        </button>
+
+        {/* Joriy baza — yashil belgi: tanlangan; bosilsa bazalar ro'yxati */}
+        <button
+          onClick={onPickBase}
+          className={'flex min-w-0 items-center gap-2 justify-self-end rounded-full border px-3 py-1 text-left text-[13px] font-medium ' +
+            (selected
+              ? 'border-brand-200 bg-brand-50 text-brand-800 hover:bg-brand-100 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-200'
+              : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900')}
+          title={selected ? `${selected.firm} · ${selected.db} — boshqa bazani tanlash` : 'Bazani tanlash'}
+        >
+          {selected ? <span className="h-2 w-2 shrink-0 rounded-full bg-brand-500" /> : <Building2 className="h-4 w-4 shrink-0" />}
+          <span className="max-w-[260px] truncate">{selected ? selected.firm : 'Baza tanlanmagan'}</span>
         </button>
       </header>
     </>
