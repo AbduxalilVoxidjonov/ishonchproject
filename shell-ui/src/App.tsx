@@ -150,6 +150,7 @@ export default function App() {
       <Sidebar
         section={section}
         onSection={setSection}
+        onTool={(a) => void run(a)}
         version={state.app.version}
         dark={dark}
         onToggleTheme={() => setDark((d) => !d)}

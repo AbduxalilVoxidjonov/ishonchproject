@@ -89,6 +89,34 @@ public sealed class SaleLine
 /// <summary>Chek qatorlarini UzPOS shakliga o'giradi. Hisob-kitob Communicator ning QQS tekshiruvi (xato ≤ 10 tiyin) bilan mos.</summary>
 public static class SaleBuilder
 {
+    /// <summary>«Данный код маркировки ранее уже был продан… дубликат» — kod avval shu STIR tomonidan sotilgan.</summary>
+    public static bool IsDuplicateSale(string message) =>
+        System.Text.RegularExpressions.Regex.IsMatch(message, @"дубликат|ранее\s+уже\s+был\s+продан|уже\s+продан|already\s+sold", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// Xato matnida tilga olingan kodlar. Modul kodlarni xabar oxirida « - kod1, kod2» ko'rinishida, qisqa shaklda
+    /// (01+GTIN+21+seriya, GS siz) yozadi. Chekdagi kod shu bo'laklardan biriga to'liq teng bo'lsa (yoki bo'lak uning boshi
+    /// bo'lsa) — topilgan. Bir xil tovarning seriyasi o'xshash boshqa kodlari tegilmaydi.
+    /// </summary>
+    public static List<(int Line, string Code)> CodesInMessage(IReadOnlyList<SaleLine> lines, string message)
+    {
+        var tail = message.LastIndexOf(" - ", StringComparison.Ordinal) is var cut and >= 0 ? message[(cut + 3)..] : message;
+        var tokens = tail.Split(", ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(t => t.Length >= 20 && t.StartsWith("01", StringComparison.Ordinal)).ToList();
+        var found = new List<(int, string)>();
+        for (var i = 0; i < lines.Count; i++)
+            foreach (var code in lines[i].Source.Codes)
+            {
+                var plain = code.Replace("\u001d", "");
+                var gs = code.IndexOf('\u001d');
+                var head = gs > 0 ? code[..gs] : plain;
+                if (tokens.Any(t => t == head || t == plain || (gs <= 0 && plain.StartsWith(t, StringComparison.Ordinal))))
+                    found.Add((i, code));
+            }
+        return found;
+    }
+
+
     /// <summary>Miqdor mingdan bir ulushda: 1 dona = 1000.</summary>
     public const long PieceAmount = 1000;
 

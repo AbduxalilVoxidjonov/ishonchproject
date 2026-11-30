@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Ishonch</AssemblyName>
     <RootNamespace>IshonchDesktop</RootNamespace>
-    <Version>0.15.0</Version>
+    <Version>0.16.0</Version>
     <!-- Mahsulot nomi «Ishonch» o'zgarmaydi: eski versiyalar yangilanish faylini shu nom bo'yicha tekshiradi -->
     <Product>Ishonch</Product>
     <!-- Ko'rinadigan nom (Vazifalar menejeri, fayl xususiyatlari) va belgi -->
@@ -37,8 +37,18 @@
     <!-- Gemini API kaliti (shartnoma maqsadini aniqlash): relizda GitHub secret GEMINI_API_KEY (muhitdan GeminiApiKey),
          lokal yig'ishda git'ga tushmaydigan gemini.key faylidan. Repozitoriyda saqlanmaydi. -->
     <AssemblyMetadata Include="GeminiApiKey" Value="$(GeminiApiKey)" Condition="'$(GeminiApiKey)' != ''" />
+    <!-- Xatolarni Telegram botga yuborish: relizda GitHub secret TELEGRAM_BOT_TOKEN va o'zgaruvchi TELEGRAM_CHAT_ID
+         (muhitdan TelegramBotToken / TelegramChatId), lokal yig'ishda git'ga tushmaydigan telegram.key faylidan
+         (1-qator — token, 2-qator — chat ID). Repozitoriyda saqlanmaydi. -->
+    <AssemblyMetadata Include="TelegramBotToken" Value="$(TelegramBotToken)" Condition="'$(TelegramBotToken)' != ''" />
+    <AssemblyMetadata Include="TelegramChatId" Value="$(TelegramChatId)" Condition="'$(TelegramChatId)' != ''" />
   </ItemGroup>
 
+  <PropertyGroup Condition="'$(TelegramBotToken)' == '' and Exists('$(MSBuildProjectDirectory)\telegram.key')">
+    <TelegramKeyLines>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\telegram.key').Trim().Replace('&#13;','').Replace('&#10;',';'))</TelegramKeyLines>
+    <TelegramBotToken>$(TelegramKeyLines.Split(';')[0].Trim())</TelegramBotToken>
+    <TelegramChatId Condition="'$(TelegramChatId)' == '' and $(TelegramKeyLines.Contains(';'))">$(TelegramKeyLines.Split(';')[1].Trim())</TelegramChatId>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(GeminiApiKey)' == '' and Exists('$(MSBuildProjectDirectory)\gemini.key')">
     <GeminiApiKey>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\gemini.key').Trim())</GeminiApiKey>
   </PropertyGroup>

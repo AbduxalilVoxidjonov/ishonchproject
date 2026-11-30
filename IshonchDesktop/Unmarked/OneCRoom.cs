@@ -138,7 +138,14 @@ public static class OneCRoom
         var raw = await core.ExecuteScriptAsync(
             "innerWidth + '|' + innerHeight + '|' + (document.getElementById('openedCell_cont') || document.querySelector('[id^=\"themesCell_theme_\"]') ? 1 : 0) + '|' + devicePixelRatio");
         var parts = raw.Trim('"').Split('|');
-        if (parts.Length != 4 || parts[2] != "1") return false;
+        if (parts.Length != 4) return false;
+        if (parts[2] != "1")
+        {
+            // 1C mijozi emas (masalan kirish oynasi — sahifa qayta yuklangan): oldingi emulyatsiya qolib ketmasin, aks holda
+            // sahifa eski (kichik) o'lchamda, bir chetda chizilib qoladi
+            if (s.Active) await ReleaseCoreAsync(core, s);
+            return false;
+        }
         // Ekran piksellari / sahifaning devicePixelRatio = CSS pikseldagi haqiqiy joy (emulyatsiya devicePixelRatio ni o'zgartirmaydi)
         var pix = s.PixelSize?.Invoke();
         var dpr = double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var r0) && r0 > 0 ? r0 : 0;
@@ -148,6 +155,8 @@ public static class OneCRoom
             if (s.Active) return false; // emulyatsiya ostida sahifa o'lchami haqiqiy emas
             real = (double.Parse(parts[0], CultureInfo.InvariantCulture), double.Parse(parts[1], CultureInfo.InvariantCulture));
         }
+        // Oyna yig'ilgan yoki hali joylashmagan (juda kichik o'lcham): moslanmaydi — aks holda sahifa juda kichraytirilib qolardi
+        if (real.Value.W < 400 || real.Value.H < 250) return false;
         var fixedMode = s.Fixed;
         var plan = fixedMode ? PlanFixed(real.Value.W, real.Value.H) : Plan(real.Value.W, real.Value.H);
         if (plan is null)

@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using IshonchCore.Ai;
@@ -167,7 +167,7 @@ public static class ShellProtocol
 
     /// <summary>Bazaga bog'liq bo'lmagan bo'limlar ("soliq" va "markCheck" — umumiy, firmasiz).</summary>
     public static readonly IReadOnlySet<string> AppTargets = new HashSet<string>(StringComparer.Ordinal)
-        { "soliq", "markCheck", "batchDebtor", "elektr", "crm" };
+        { "soliq", "markCheck", "batchDebtor", "elektr", "crm", "didox" };
 
     public static readonly IReadOnlySet<string> HelpActions = new HashSet<string>(StringComparer.Ordinal)
         { "copyPhone", "telegram", "problemLog", "dataFolder", "updateSettings", "about" };

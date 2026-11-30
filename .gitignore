@@ -8,3 +8,4 @@ dist/
 
 # Gemini API kaliti (faqat lokal yig'ish uchun; relizda GitHub secret GEMINI_API_KEY)
 IshonchDesktop/gemini.key
+IshonchDesktop/telegram.key

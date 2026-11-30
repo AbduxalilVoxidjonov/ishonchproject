@@ -654,8 +654,33 @@ public sealed class CommunicatorTab : UserControl
     {
         if (receipt is null || selling) return;
         selling = true;
+        rejectedByModule = null;
         try { await SellCoreAsync(SaleKey(baseEntry, receipt)); }
         finally { selling = false; }
+        if (rejectedByModule is { Count: > 0 } bad) DropRejectedCodes(bad);
+    }
+
+    /// <summary>Fiskal modul chekni «kod avval sotilgan / dublikat» deb rad etganda xabardagi kodlar (qator, kod).</summary>
+    List<(int Line, string Code)>? rejectedByModule;
+
+    /// <summary>Rad etilgan kodlar «Sotilmaydigan kodlar» ga yoziladi va (rozilik bilan) chekdan olib tashlanadi.</summary>
+    void DropRejectedCodes(List<(int Line, string Code)> bad)
+    {
+        UnsellableStore.AddCodes(baseEntry, ZoomStore.Settings?.GetMarked(baseEntry.ProfileKey).Warehouse ?? "",
+            bad.Select(x => (lines[x.Line].Name, x.Code, "sotilgan — fiskal modul: avval shu STIR sotgan (dublikat)")));
+        Log($"{bad.Count} ta kod «Sotilmaydigan kodlar» ga yozildi.");
+        var names = string.Join(Environment.NewLine, bad.Select(x => $"• {lines[x.Line].Name}: {Mask(x.Code)}"));
+        if (MessageBox.Show(this, "Fiskal modul bu kodlarni «avval sotilgan (dublikat)» deb rad etdi:" + Environment.NewLine + names + Environment.NewLine + Environment.NewLine +
+                "Ular chekdan olib tashlansinmi? Keyin «Sotish» ni qayta bosasiz (1C hujjatida ham shu tovarlarni kamaytiring).",
+                "Sotilgan kodlar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1) != DialogResult.Yes) return;
+        foreach (var (i, code) in bad.OrderByDescending(x => x.Line))
+        {
+            lines[i] = lines[i].WithoutCode(code);
+            Log($"✂ {lines[i].Name}: kod chekdan olindi — {Mask(code)} (qoldi {lines[i].Source.Quantity:0.###} dona).");
+        }
+        DropEmptyLines();
+        Log("Diqqat: shu o‘zgarishni 1C hujjatida ham qiling (chek va 1C bir xil bo‘lsin). Endi «Sotish» ni qayta bosing.");
+        RefreshGrid();
     }
 
     async Task SellCoreAsync(string key)
@@ -789,6 +814,7 @@ public sealed class CommunicatorTab : UserControl
             soldLog.Unmark(key);
             Problem("✗ Chek SOTILMADI — fiskal modul rad etdi: " + e.Message);
             Log("  Chek yaratilmagan. Xatoni tuzatib «Sotish» ni qayta bosish mumkin.");
+            if (SaleBuilder.IsDuplicateSale(e.Message)) rejectedByModule = SaleBuilder.CodesInMessage(lines, e.Message);
         }
         catch (Exception e) when (e is UzposException or IOException)
         {

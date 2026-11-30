@@ -44,7 +44,7 @@ export function createMock(): Bridge {
   const state: ShellState = {
     app: {
       name: 'Ishonch-Abduxalil',
-      version: '0.15.0',
+      version: '0.16.0',
       supportPhone: '+998 95 313 44 47',
       supportTelegram: 'ishonchabduxalil',
       dataFolder: 'C:\\Users\\buxgalter\\AppData\\Roaming\\Ishonch',

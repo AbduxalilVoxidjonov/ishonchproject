@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 
 namespace IshonchDesktop.Models;
 
@@ -75,6 +75,9 @@ public static class AppInfo
     public static string? BuiltInCollectorKey { get; } = Metadata("LogCollectorKey");
     /// <summary>Exe ga yig'ishda yozilgan Gemini API kaliti (bo'lmasa null — maqsad oddiy qoidalar bilan aniqlanadi).</summary>
     public static string? BuiltInGeminiKey { get; } = Metadata("GeminiApiKey");
+    /// <summary>Exe ga yig'ishda yozilgan Telegram bot tokeni va chat ID (xatolar shu botga yuboriladi; bo'lmasa null).</summary>
+    public static string? BuiltInTelegramToken { get; } = Metadata("TelegramBotToken");
+    public static string? BuiltInTelegramChat { get; } = Metadata("TelegramChatId");
 
     static string? Metadata(string key) =>
         typeof(AppInfo).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == key)?.Value is { Length: > 0 } v ? v.Trim() : null;

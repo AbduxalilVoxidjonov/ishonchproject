@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  Calculator, Database, FileSignature, FileSpreadsheet, Globe, PackageOpen,
+  Calculator, Database, FileText, FileSignature, Globe, PackageOpen,
   Receipt, ScanSearch, Scale, Tag, Zap,
 } from 'lucide-react';
 import type { AppTarget, BaseAction } from './types';
@@ -75,16 +75,16 @@ const allActions: ActionDef[] = [
 
   // ---- chap menyu: vositalar (bazaga bog'liq emas) ----
   {
-    key: 'batchDebtor', title: 'Hamma bazalar: debitor/kreditor', description: 'Tanlangan bazalar bo\'yicha bitta xls fayl.',
-    icon: FileSpreadsheet, run: { kind: 'app', target: 'batchDebtor' }, short: 'Debitor: hamma baza',
-  },
-  {
     key: 'elektr', title: 'Elektr (HET)', description: 'cabinet.het.uz kabinetlari: parallel yig\'ish, oylik tarix.',
     icon: Zap, run: { kind: 'app', target: 'elektr' },
   },
   {
     key: 'crm', title: 'Main Ishonch (CRM)', description: 'Shartnomani Didox\'dan to\'ldirish, arizalarni kuzatish.',
     icon: FileSignature, run: { kind: 'app', target: 'crm' },
+  },
+  {
+    key: 'didox', title: 'Didox', description: 'didox.uz — elektron hujjatlar (hisob-faktura, shartnoma) kabineti.',
+    icon: FileText, run: { kind: 'app', target: 'didox' },
   },
 ];
 
@@ -102,9 +102,18 @@ export let tools: ActionDef[] = allActions.filter((a) => a.run.kind === 'app');
 
 /** Holat kelganda bir marta chaqiriladi (ES modul bog'lanishlari jonli — import qilganlar yangisini ko'radi). */
 export function setPlatform(platform: 'windows' | 'mac') {
+  onMac = platform === 'mac';
   actions = platform === 'mac' ? allActions.filter((a) => a.key === 'oneC') : allActions;
   tools = actions.filter((a) => a.run.kind === 'app');
 }
 
+/**
+ * O'ng panelda ko'rinmaydigan amallar (Windows): «1C bazani ochish» — baza ustida ikki marta bosilsa ochiladi;
+ * my.soliq.uz — chap menyuda, «Bazalar» ostida. Ikkalasi ham Ctrl+K qidiruvida qoladi.
+ * macOS da o'ng panelda yagona amal — «1C ni ochish», u ko'rinadi.
+ */
+const offPanel = new Set(['oneC', 'soliq']);
+let onMac = false;
+
 export const baseActionsIn = (group: GroupId) =>
-  actions.filter((a) => a.run.kind !== 'app' && a.run.group === group);
+  actions.filter((a) => a.run.kind !== 'app' && a.run.group === group && (onMac || !offPanel.has(a.key)));

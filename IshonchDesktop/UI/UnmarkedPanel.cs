@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using IshonchDesktop.Marking;
 using IshonchDesktop.Epos;
 using IshonchDesktop.Models;
@@ -494,6 +494,8 @@ public sealed class UnmarkedPanel : UserControl
         progressBar.Maximum = progressTotal;
         progressBar.Value = Math.Clamp(progressDone, 0, progressTotal);
         var state = Running ? $"{progressNow}/{progressTotal}-chek ishlanmoqda" : $"{progressDone}/{progressTotal} ta chek tayyor";
+        tab.SetPanelStatus((Running ? $"{progressNow}/{progressTotal}-chek" : $"{progressDone}/{progressTotal} tayyor")
+            + (progressSum > 0 ? $" · ≈{progressSum.ToString("N0", CultureInfo.GetCultureInfo("ru-RU"))} so'm" : ""));
         progressText.Text = state + $"  ·  tayyor: {progressDone}" + (progressSum > 0 ? $"  ·  ≈{progressSum.ToString("N0", CultureInfo.GetCultureInfo("ru-RU"))} so'm" : "");
     }
 

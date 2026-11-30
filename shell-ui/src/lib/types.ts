@@ -56,7 +56,8 @@ export type AppTarget =
   | 'markCheck'
   | 'batchDebtor'
   | 'elektr'
-  | 'crm';
+  | 'crm'
+  | 'didox';
 
 /** Yordam amallari (C#: ShellProtocol.HelpActions). */
 export type HelpAction = 'copyPhone' | 'telegram' | 'problemLog' | 'dataFolder' | 'updateSettings' | 'about';

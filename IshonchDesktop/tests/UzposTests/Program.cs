@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Text;
 using System.Text.Json;
 using IshonchDesktop.Epos;
@@ -147,6 +147,20 @@ Check(spare.WithoutCode("c1").Source.Quantity == 3 && spare.WithoutCode("c1").So
 var two = fiveLine.WithQuantity(2);
 Check(two.Source.Quantity == 2 && two.Source.Codes.SequenceEqual(new[] { "c1", "c2" }) && two.Source.LineTotal == 224m, "miqdor kamaysa ortiqcha kodlar va summa ham kamayadi");
 Check(fiveLine.WithQuantity(9).Source.Quantity == 5, "miqdor oshirilmaydi");
+
+Console.WriteLine("Fiskal modul «dublikat» deb rad etgan kodlar:");
+const string dupMsg = "Ошибка проверки маркировки онлайн: Данный код маркировки ранее уже был продан с вашей стороны. В настоящее время он повторно используется как дубликат. - 0104780112980365217!!9VYSpEM/d;czs?Iu., 0104780112980365217!?n<\"YCDAhl\"4v:bp>p";
+Check(SaleBuilder.IsDuplicateSale(dupMsg), "dublikat xabari taniladi");
+Check(!SaleBuilder.IsDuplicateSale("Неверный ИКПУ"), "boshqa xato dublikat emas");
+var dupLines = new List<SaleLine>
+{
+    new() { Source = new ReceiptLine("Tel", 2, 1m, new[] { "0104780112980365217!!9VYSpEM/d;czs?Iu.\u001d91EE11\u001d92abc", "0104780112980365217OTHER12345678\u001d91EE11" }) },
+    new() { Source = new ReceiptLine("Tel2", 1, 1m, new[] { "0104780112980365217!?n<\"YCDAhl\"4v:bp>p\u001d93xyz" }) },
+};
+var dups = SaleBuilder.CodesInMessage(dupLines, dupMsg);
+Check(dups.Count == 2 && dups[0].Line == 0 && dups[1].Line == 1, "xabardagi ikkala kod topiladi, boshqasi tegilmaydi");
+var sibling = new List<SaleLine> { new() { Source = new ReceiptLine("Tel", 2, 1m, new[] { "0104780112980365217!!9VYSpEM/d;czs?Iu.", "0104780112980365217!!9VYSpZZZZZZZZZZZ" }) } };
+Check(SaleBuilder.CodesInMessage(sibling, dupMsg).Count == 1, "seriyasi o'xshash boshlanadigan boshqa kod tegilmaydi");
 
 Console.WriteLine("Qaytarish (refund) so'rovi:");
 respond = _ => new { error = false, info = new { terminalId = "UZ000000000001", receiptSeq = "43", fiscalSign = "999", dateTime = "2026-10-28 17:00:00", qrCodeURL = "" } };

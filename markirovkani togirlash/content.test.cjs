@@ -1310,7 +1310,7 @@ test('a code whose MXIK differs from the codes already on this receipt line is s
   const branch = fill.slice(check, fill.indexOf('continue;', check));
   assert.doesNotMatch(branch, /rememberBadDb/);
   assert.match(branch, /text: '0'/); // a 1 typed before a pause is taken back
-  assert.match(branch, /ArrowDown/);
+  assert.match(branch, /nextRow\(code\)/);
   // line IKPU: the first MXIK of this item's codes on this receipt (pending or already transferred)
   const ctx = vm.createContext({ state: { receiptId: 5, pendingCodes: [], codeIkpu: { a: '111', b: '222' }, usedCodes: { a: { receiptId: 4, name: 'X' }, b: { receiptId: 5, name: 'X' } } } });
   vm.runInContext(source.slice(source.indexOf('  function lineIkpuOf('), source.indexOf('  /** Подбор button of the visible')), ctx);
@@ -1412,4 +1412,11 @@ test('capture does not scroll back up when the table was read from row 1 without
   assert.equal(read(new Map([[1, 'a'], [2, 'b'], [3, 'c']])), true);
   assert.equal(read(new Map([[5, 'a'], [6, 'b']])), false); // started in the middle: go up
   assert.equal(read(new Map([[1, 'a'], [3, 'c']])), false); // a gap: go up
+});
+
+test('ketma-ket reja: tovar tugamaguncha keyingi chek shu tovardan davom etadi', () => {
+  const src = fs.readFileSync(require('node:path').join(__dirname, 'content.js'), 'utf8');
+  assert.ok(src.includes('next = q < Math.floor(it.stock) ? i : (i + 1) % n;'));
+  // Muammoli tovar (kod yetmadi, xato, bekor qilingan chek) keyingi chekda yana birinchi bo'lib chiqmaydi
+  assert.ok((src.match(/seqPast\(/g) || []).length >= 5);
 });

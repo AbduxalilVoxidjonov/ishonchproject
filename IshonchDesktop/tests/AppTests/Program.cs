@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -846,7 +846,88 @@ Console.WriteLine("Markirovka tekshirish bo'limi");
     try { File.Delete(xlsx); } catch { }
 }
 
+Console.WriteLine("Telegram bot (xatolar):");
+{
+    var t0 = new DateTimeOffset(2026, 11, 30, 21, 45, 0, TimeSpan.FromHours(5));
+    IshonchDesktop.Models.ProblemEntry P(string msg, int min, string level = "err", string db = "baza96") => new()
+    {
+        Time = t0.AddMinutes(min), Level = level, Feature = "Markirovkali avto", Db = db, Firm = "BUYNOW MARKET", Inn = "312667745",
+        Pc = "KASSA1", User = "ali", App = "0.15.0", Message = msg, Context = "maxfiy log", Details = "stack",
+    };
+    var msgs = IshonchDesktop.Models.TelegramSender.Format(new[]
+    {
+        P("1-chek to'xtab qoldi (12 s)", 0), P("1-chek to'xtab qoldi (15 s)", 1), P("1-chek to'xtab qoldi (9 s)", 2),
+        P("Kod 0104780112980365217!!9VYSpEM/d;czs?Iu. sotilgan", 3, "warn", "baza22"),
+    });
+    var m0 = msgs.Count == 1 ? msgs[0] : "";
+    Check(m0.Contains("KASSA1 (ali) · 0.15.0") && m0.Contains("Markirovkali avto · baza96 · BUYNOW MARKET (312667745)"), "sarlavha: kompyuter, versiya, bo'lim, baza, firma");
+    Check(m0.Contains("21:45–21:47 ×3 — 1-chek to'xtab qoldi (9 s)"), "bir xil xatolar bitta qatorga guruhlanadi (×3)");
+    Check(m0.Contains("0104780112…zs?Iu.") == false && m0.Contains("0104780112…") && !m0.Contains("9VYSpEM"), "markirovka kodi qisqartiriladi");
+    Check(!m0.Contains("maxfiy log") && !m0.Contains("stack"), "log konteksti va stack yuborilmaydi");
+    var many = Enumerable.Range(0, 200).Select(i => P($"xato turi {new string((char)('a' + i % 26), 3)}{i % 7} uzun matn " + new string('x', 80), i, db: "b" + i)).ToList();
+    var split = IshonchDesktop.Models.TelegramSender.Format(many);
+    Check(split.Count > 1 && split.All(x => x.Length <= IshonchDesktop.Models.TelegramSender.MaxMessage), "uzun ro'yxat 4096 belgidan qisqa xabarlarga bo'linadi");
+
+    // Yuborish: soxta Telegram serveri, alohida belgi (yig'uvchi belgisiga tegmaydi)
+    var oldPath = IshonchDesktop.Models.ProblemLog.FilePath;
+    var dir = Path.Combine(Path.GetTempPath(), "ishonch-tg-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(dir);
+    IshonchDesktop.Models.ProblemLog.FilePath = Path.Combine(dir, "problems.jsonl");
+    try
+    {
+        IshonchDesktop.Models.ProblemLog.Write(P("birinchi xato", 0));
+        var fake = new FakeTelegram();
+        using var tg = new IshonchDesktop.Models.TelegramSender(() => ("123:ABC", "-100500"), fake);
+        var n = await tg.SendPendingAsync();
+        Check(n == 1 && fake.Bodies.Count == 1 && fake.Urls[0].EndsWith("/bot123:ABC/sendMessage") && fake.Bodies[0].Contains("chat_id=-100500") && fake.Bodies[0].Contains("birinchi"), "yangi xato botga yuboriladi");
+        Check(await tg.SendPendingAsync() == 0 && fake.Bodies.Count == 1, "yuborilgani qayta yuborilmaydi");
+        Check(!File.Exists(IshonchDesktop.Models.ProblemLog.SentFile), "yig'uvchi belgisiga tegilmaydi");
+        fake.Status = System.Net.HttpStatusCode.BadGateway;
+        IshonchDesktop.Models.ProblemLog.Write(P("ikkinchi xato", 5));
+        Check(await tg.SendPendingAsync() == -1, "server xato bersa -1");
+        using var tg2 = new IshonchDesktop.Models.TelegramSender(() => ("123:ABC", "-100500"), fake);
+        fake.Status = System.Net.HttpStatusCode.OK;
+        Check(await tg2.SendPendingAsync() == 1 && fake.Bodies.Last().Contains("ikkinchi"), "yuborilmagani keyin yuboriladi");
+        using var off = new IshonchDesktop.Models.TelegramSender(() => (null, null), fake);
+        Check(await off.SendPendingAsync() == 0, "token berilmasa hech narsa yuborilmaydi");
+
+        // Umumiy papka (X: fayl serveri): har kompyuter o'z fayliga
+        var shareRoot = Path.Combine(dir, "share");
+        var share = new IshonchDesktop.Models.ShareSender(() => shareRoot);
+        Check(await share.SendPendingAsync() == 2, "yozuvlar umumiy papkaga ko'chiriladi");
+        var shareFile = IshonchDesktop.Models.ShareSender.FileFor(shareRoot, DateTime.Now);
+        var copied = File.ReadAllLines(shareFile);
+        Check(copied.Length == 2 && copied[0].Contains("birinchi xato") && copied[1].Contains("ikkinchi xato"), "papkadagi faylda to'liq JSON qatorlar");
+        Check(shareFile.Contains(Environment.MachineName) && shareFile.EndsWith(DateTime.Now.ToString("yyyy-MM") + ".jsonl"), "fayl nomi: KOMPYUTER_foydalanuvchi\\yyyy-MM.jsonl");
+        Check(await share.SendPendingAsync() == 0, "ko'chirilgani qayta ko'chirilmaydi");
+        Check(IshonchDesktop.Models.ShareSender.FileFor(@"\\srv\s", new DateTime(2026, 12, 1), "PC 1", "a/b") == @"\\srv\s\PC_1_a_b\2026-12.jsonl", "fayl nomidagi yaroqsiz belgilar almashtiriladi");
+        var blocked = Path.Combine(dir, "fayl-papka-emas");
+        File.WriteAllText(blocked, "x");
+        IshonchDesktop.Models.ProblemLog.Write(P("uchinchi xato", 9));
+        Check(await new IshonchDesktop.Models.ShareSender(() => blocked).SendPendingAsync() == -1, "papka ochilmasa -1, yozuvlar kutib turadi");
+        Check(await share.SendPendingAsync() == 1 && File.ReadAllLines(shareFile).Length == 3, "papka ochilgach kutgani ko'chiriladi");
+    }
+    finally
+    {
+        IshonchDesktop.Models.ProblemLog.FilePath = oldPath;
+        try { Directory.Delete(dir, true); } catch { }
+    }
+}
+
 listener.Stop();
 try { Directory.Delete(tmp, true); } catch { }
 Console.WriteLine(failures == 0 ? "\nHAMMASI YAXSHI" : $"\n{failures} ta xato");
 return failures == 0 ? 0 : 1;
+
+sealed class FakeTelegram : HttpMessageHandler
+{
+    public readonly List<string> Urls = new();
+    public readonly List<string> Bodies = new();
+    public System.Net.HttpStatusCode Status = System.Net.HttpStatusCode.OK;
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        Urls.Add(request.RequestUri!.ToString());
+        Bodies.Add(Uri.UnescapeDataString((await request.Content!.ReadAsStringAsync(ct)).Replace('+', ' ')));
+        return new HttpResponseMessage(Status) { Content = new StringContent("{\"ok\":true}") };
+    }
+}
