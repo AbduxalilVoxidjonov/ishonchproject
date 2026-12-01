@@ -791,6 +791,30 @@ Console.WriteLine("Sinov nusxasi belgisi (oyna sarlavhasi)");
     Check(AppInfo.DetectBuildTag(@"C:\Users\u\Desktop\") is null && AppInfo.DetectBuildTag(@"C:\x\pub60\") is null, "oddiy o'rnatma — belgisiz");
 }
 
+Console.WriteLine("Material hisobot: davrni oylarga bo'lish");
+{
+    var S = IshonchDesktop.Material.MaterialPeriods.Split;
+    var one = S(new DateOnly(2026, 1, 1), new DateOnly(2026, 1, 31));
+    Check(one.Count == 1 && one[0].From == new DateOnly(2026, 1, 1) && one[0].To == new DateOnly(2026, 1, 31) && one[0].Label == "2026-01", "to'liq bitta oy");
+    var q = S(new DateOnly(2026, 1, 1), new DateOnly(2026, 3, 31));
+    Check(q.Count == 3 && q[1].From == new DateOnly(2026, 2, 1) && q[1].To == new DateOnly(2026, 2, 28) && q[2].Label == "2026-03", "kvartal → 3 oy (fevral 28 kun)");
+    var cut = S(new DateOnly(2026, 1, 15), new DateOnly(2026, 3, 10));
+    Check(cut.Count == 3 && cut[0].From == new DateOnly(2026, 1, 15) && cut[0].To == new DateOnly(2026, 1, 31) && cut[2].To == new DateOnly(2026, 3, 10)
+        && cut[0].Label == "2026-01 (15-31)" && cut[2].Label == "2026-03 (01-10)", "chetdagi oylar davr chegarasida kesiladi");
+    var year = S(new DateOnly(2025, 12, 1), new DateOnly(2026, 2, 28));
+    Check(year.Count == 3 && year[0].Label == "2025-12" && year[1].Label == "2026-01", "yil chegarasidan o'tadi");
+    Check(S(new DateOnly(2024, 2, 1), new DateOnly(2024, 2, 29))[0].Label == "2024-02", "kabisa yili fevrali to'liq oy");
+    Check(S(new DateOnly(2026, 3, 1), new DateOnly(2026, 2, 1)).Count == 0, "teskari davr — bo'sh");
+    var F = IshonchDesktop.Material.MaterialPeriods.IsFinal;
+    var today = new DateOnly(2026, 12, 1);
+    Check(F(new(new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 30)), today, true), "o'tgan oy, fayli bor — qayta yuklanmaydi");
+    Check(!F(new(new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 30)), today, false), "fayli yo'q — yuklanadi");
+    Check(!F(new(new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 1)), today, true) && !F(new(new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 31)), today, true), "joriy oy har safar yangilanadi");
+    var name = IshonchDesktop.Material.MaterialPeriods.FileName(new BaseEntry { Db = "baza3", Firm = "A/B \"X\"" }, one[0]);
+    Check(name == "baza3 A_B _X_ material 2026-01 yanvar.xls", "fayl nomida yil, oy raqami va nomi: " + name);
+    Check(IshonchDesktop.Material.MaterialPeriods.FileLabel(cut[0]) == "2026-01 yanvar (15-31)" && IshonchDesktop.Material.MaterialPeriods.FileLabel(year[0]) == "2025-12 dekabr", "to'liq bo'lmagan oy va dekabr");
+}
+
 Console.WriteLine("Markirovkasiz: sklad nomi va inventarizatsiya sanasi");
 {
     var W = IshonchDesktop.Unmarked.UnmarkedRunner.WarehouseName;

@@ -53,6 +53,7 @@ public sealed class ShellHost : UserControl, IUpdateView
     public event Action<BaseEntry>? Open4790;
     public event Action? OpenBatchDebtor;
     public event Action<BaseEntry>? OpenDebtor;
+    public event Action<BaseEntry>? OpenMaterial;
     public event Action<BaseEntry>? OpenDoverennost;
     public event Action<BaseEntry?>? OpenMarkCheck;
     public event Action? OpenElektr;
@@ -409,6 +410,7 @@ public sealed class ShellHost : UserControl, IUpdateView
                 case "unmarked": host.OpenUnmarked?.Invoke(b); break;
                 case "doverennost": host.OpenDoverennost?.Invoke(b); break;
                 case "debtor": host.OpenDebtor?.Invoke(b); break;
+                case "material": host.OpenMaterial?.Invoke(b); break;
                 case "u4790": host.Open4790?.Invoke(b); break;
                 case "markCheck": host.OpenMarkCheck?.Invoke(b); break;
             }

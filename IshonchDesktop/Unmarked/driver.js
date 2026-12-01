@@ -111,6 +111,61 @@
     // Ro'yxat (ValueList) va ochiladigan ro'yxat (combo) satrlari
     listItems: () => [...document.querySelectorAll('li')].filter((e) => vis(e) && e.querySelector('.eddText')).map((e) => ({ t: norm(e.textContent), selected: e.classList.contains('select'), ...center(e) })),
     valueListRows: (id) => [...document.querySelectorAll('#' + id + ' .gridBoxText')].filter(vis).map((e) => ({ t: norm(e.textContent), selected: !!e.closest('.select'), ...center(e) })),
+    // ---- hisobot varianti muharriri (Material hisobot) ----
+    // Jadval/daraxtning to'liq ko'rinib turgan qatorlari (sarlavhasiz): matn, tanlangani, matn markazi, daraxt «+» belgisi markazi
+    rows: (suffix) => {
+      const g = bySuffix(suffix);
+      if (!g) return null;
+      const gr = g.getBoundingClientRect();
+      const lines = [...g.querySelectorAll('.gridLine')];
+      if (!lines.length) return null;
+      const top = lines[0].getBoundingClientRect().bottom - 2, bottom = gr.bottom - 16;
+      const out = [];
+      for (const l of lines.slice(1)) {
+        const r = l.getBoundingClientRect();
+        if (r.height <= 0 || r.top < top || r.bottom > bottom + 2) continue;
+        const t = l.querySelector('.gridBoxText'), tg = l.querySelector('div[tree="true"].dIB');
+        const c = t && vis(t) ? center(t) : center(l);
+        out.push({ t: norm(l.textContent), sel: /\bselect\b/.test(l.className), x: c.x, y: c.y, toggle: tg && vis(tg) ? center(tg) : null });
+      }
+      return { rows: out, cx: Math.round(gr.left + gr.width / 2), cy: Math.round((top + bottom) / 2) };
+    },
+    // Sahifa yorlig'i (tab sarlavhasi): id = thpage_formN_<nom>
+    posTab: (name) => {
+      const l = [...document.querySelectorAll('[id^="thpage_form"][id$="_' + name + '"]')].filter(vis);
+      const e = l[l.length - 1];
+      return e ? center(e) : null;
+    },
+    // «Параметр / Значение» jadvalidagi qator: qiymati, belgisi (checkbox) va ularning markazlari
+    paramRow: (suffix, name) => {
+      const g = bySuffix(suffix);
+      if (!g) return null;
+      const l = [...g.querySelectorAll('.gridLine')].slice(1).find((x) => { const c = x.querySelector('[colindex="1"]'); return c && norm(c.textContent) === name; });
+      if (!l || !vis(l)) return null;
+      const v = l.querySelector('[colindex="2"]'), cb = l.querySelector('.checkbox');
+      if (!v) return null;
+      const vr = v.getBoundingClientRect();
+      return { value: norm(v.textContent), on: !!cb && /(^|\s)select(\s|$)/.test(cb.className), vx: Math.round(vr.left + Math.min(60, vr.width / 2)), vy: Math.round(vr.top + vr.height / 2), cb: cb && vis(cb) ? center(cb) : null };
+    },
+    // Hisobot natijasi ustidagi holat yozuvi («Отчет не сформирован…», «Отчет формируется…»); yo'q bo'lsa null — hisobot tayyor
+    reportState: () => {
+      const l = [...document.querySelectorAll('[id$="_Результат"] .stateWindowSupportSurface')].filter(vis);
+      return l.length ? norm(l[l.length - 1].textContent) : null;
+    },
+    // Hisobot shaklidagi foydalanuvchi sozlamasi (sarlavhasi bo'yicha, masalan «Период:»): qiymat maydoni, «…» tugmasi va belgisi
+    userSetting: (title) => {
+      const l = [...document.querySelectorAll('[id$="#title_text"]')].filter((e) => vis(e) && norm(e.textContent) === title);
+      l.sort((a, b) => fnum(a) - fnum(b));
+      const e = l[l.length - 1];
+      if (!e) return null;
+      const base = e.id.replace(/(Использование|Значение)#title_text$/, '');
+      const input = document.getElementById(base + 'Значение_i0'), btn = document.getElementById(base + 'Значение_CB'), cb = document.getElementById(base + 'Использование');
+      const field = document.getElementById(base + 'Значение');
+      return { value: input ? input.value : null, button: btn && vis(btn) ? center(btn) : null,
+        // text — maydondagi hamma narsa (ro'yxatli otborda tanlangan qiymatlar «teg» bo'lib turadi, input.value bo'sh)
+        text: field ? norm(field.textContent) : '', input: input && vis(input) ? center(input) : null,
+        check: cb && vis(cb) ? { on: /(^|\s)select(\s|$)/.test(cb.className), ...center(cb) } : null };
+    },
     watchMove: () => { window.__moved = null; window.addEventListener('mousemove', (e) => { if (e.isTrusted) window.__moved = { x: e.clientX, y: e.clientY }; }, true); },
     moved: () => window.__moved || null,
   };

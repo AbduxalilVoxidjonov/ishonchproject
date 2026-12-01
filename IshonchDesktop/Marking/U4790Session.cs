@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using IshonchDesktop.Models;
 using IshonchDesktop.UI;
 using Microsoft.Web.WebView2.Core;
@@ -57,6 +57,7 @@ public sealed class U4790Session
     }
 
     static string PageScript() => $@"(() => {{
+  const FLOAT = {(ZoomStore.Settings?.DockedPanels == true ? "false" : "true")};
   if (window.top !== window || window.__u4790Installed) return;
   window.__u4790Installed = true;
   const wv = window.chrome && window.chrome.webview;
@@ -113,8 +114,9 @@ public sealed class U4790Session
     let docked = false;
     const dock = () => {{
       const p = document.getElementById('u4790-panel');
-      const open = !!(p && p.isConnected && p.style.display !== 'none');
-      if (p && !open) try {{ sessionStorage.setItem(OPEN, '0'); }} catch (e) {{}}
+      // Suzuvchi rejimda panel sahifa ustidagi oyna — 1C siqilmaydi (to'liq kenglikda qoladi)
+      const open = !FLOAT && !!(p && p.isConnected && p.style.display !== 'none');
+      if (p && p.style.display === 'none') try {{ sessionStorage.setItem(OPEN, '0'); }} catch (e) {{}}
       const cls = document.documentElement.classList;
       if (open === docked && cls.contains('ishonch-u4790-dock') === open) return;
       docked = open;
@@ -182,9 +184,16 @@ html.ishonch-u4790-dock #u4790-panel .u4790-log { height: 35vh; min-height: 140p
                 // Sahifadagi navigator.clipboard WebView2 da ruxsatsiz ishlamaydi («Logni nusxalab bo'lmadi») — dastur o'zi nusxalaydi
                 if (Str(msg, "text") is { Length: > 0 } text) Clipboard.SetText(text);
                 break;
+            case "panelState":
+                // Panel yig'ildi/ochildi: yig'ilganda holati tepadagi «≡» tugmasida ko'rinadi, bosilsa panel qayta ochiladi
+                oneC.SetPagePanelButton(
+                    msg.TryGetProperty("collapsed", out var col) && col.ValueKind == JsonValueKind.True ? Str(msg, "text") : null,
+                    msg.TryGetProperty("alert", out var al) && al.ValueKind == JsonValueKind.True,
+                    () => { try { _ = oneC.Core?.ExecuteScriptAsync("window.__u4790Expand && window.__u4790Expand()"); } catch { /* tab yopilgan */ } });
+                break;
             case "log":
                 // Diagnostika Ishonch jurnaliga ham yoziladi (xatolar yig'uvchiga boradi, nusxalash shart emas)
-                Log.Write("4790 diagnostika (" + baseEntry.Db + "):\n" + Str(msg, "text"));
+                Log.Write("4790 (" + baseEntry.Db + "): " + Str(msg, "text"));
                 break;
             default:
                 throw new InvalidOperationException("Noma'lum buyruq: " + cmd);
