@@ -163,7 +163,7 @@ public static class ShellProtocol
 
     /// <summary>Tanlangan baza bilan ochiladigan bo'limlar.</summary>
     public static readonly IReadOnlySet<string> BaseActions = new HashSet<string>(StringComparer.Ordinal)
-        { "oneC", "soliq", "marking", "unmarked", "doverennost", "debtor", "u4790", "markCheck" };
+        { "oneC", "soliq", "marking", "unmarked", "doverennost", "debtor", "material", "u4790", "markCheck" };
 
     /// <summary>Bazaga bog'liq bo'lmagan bo'limlar ("soliq" va "markCheck" — umumiy, firmasiz).</summary>
     public static readonly IReadOnlySet<string> AppTargets = new HashSet<string>(StringComparer.Ordinal)

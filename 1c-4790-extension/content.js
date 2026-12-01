@@ -1,5 +1,5 @@
 // =====================================================================
-//  1C 4790 to'ldiruvchi — sahifa ichidagi skript (v1.9.2)
+//  1C 4790 to'ldiruvchi — sahifa ichidagi skript (v1.10.0)
 //  1) «ОСВ по счету 4790» dan qizil (minus) qoldiqli xodimlarni o'qiydi.
 //     Hisobot 1C web-klientida «moxel» iframe'larida div kataklar bilan
 //     chiziladi — ustunlar ekrandagi o'rni bo'yicha aniqlanadi.
@@ -64,7 +64,26 @@
     });
   });
   const center = (el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + Math.min(r.height / 2, 12)) }; };
-  const clickEl = async (el, count = 1) => { const p = center(el); await bg({ cmd: "click", x: p.x, y: p.y, count }); };
+  // Bosish nuqtasini bizning panel to'sib turgan bo'lsa (suzuvchi oyna 1C ustida) — bosish panelga tushib qolmasin:
+  // shu bosish davomida panel sichqonchani o'tkazib yuboradi.
+  const clickEl = async (el, count = 1) => {
+    const p = center(el);
+    const own = document.getElementById("u4790-panel");
+    const top = document.elementFromPoint(p.x, p.y);
+    const through = !!(own && top && own.contains(top) && !own.contains(el));
+    if (through) own.style.pointerEvents = "none";
+    try { await bg({ cmd: "click", x: p.x, y: p.y, count }); }
+    finally { if (through) own.style.pointerEvents = ""; }
+  };
+  // Katakni boshqa narsa (1C ning modal oynasi) to'sib turibdimi: bosish nuqtasidagi eng ustki element jadvalniki emas.
+  const blockedBy = (el) => {
+    const p = center(el);
+    const own = document.getElementById("u4790-panel");
+    const top = document.elementFromPoint(p.x, p.y);
+    if (!top || (own && own.contains(top))) return null;
+    const grid = el.closest(".grid");
+    return el.contains(top) || top.contains(el) || (grid && grid.contains(top)) ? null : top;
+  };
   const key = (k, modifiers = 0) => bg({ cmd: "key", key: k, modifiers });
   const typeText = (text, delay = 0) => bg({ cmd: "type", text, delay });
   const insertText = (text) => bg({ cmd: "insert", text });
@@ -104,11 +123,25 @@
   }
 
   // ---------- Holat ----------
-  let state = { items: [], log: [], kt: null };
+  // kt — hujjatdan o'qilgan Кт tomoni («o'tgan oydagidek»); ktManual — foydalanuvchi o'zi kiritgan («boshqa hisobga»);
+  // ktMode qaysi biri ishlatilishini aytadi. ktFound — ochiq hujjatda uchragan har xil Кт variantlari (saqlanmaydi).
+  let state = { items: [], log: [], kt: null, ktMode: "auto", ktManual: null, ktFound: [] };
   let stopFlag = false;
   let running = false;   // to'ldirish paytida Кт avtomatik yangilanmaydi
-  const save = () => chrome.storage.local.set({ u4790: { items: state.items, kt: state.kt } });
-  const load = async () => { const d = await chrome.storage.local.get("u4790"); if (d.u4790) { state.items = d.u4790.items || []; state.kt = d.u4790.kt || null; } };
+  const save = () => chrome.storage.local.set({ u4790: { items: state.items, kt: state.kt, ktMode: state.ktMode, ktManual: state.ktManual } });
+  const load = async () => {
+    const d = await chrome.storage.local.get("u4790");
+    if (!d.u4790) return;
+    state.items = d.u4790.items || [];
+    state.kt = d.u4790.kt || null;
+    state.ktMode = d.u4790.ktMode === "manual" ? "manual" : "auto";
+    state.ktManual = d.u4790.ktManual || (state.ktMode === "manual" ? { schet: "", podr: "", sub1: "", sub2: "", sub3: "" } : null);
+  };
+  const emptyKt = () => ({ schet: "", podr: "", sub1: "", sub2: "", sub3: "" });
+  const ktText = (kt) => KT_PARTS.map(([k]) => kt && kt[k]).filter(Boolean).join(" / ");
+  const sameKt = (a, b) => !!a && !!b && KT_PARTS.every(([k]) => (a[k] || "") === (b[k] || ""));
+  // Hozir ishlatiladigan Кт tomoni: «boshqa hisobga» tanlangan bo'lsa — qo'lda kiritilgani, aks holda hujjatdan o'qilgani.
+  const activeKt = () => (state.ktMode === "manual" ? state.ktManual : state.kt);
 
   // =================================================================
   //  1. ОСВ ni o'qish
@@ -154,10 +187,18 @@
     for (const r of rows) {
       const nameCell = r.cells.find((c) => !isNum(c.text) && c.x < firstX - 1);
       if (!nameCell) continue;
+      // Hisob qatori («4790 | Расчеты по прочим операциям»): hisob raqami alohida katakda bo'lishi mumkin — bu qator
+      // xodim emas, butun hisobning jami. Qatorning eng chapdagi katagi 4 xonali hisob raqami bo'lsa — tashlab ketiladi.
+      const lead = r.cells.filter((c) => c.x < firstX - 1).sort((a, b) => a.x - b.x)[0];
+      if (lead && /^\d{4}$/.test(lead.text.trim())) { groupColor = groupColor || nameCell.color; continue; }
+      let any = false;
       const vec = cols.map((col) => {
         const c = r.cells.find((c) => isNum(c.text) && Math.abs(c.x - col.x) < Math.max(4, col.w / 2));
+        if (c) any = true;
         return c ? parseNum(c.text) : 0;
       });
+      // Summasi yo'q qator — sarlavhaning davomi («Подразделение», «Работники организаций | ИНН»), xodim emas
+      if (!any) continue;
       const nn = norm(nameCell.text);
       if (/^\d{4}/.test(nn)) { groupColor = groupColor || nameCell.color; continue; }   // «4790, Расчеты…»
       if (/^(ИТОГО|TOTAL|ВСЕГО)/.test(nn)) { totalVec = vec; continue; }
@@ -207,7 +248,10 @@
       const c = rows[i];
       const name = c.slice(0, P[0]).find((x) => x && !isNum(x)) || "";
       if (!name) continue;
+      // Hisob qatori («4790» alohida katakda, nomi keyingisida) — xodim emas
+      if (/^\d{4}$/.test((c.slice(0, P[0]).find((x) => x) || "").trim())) continue;
       const vec = P.map((p) => parseNum(c[p] || ""));
+      if (!P.some((p) => isNum(c[p] || ""))) continue;   // summasi yo'q qator — sarlavha davomi
       c.forEach((x) => { if (isNum(x) && decimalSep(x)) dec = decimalSep(x); });
       const nn = norm(name);
       if (/^\d{4}/.test(nn)) continue;
@@ -307,7 +351,9 @@
   // Ma'lumotnoma maydoni (bo'lim / xodim): muharrir ochiq bo'lishi shart.
   // Haqiqiy tugmalar bilan yozamiz → 1C qidiruvi ro'yxatda AYNAN shu nomni ko'rsatguncha kutamiz →
   // o'sha element ustiga bosamiz. Ko'r-ko'rona Tab/Enter bosilmaydi (tarixdagi boshqa odam tanlanib qolishi mumkin).
-  async function pickRef(field, value, label) {
+  // stay=true — oxirgi to'ldiriladigan maydon: element ustiga bosiladi (tahrir yopiladi, keyingi maydonga O'TILMAYDI).
+  // Aks holda Tab keyingi bo'sh subkontoga olib kirardi — u hujjat turida bo'lsa 1C tanlash oynasini ochib yuboradi.
+  async function pickRef(field, value, label, stay) {
     if (!(await waitFor(() => isEditor(field), 3000))) throw new Error(label + " maydoni tahrirga ochilmadi (faol: " + activeId() + ").");
     const want = norm(value);
     const cur = document.activeElement && document.activeElement.value;
@@ -321,30 +367,116 @@
     }
     const idx = items.findIndex(isHit);
     // Ro'yxatda birinchi element belgilangan bo'ladi; kerakligi boshqa o'rinda bo'lsa — pastga yuramiz.
+    if (stay) {
+      await clickEl(items[idx].el);
+      await waitFor(() => !dropdownItems().length, 1500, 60);
+      await sleep(200);
+      return;
+    }
     for (let i = 0; i < idx; i++) { await key("ArrowDown"); await sleep(60); }
     await key("Tab");                                      // tanlaydi va keyingi maydonga o'tadi (tahrir yopilmaydi)
     await sleep(200);
+  }
+
+  // 1C tasodifan ochgan tanlash oynasi («Выбор документов расчетов с контрагентами» va shu kabi): Escape bilan yopiladi.
+  // Sarlavhasi «Выбор …» bilan boshlanadigan ko'rinib turgan oyna. Sarlavha ichida boshqa elementlar ham bo'lishi mumkin,
+  // shuning uchun matn tugunlari bo'yicha qidiriladi (panelning o'zi hisobga olinmaydi).
+  function choiceForm() {
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) {
+      const t = (n.nodeValue || "").trim();
+      // «Выбор» dan keyin oddiy yoki uzilmas bo'sh joy bo'lishi mumkin — faqat so'zning o'zi tekshiriladi
+      if (t.length < 8 || t.length > 90 || t.slice(0, 5) !== "Выбор") continue;
+      const el = n.parentElement;
+      if (!el || !el.getClientRects().length || (panel && panel.contains(el))) continue;
+      return el;
+    }
+    return null;
+  }
+  async function closeChoiceForm() {
+    for (let i = 0; i < 4; i++) {
+      const title = choiceForm();
+      if (!title) return;
+      log("   1C tanlash oynasi ochilib qoldi («" + title.textContent.trim() + "») — yopilmoqda");
+      if (i < 2) await key("Escape");
+      else {
+        // Escape yopmadi: oynaning o'z «×» (Закрыть) tugmasi — sarlavha bilan bir qatorda, eng o'ngdagisi
+        const ty = title.getBoundingClientRect();
+        const xs = [...document.querySelectorAll('[title="Закрыть"], [title="Close"]')].filter((e) => e.offsetParent && Math.abs(e.getBoundingClientRect().top - ty.top) < 40 && e.getBoundingClientRect().left > ty.left);
+        if (xs.length) await clickEl(xs.sort((p, q) => q.getBoundingClientRect().left - p.getBoundingClientRect().left)[0]);
+        else await key("Escape");
+      }
+      await waitFor(() => !choiceForm(), 2000, 80);
+    }
+    if (choiceForm()) throw new Error("1C tanlash oynasi yopilmadi — uni qo'lda yoping («Закрыть»), keyin qayta bosing.");
   }
 
   // Kerakli maydonga o'tish: tahrirda bo'lsa — Tab bilan oldinga; tahrir yopiq bo'lsa — katakni 2x bosish.
   async function goTo(no, col) {
     const field = FIELD[col];
     if (await waitFor(() => isEditor(field), 400, 50)) return;
+    if (choiceForm()) await closeChoiceForm();
+    // Kerakli katakni 1C oynasi to'sib turgan bo'lsa (sarlavhasi tanilmagan modal oyna ham) — Escape bilan yopiladi.
+    // Faqat haqiqatan to'siq bo'lganda bosiladi: aks holda Escape yangi qatorni bekor qilib yuborardi.
+    {
+      const target = box(rowByNo(no), col);
+      for (let k = 0; k < 3 && target && blockedBy(target); k++) {
+        const b = blockedBy(target);
+        log("   katakni 1C oynasi to'sib turibdi (" + (b.id || b.className || b.tagName) + ") — Escape bilan yopilmoqda");
+        await key("Escape");
+        await waitFor(() => !blockedBy(target), 2000, 80);
+      }
+    }
+    if (col === COL.summa && inGridEditor()) {
+      // Summaga Tab bilan emas: qator tahrirda turganida katagiga bir marta bosiladi — 1C tahrirni o'sha katakka ko'chiradi.
+      // Tab yo'lida bo'sh «Документы расчетов» subkontosi bor (6310) — unga kirib chiqilsa 1C tanlash oynasini ochadi.
+      for (let i = 0; i < 3 && !isEditor(field); i++) {
+        const c = box(rowByNo(no), col);
+        if (!c) break;
+        // Katakni 1C oynasi to'sib turgan bo'lsa (bo'sh subkontoga kirilganda ochiladigan tanlash oynasi) — avval u yopiladi
+        for (let k = 0; k < 3 && blockedBy(c); k++) {
+          const b = blockedBy(c);
+          log("   «Сумма» katagini 1C oynasi to'sib turibdi (" + (choiceForm() ? choiceForm().textContent.trim() : (b.id || b.className || b.tagName)) + ") — Escape bilan yopilmoqda");
+          await key("Escape");
+          await waitFor(() => !blockedBy(c), 2000, 80);
+        }
+        if (blockedBy(c)) throw new Error("«Сумма» katagini 1C oynasi to'sib turibdi va yopilmadi — uni qo'lda yoping («×»), keyin qayta bosing.");
+        await clickEl(c);
+        await waitFor(() => isEditor(field) || choiceForm(), 1500, 50);
+        if (choiceForm()) { await closeChoiceForm(); await sleep(200); }
+      }
+      if (isEditor(field)) return;
+    }
     if (inGridEditor()) {
-      for (let i = 0; i < 6 && !isEditor(field); i++) {
+      // Klaviatura yo'li (odam qilgandek): Tab bilan oldinga. Yo'lda bo'sh subkonto 1C tanlash oynasini ochsa
+      // (masalan 6310 da «Документы расчетов с контрагентами») — Escape bilan yopiladi va Tab davom etadi.
+      for (let i = 0; i < 10 && !isEditor(field); i++) {
         await key("Tab");
-        await waitFor(() => isEditor(field), 1000, 50);
+        await waitFor(() => isEditor(field) || choiceForm(), 1000, 50);
+        if (choiceForm()) { await closeChoiceForm(); await sleep(200); }
+        if (!inGridEditor()) break;                 // tahrir yopilib qoldi — pastdagi bosish yo'liga o'tiladi
       }
       if (isEditor(field)) return;
     }
     const cell = await waitFor(() => box(rowByNo(no), col), 2500);
     if (!cell) throw new Error(field + " maydoniga o'tib bo'lmadi (qator " + no + ", faol: " + activeId() + ").");
     await clickEl(cell, 2);
-    if (!(await waitFor(() => isEditor(field), 2500))) throw new Error(field + " maydoni ochilmadi (faol: " + activeId() + ").");
+    if (await waitFor(() => isEditor(field), 2000)) return;
+    // Katak tanlandi, lekin tahrir ochilmadi: Enter, bo'lmasa F2 («Изменить») bilan ochiladi
+    for (const k of ["Enter", "F2"]) {
+      await closeChoiceForm();
+      await clickEl(box(rowByNo(no), col) || cell);
+      await sleep(300);
+      await key(k);
+      if (await waitFor(() => isEditor(field), 2000)) return;
+    }
+    const b = box(rowByNo(no), col);
+    throw new Error(field + " maydoni ochilmadi (faol: " + activeId() + (b ? ", katak: " + Math.round(b.getBoundingClientRect().width) + "×" + Math.round(b.getBoundingClientRect().height) + ", tanlangan: " + b.classList.contains("focus") + ", to'siq: " + (blockedBy(b) ? (blockedBy(b).id || blockedBy(b).className || blockedBy(b).tagName) : "yo'q") + ", tanlash oynasi: " + (choiceForm() ? "bor" : "yo'q") : "") + ").");
   }
 
   // Summa: raqamlar bittalab bosiladi (1C raqam maydoni bir yo'la joylashni qabul qilmaydi).
   async function typeAmount(no, amt) {
+    // Summaga klaviatura bilan (Tab) boriladi; yo'lda 1C tanlash oynasini ochsa — goTo uni yopib davom etadi
     await goTo(no, COL.summa);
     const inp = document.activeElement;
     if (inp && inp.tagName === "INPUT") inp.select();
@@ -415,26 +547,32 @@
     return kt;
   }
 
-  // Ochiq «Операция»dagi ko'rinib turgan 4790 qatorlaridan Кт tomonini o'zi topadi (tanlash shart emas).
-  // Faqat to'liq yozilgan qator olinadi (Кт hisob + kamida bitta subkonto bor).
-  function scanKt() {
+  // Ochiq «Операция»dagi ko'rinib turgan 4790 qatorlaridan Кт tomonlarini o'zi topadi (tanlash shart emas).
+  // Faqat to'liq yozilgan qatorlar olinadi (Кт hisob + kamida bitta subkonto bor); bir xillari bir marta.
+  function scanKtAll() {
     const grid = findGrid();
-    if (!grid) return null;
+    if (!grid) return [];
+    const found = [];
     for (const row of lines(grid)) {
       if (norm(cellText(row, COL.schetDt)) !== ACCOUNT) continue;
       const kt = {};
       for (const [k, col] of KT_PARTS) { const t = cellText(row, col); kt[k] = t && t !== "<...>" ? t : ""; }
-      if (kt.schet && kt.sub1) return kt;     // faqat to'liq qator
+      if (kt.schet && kt.sub1 && !found.some((f) => sameKt(f, kt))) found.push(kt);   // faqat to'liq qator
     }
-    return null;
+    return found;
   }
+  const scanKt = () => scanKtAll()[0] || null;
+  // «O'tgan oydagidek» rejimida: hujjatdagi Кт eslab qolinadi. Hujjatda bir nechta har xil Кт bo'lsa — foydalanuvchi
+  // tanlagani saqlanadi (ro'yxatda turgan bo'lsa almashtirilmaydi). «Boshqa hisobga» rejimida hech narsaga tegilmaydi.
   function autoKt(silent) {
-    const kt = scanKt();
-    if (!kt) return false;
-    const same = state.kt && KT_PARTS.every(([k]) => (state.kt[k] || "") === kt[k]);
-    if (same) return true;
-    state.kt = kt; save(); render();
-    if (!silent) log("Кт tomoni hujjatdan avtomatik olindi: " + KT_PARTS.map(([k]) => kt[k]).filter(Boolean).join(" / "));
+    if (state.ktMode === "manual") return false;
+    const all = scanKtAll();
+    if (!all.length) return false;
+    const listChanged = all.length !== state.ktFound.length || all.some((k, i) => !sameKt(k, state.ktFound[i]));
+    state.ktFound = all;
+    if (all.some((k) => sameKt(k, state.kt))) { if (listChanged) render(); return true; }
+    state.kt = all[0]; save(); render();
+    if (!silent) log("Кт tomoni hujjatdan avtomatik olindi: " + ktText(state.kt) + (all.length > 1 ? " (hujjatda " + all.length + " xil Кт bor — panelda tanlash mumkin)" : ""));
     return true;
   }
 
@@ -504,15 +642,15 @@
   async function fillOneAdd(item, usedNos) {
     const no = await addFreshRow(usedNos);
     usedNos.add(no);
-    const kt = state.kt;
+    const kt = activeKt();
     try {
       await pickRef("СчетДт", ACCOUNT, "Дт hisob");
       await goTo(no, COL.podrDt);
       await pickRef("ПодразделениеДт", item.dept, "Bo'lim");
       await goTo(no, COL.subDt1);
       await pickRef("СубконтоДт1", item.name, "Xodim");
-      for (const [k, col, label] of KT_PARTS) {
-        if (!kt[k]) continue;
+      const filled = KT_PARTS.filter(([k]) => kt[k]);
+      for (const [k, col, label] of filled) {
         await goTo(no, col);
         await pickRef(FIELD[col], kt[k], label);
       }
@@ -549,7 +687,7 @@
     const no = await copyFreshRow(srcNo, usedNos);
     if (!no) return null;
     usedNos.add(no);
-    const kt = state.kt;
+    const kt = activeKt();
     try {
       await goTo(no, COL.podrDt);
       await pickRef("ПодразделениеДт", item.dept, "Bo'lim");
@@ -573,11 +711,18 @@
     if (bad) return log("XATO: «" + (bad.name || "?") + "» qatorida bo'lim, xodim yoki summa bo'sh. Avval to'ldiring yoki belgini olib tashlang.");
     if (!findGrid()) return log("XATO: «Операция (введенная вручную)» oynasi ochiq emas — yangi Операция yarating (Создать) va shu oynada turing.");
     autoKt(false);
-    if (!(state.kt && state.kt.schet && state.kt.sub1)) {
-      return log("XATO: Кт tomoni hali noma'lum. Bu firmaning to'g'ri yozilgan 4790 qatori bor «Операция»ni (masalan o'tgan oy) bir marta oching — extension Кт'ni o'zi eslab qoladi. Keyin yangi hujjatga qaytib, qayta bosing.");
+    const kt = activeKt();
+    if (state.ktMode === "manual") {
+      // Boshqa hisobga yopish: Кт hisob shart; bo'lim va subkontolar — o'sha hisob talab qilsagina to'ldiriladi
+      if (!(kt && kt.schet)) return log("XATO: «Boshqa hisobga» tanlangan, lekin Кт hisob kiritilmagan. Panelda Кт hisobni (masalan 5010) va kerak bo'lsa subkontolarni yozing.");
+    } else if (!(kt && kt.schet && kt.sub1)) {
+      return log("XATO: Кт tomoni hali noma'lum. Bu firmaning to'g'ri yozilgan 4790 qatori bor «Операция»ni (masalan o'tgan oy) bir marta oching — extension Кт'ni o'zi eslab qoladi. Keyin yangi hujjatga qaytib, qayta bosing. Boshqa hisobga yopmoqchi bo'lsangiz — panelda «Boshqa hisobga» ni tanlang.");
     }
-    log("1-qator Add, keyingilari Copy | Кт: " + KT_PARTS.map(([k]) => state.kt[k]).filter(Boolean).join(" / "));
+    log("1-qator Add, keyingilari Copy | " + (state.ktMode === "manual" ? "boshqa hisobga" : "o'tgan oydagidek") + " | Кт: " + ktText(kt));
+    // Ishonch jurnaliga ham: qaysi rejimda, Кт qayerdan olingani va nechta qator (keyin tekshirish oson bo'lsin)
+    bg({ cmd: "log", text: "to'ldirish boshlandi — rejim: " + (state.ktMode === "manual" ? "boshqa hisobga (qo'lda kiritilgan)" : "o'tgan oydagidek (hujjatdan o'qilgan)") + "; Кт: " + ktText(kt) + "; qatorlar: " + (onlyOne ? 1 : todo.length) + (state.ktFound.length > 1 ? "; hujjatdagi Кт variantlari: " + state.ktFound.map(ktText).join(" || ") : "") }).catch(() => {});
     running = true;
+    render();
     const usedNos = new Set();     // shu ishga tushirishda yaratilgan qatorlar raqamlari
     let srcNo = null;              // Copy uchun manba — oxirgi to'liq tekshirilgan qator
     const tAll = Date.now();
@@ -606,6 +751,7 @@
       }
       if (problems.length) { log("TEKSHIRISH KERAK:"); problems.forEach((p) => log("   " + p)); }
       log("Jami vaqt: " + ((Date.now() - tAll) / 1000).toFixed(1) + " s");
+      bg({ cmd: "log", text: "to'ldirish tugadi — tayyor " + todo.filter((x) => x.done).length + "/" + (onlyOne ? 1 : todo.length) + (problems.length ? "; tekshirish kerak: " + problems.join(" | ") : "") }).catch(() => {});
       log("Natija: " + (onlyOne ? "SINOV — faqat 1 ta qator. Qolganlari uchun «Hammasini to'ldirish»." : "barcha belgilangan qatorlar.") );
       log("Tayyor. Hujjatni ko'zdan kechirib, «Записать» / «Провести»ni O'ZINGIZ bosing.");
     } catch (e) {
@@ -613,6 +759,7 @@
       log("To'xtadim. Hujjat saqlanmagan.");
     } finally {
       running = false;
+      render();
       await bg({ cmd: "detach" }).catch(() => {});
     }
   }
@@ -621,20 +768,122 @@
   //  3. Panel (UI)
   // =================================================================
   let panel;
+  // Panel — sahifa ustida suzuvchi oyna: sarlavhasidan ushlab suriladi, pastki o'ng burchagidan o'lchami o'zgartiriladi.
+  // Joyi va o'lchami eslab qolinadi (sahifa qayta chizilganda ham); yig'ilganda tepaga chiqadi, ochilganda joyiga qaytadi.
+  let place = null;        // { left, top, width, height } — piksel
+  let dragged = false;     // surish tugagan zahoti keladigan «click» ochish deb olinmasin
+  function applyPlace() {
+    if (!panel || !place) return;
+    const w = Math.min(place.width || panel.offsetWidth, innerWidth - 8);
+    const h = Math.min(place.height || panel.offsetHeight, innerHeight - 8);
+    const left = Math.max(0, Math.min(place.left, innerWidth - Math.min(w, 120)));
+    const top = Math.max(0, Math.min(place.top, innerHeight - 40));
+    Object.assign(panel.style, { left: left + "px", top: top + "px", right: "auto", bottom: "auto" });
+    if (place.width) panel.style.width = w + "px";
+    if (place.height) panel.style.height = h + "px";
+  }
+  function makeMovable(el) {
+    const head = el.querySelector(".u4790-head");
+    head.addEventListener("mousedown", (e) => {
+      if (collapsed || e.button !== 0 || e.target.classList.contains("u4790-x")) return;
+      const r = el.getBoundingClientRect();
+      const dx = e.clientX - r.left, dy = e.clientY - r.top;
+      let moved = false;
+      const move = (ev) => {
+        if (!moved && Math.abs(ev.clientX - e.clientX) + Math.abs(ev.clientY - e.clientY) < 4) return;
+        moved = true;
+        place = { ...(place || {}), left: ev.clientX - dx, top: ev.clientY - dy };
+        applyPlace();
+        ev.preventDefault();
+      };
+      const up = () => {
+        document.removeEventListener("mousemove", move, true);
+        document.removeEventListener("mouseup", up, true);
+        if (moved) { dragged = true; setTimeout(() => { dragged = false; }, 0); }
+      };
+      document.addEventListener("mousemove", move, true);
+      document.addEventListener("mouseup", up, true);
+      e.preventDefault();
+    });
+    // O'lcham: istalgan chetidan yoki burchagidan tortiladi (8 ta tutqich)
+    const MIN_W = 320, MIN_H = 220;
+    el.querySelectorAll(".u4790-rs").forEach((h) => h.addEventListener("mousedown", (e) => {
+      if (collapsed || e.button !== 0) return;
+      const dir = h.dataset.rs;
+      const r = el.getBoundingClientRect();
+      const start = { x: e.clientX, y: e.clientY, left: r.left, top: r.top, width: r.width, height: r.height };
+      const move = (ev) => {
+        const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
+        let { left, top, width, height } = start;
+        if (dir.includes("e")) width = Math.max(MIN_W, start.width + dx);
+        if (dir.includes("s")) height = Math.max(MIN_H, start.height + dy);
+        if (dir.includes("w")) { width = Math.max(MIN_W, start.width - dx); left = start.left + start.width - width; }
+        if (dir.includes("n")) { height = Math.max(MIN_H, start.height - dy); top = start.top + start.height - height; }
+        place = { left, top, width, height };
+        applyPlace();
+        ev.preventDefault();
+      };
+      const up = () => {
+        document.removeEventListener("mousemove", move, true);
+        document.removeEventListener("mouseup", up, true);
+      };
+      document.addEventListener("mousemove", move, true);
+      document.addEventListener("mouseup", up, true);
+      e.preventDefault();
+      e.stopPropagation();
+    }));
+    applyPlace();
+  }
+  let collapsed = false;   // tepaga yig'ilgan (sahifa qayta chizilganda ham saqlanadi)
+  // Ishonch ichida yig'ilgan panel sahifada ko'rinmaydi: holati tepadagi «≡» tugmasiga chiqadi (boshqa panellardagidek).
+  // Brauzer kengaytmasida bunday tugma yo'q — u yerda sahifaning yuqori burchagida kichik sariq tugma qoladi.
+  let hosted = false, lastBar = "";
+  function pushBar() {
+    const text = collapsed ? "4790" + (headStatus() ? " · " + headStatus() : "") : "";
+    const alert = !!(panel && panel.classList.contains("alert"));
+    const sig = collapsed + "|" + text + "|" + alert;
+    if (sig === lastBar) return;
+    lastBar = sig;
+    bg({ cmd: "panelState", collapsed, text, alert }).then(() => {
+      hosted = true;
+      if (panel) panel.classList.toggle("hosted", collapsed);
+    }).catch(() => {});
+  }
+  window.__u4790Expand = () => setCollapsed(false);
+  function setCollapsed(on) {
+    collapsed = on;
+    if (panel && !on) panel.classList.remove("hosted");
+    if (panel) { panel.classList.toggle("collapsed", on); if (!on) { panel.classList.remove("alert"); applyPlace(); } }
+    render();
+  }
+  // Sarlavhadagi qisqa holat: yig'ilgan panelda ham nechta qator to'ldirilgani ko'rinib turadi
+  function headStatus() {
+    const picked = state.items.filter((x) => x.checked);
+    if (!picked.length) return "";
+    const done = picked.filter((x) => x.done).length;
+    return (running ? "▶ " : "") + done + "/" + picked.length + " qator" + (done === picked.length ? " ✓" : "");
+  }
   function log(t) {
     state.log.push(new Date().toLocaleTimeString() + "  " + t);
     state.log = state.log.slice(-200);
     const el = panel && panel.querySelector(".u4790-log");
     if (el) { el.textContent = state.log.join("\n"); el.scrollTop = el.scrollHeight; }
+    // Yig'ilgan panelda xato ko'rinmay qolmasin: sarlavha qizil belgilanadi (ochilganda o'chadi)
+    if (panel && collapsed && /^(XATO|TEKSHIRISH KERAK)|⚠/.test(t)) { panel.classList.add("alert"); pushBar(); }
   }
 
   function render() {
     if (!panel) return;
+    const stat = panel.querySelector(".u4790-stat");
+    if (stat) stat.textContent = headStatus();
+    if (hosted && collapsed) panel.classList.add("hosted");
+    pushBar();
     const tb = panel.querySelector("tbody");
     tb.innerHTML = "";
     state.items.forEach((it, i) => {
       const tr = document.createElement("tr");
-      if (it.done) tr.className = "done";
+      // Belgilangan (tanlangan) qator — yashil; to'ldirib bo'lingani — kulrang
+      tr.className = it.done ? "done" : it.checked ? "picked" : "";
       tr.innerHTML =
         '<td><input type="checkbox" data-k="checked" ' + (it.checked ? "checked" : "") + (it.done ? " disabled" : "") + "></td>" +
         '<td><input data-k="dept"></td><td><input data-k="name"></td>' +
@@ -652,17 +901,66 @@
     const ktBox = panel.querySelector(".u4790-kt");
     if (ktBox) {
       ktBox.innerHTML = "";
-      if (state.kt) {
+      const manual = state.ktMode === "manual";
+      // Rejim: o'tgan oydagidek (hujjatdan o'qiladi) yoki boshqa hisobga (qo'lda kiritiladi)
+      const modes = document.createElement("div");
+      modes.className = "u4790-mode";
+      for (const [value, text] of [["auto", "O'tgan oydagidek"], ["manual", "Boshqa hisobga"]]) {
+        const l = document.createElement("label");
+        l.innerHTML = '<input type="radio" name="u4790-ktmode"><span></span>';
+        const r = l.querySelector("input");
+        r.checked = state.ktMode === value;
+        if (r.checked) l.classList.add("on");
+        l.querySelector("span").textContent = text;
+        r.addEventListener("change", () => {
+          if (!r.checked) return;
+          state.ktMode = value;
+          // «Boshqa hisobga»: hozir hujjatdan o'qilgan Кт to'liq (hisobi bilan) ko'chiriladi — foydalanuvchi shuning o'zini
+          // o'zgartiradi (odatda faqat hisob yoki bitta subkonto almashadi). O'qilgani yo'q bo'lsa — oldingi kiritilgani qoladi.
+          if (value === "manual") state.ktManual = state.kt ? { ...state.kt } : (state.ktManual || emptyKt());
+          save(); render();
+          log(value === "manual" ? "Rejim: boshqa hisobga — o'qilgan Кт ko'chirildi (" + (ktText(state.ktManual) || "bo'sh") + "), kerakli maydonni o'zgartiring." : "Rejim: o'tgan oydagidek — Кт hujjatdan o'qiladi.");
+        });
+        modes.appendChild(l);
+      }
+      ktBox.appendChild(modes);
+
+      if (!manual && state.ktFound.length > 1) {
+        // Hujjatda bir nechta har xil Кт bor: qaysi biri bilan yopilishini tanlash
+        const pick = document.createElement("label");
+        pick.innerHTML = "<span>Hujjatdagi Кт</span><select></select>";
+        const sel = pick.querySelector("select");
+        state.ktFound.forEach((k, i) => {
+          const o = document.createElement("option");
+          o.value = String(i); o.textContent = ktText(k); o.selected = sameKt(k, state.kt);
+          sel.appendChild(o);
+        });
+        sel.addEventListener("change", () => { state.kt = state.ktFound[+sel.value] || state.kt; save(); render(); log("Кт tanlandi: " + ktText(state.kt)); });
+        ktBox.appendChild(pick);
+      }
+
+      const kt = activeKt();
+      if (kt) {
         for (const [k, , label] of KT_PARTS) {
           const row = document.createElement("label");
           row.innerHTML = "<span></span><input>";
           row.querySelector("span").textContent = label;
           const inp = row.querySelector("input");
-          inp.value = state.kt[k] || "";
-          inp.addEventListener("change", () => { state.kt[k] = inp.value.trim(); save(); });
+          inp.value = kt[k] || "";
+          // «O'tgan oydagidek» da qiymatlar hujjatdan keladi (qo'lda o'zgartirilsa 3 soniyada qayta o'qilardi) — faqat ko'rsatiladi
+          inp.readOnly = !manual;
+          if (manual) {
+            if (k === "schet") { inp.placeholder = "masalan 5010"; inp.classList.add("edit-first"); }
+            inp.addEventListener("change", () => { state.ktManual[k] = inp.value.trim(); save(); });
+          }
           ktBox.appendChild(row);
         }
-      } else ktBox.textContent = "Кт hali noma'lum — 4790 qatori bor «Операция»ni bir marta oching.";
+      } else {
+        const none = document.createElement("div");
+        none.className = "u4790-hint";
+        none.textContent = "Кт hali noma'lum — 4790 qatori bor «Операция»ni (masalan o'tgan oy) bir marta oching, o'zi o'qiladi.";
+        ktBox.appendChild(none);
+      }
     }
     const total = state.items.filter((x) => x.checked).reduce((s, x) => s + (x.amount || 0), 0);
     panel.querySelector(".u4790-total").textContent = state.items.length ? "Belgilangan jami: " + fmt(total) : "";
@@ -684,7 +982,7 @@
   function diagnostics() {
     const out = [];
     const grid = findGrid();
-    out.push("Versiya: 1.9.2");
+    out.push("Versiya: 1.10.0");
     out.push("Операция jadvali: " + (grid ? grid.id : "topilmadi (yorliq ochiq emas)"));
     if (grid) {
       const r = selectedRow(grid);
@@ -703,7 +1001,7 @@
     } else {
       out.push("ОСВ ustunlari: " + (m ? m.nCols : "topilmadi") + ", xodim/bo'lim qatorlari: " + (m ? m.items.length : 0) + ", guruh rangi: " + (m && m.groupColor));
     }
-    out.push("O'qilgan ro'yxat (xotirada): " + state.items.length + " ta qator, Кт namunasi: " + (state.kt ? "bor" : "yo'q"));
+    out.push("O'qilgan ro'yxat (xotirada): " + state.items.length + " ta qator, Кт rejimi: " + state.ktMode + ", Кт: " + (ktText(activeKt()) || "yo'q"));
     out.push("Sahifa: " + innerWidth + "×" + innerHeight + ", til: " + navigator.language);
     if (m) m.items.slice(0, 6).forEach((it) => out.push("  " + it.name + " | " + it.vec.join(" ; ") + " | " + it.color));
     out.push("Faol element: " + (document.activeElement && (document.activeElement.id || document.activeElement.tagName)));
@@ -717,38 +1015,59 @@
     panel = document.createElement("div");
     panel.id = "u4790-panel";
     panel.innerHTML = `
-      <div class="u4790-head"><b>4790 to'ldiruvchi <small>v1.9.2</small></b><span class="u4790-x" title="Yopish">×</span></div>
+      <div class="u4790-head" title="Suring — joyini o'zgartirish"><b>4790 to'ldiruvchi</b><span class="u4790-stat"></span><span class="u4790-x" title="Tepaga yig'ish (ish to'xtamaydi)">×</span></div>
       <div class="u4790-body">
-        <div class="u4790-step">1. «ОСВ по счету ${ACCOUNT}» yorlig'ini oching</div>
-        <button data-a="read">ОСВ'dan o'qish</button>
-        <details><summary>yoki: nusxa joylash</summary>
-          <div class="u4790-hint">Hisobot ichiga bosing → Ctrl+A → Ctrl+C → shu yerga Ctrl+V</div>
+        <section>
+          <div class="u4790-step"><span>1</span>Xodimlar<button data-a="reset" class="link right">tozalash</button></div>
+          <button data-a="read" class="wide">«ОСВ по счету ${ACCOUNT}» dan o'qish</button>
+          <table class="u4790-tbl"><thead><tr><th>✔</th><th>Bo'lim</th><th>Xodim (F.I.Sh.)</th><th>Summa</th><th></th></tr></thead><tbody></tbody></table>
+          <div class="u4790-total"></div>
+        </section>
+        <section>
+          <div class="u4790-step"><span>2</span>Qayerga yopiladi (Кт)<button data-a="ktget" class="link right" title="Ochiq «Операция»dagi tanlangan 4790 qatoridan Кт tomonini qayta oladi">hujjatdan olish</button></div>
+          <div class="u4790-kt"></div>
+        </section>
+        <section class="u4790-run">
+          <button data-a="one" title="Faqat bitta qator to'ldiriladi — to'g'ri chiqqanini ko'rish uchun">Sinov: 1 qator</button>
+          <button data-a="all" class="primary">▶ Hammasini to'ldirish</button>
+          <button data-a="stop" title="Joriy qatordan keyin to'xtaydi">■</button>
+        </section>
+        <details class="u4790-journal" open><summary>Jurnal</summary>
+          <pre class="u4790-log"></pre>
+        </details>
+        <details class="u4790-more"><summary>Qo'shimcha</summary>
+          <div class="u4790-hint">Hisobot o'qilmasa: hisobot ichiga bosing → Ctrl+A → Ctrl+C → shu yerga Ctrl+V</div>
           <textarea class="u4790-paste" rows="3"></textarea>
           <button data-a="parse">Tahlil qilish</button>
+          <div><button data-a="ktclear" class="link">Кт ni tozalash</button><button data-a="diag" class="link">Diagnostika</button><button data-a="copylog" class="link">Logni nusxalash</button></div>
         </details>
-        <table class="u4790-tbl"><thead><tr><th>✔</th><th>Bo'lim</th><th>Xodim (F.I.Sh.)</th><th>Summa</th><th></th></tr></thead><tbody></tbody></table>
-        <div class="u4790-total"></div>
-        <div class="u4790-step">2. Кт tomoni — avtomatik</div>
-        <div class="u4790-hint">4790 qatori bor istalgan «Операция» ochilganda Кт o'zi olinadi va eslab qolinadi. Kerak bo'lsa pastda tuzating.</div>
-        <button data-a="ktget" class="link">qatordan qayta olish</button><button data-a="ktclear" class="link">tozalash</button>
-        <div class="u4790-kt"></div>
-        <div class="u4790-step">3. To'ldirish</div>
-        <button data-a="one">Bitta qator (sinov)</button>
-        <button data-a="all" class="primary">Hammasini to'ldirish</button>
-        <button data-a="stop">To'xtatish</button>
-        <div class="u4790-row2"><button data-a="reset" class="link">Ro'yxatni tozalash</button><button data-a="diag" class="link">Diagnostika</button><button data-a="copylog" class="link">Logni nusxalash</button></div>
-        <pre class="u4790-log"></pre>
-      </div>`;
+      </div>
+      <i class="u4790-rs n" data-rs="n"></i><i class="u4790-rs s" data-rs="s"></i><i class="u4790-rs w" data-rs="w"></i><i class="u4790-rs e" data-rs="e"></i>
+      <i class="u4790-rs nw" data-rs="nw"></i><i class="u4790-rs ne" data-rs="ne"></i><i class="u4790-rs sw" data-rs="sw"></i><i class="u4790-rs se" data-rs="se"></i>`;
     document.body.appendChild(panel);
-    panel.querySelector(".u4790-x").onclick = () => { panel.style.display = "none"; wantOpen = false; };
+    // × — panel yopilmaydi: tepaga, kichik tugma holiga yig'iladi (to'ldirish to'xtamaydi); sarlavhaga bosilsa qayta ochiladi.
+    // Butunlay yashirish — bazaning «4790 to'ldiruvchi» amalini qayta bosish.
+    panel.classList.toggle("collapsed", collapsed);
+    panel.querySelector(".u4790-x").onclick = (e) => { e.stopPropagation(); setCollapsed(true); };
+    panel.querySelector(".u4790-head").onclick = () => { if (collapsed && !dragged) setCollapsed(false); };
+    makeMovable(panel);
     panel.addEventListener("click", async (e) => {
       const a = e.target.dataset && e.target.dataset.a;
       if (!a) return;
       try {
         if (a === "read") setItems(readOsvFromPage());
         if (a === "parse") setItems(readOsvFromText(panel.querySelector(".u4790-paste").value));
-        if (a === "ktget") { state.kt = (selectedRow(findGrid() || document.createElement("div")) ? ktFromSelected() : scanKt()) || state.kt; await save(); render(); log("Кт namunasi saqlandi: " + KT_PARTS.map(([k]) => state.kt[k]).filter(Boolean).join(" / ")); }
-        if (a === "ktclear") { state.kt = null; await save(); render(); log("Кт namunasi o'chirildi — endi NUSXA usuli ishlatiladi."); }
+        if (a === "ktget") {
+          // Tanlangan (yoki birinchi to'liq) 4790 qatoridan: joriy rejimdagi Кт ga yoziladi
+          const got = (selectedRow(findGrid() || document.createElement("div")) ? ktFromSelected() : scanKt());
+          if (!got) throw new Error("Ochiq «Операция»da to'liq yozilgan 4790 qatori topilmadi.");
+          if (state.ktMode === "manual") state.ktManual = { ...got }; else state.kt = got;
+          await save(); render(); log("Кт namunasi saqlandi: " + ktText(got));
+        }
+        if (a === "ktclear") {
+          if (state.ktMode === "manual") state.ktManual = emptyKt(); else { state.kt = null; state.ktFound = []; }
+          await save(); render(); log("Кт tozalandi.");
+        }
         if (a === "one") await runFill(true);
         if (a === "all") await runFill(false);
         if (a === "stop") { stopFlag = true; log("To'xtatish so'raldi — joriy qatordan keyin to'xtaydi."); }
@@ -758,7 +1077,7 @@
       } catch (err) { log("XATO: " + err.message); }
     });
     render();
-    log("Panel tayyor (v1.9.2). Hujjat hech qachon avtomatik saqlanmaydi.");
+    log("Panel tayyor (v1.10.0). Hujjat hech qachon avtomatik saqlanmaydi.");
   }
 
   // 1C login'dan keyin (va ba'zan oyna almashganda) <body> ni qayta chizadi — panel DOM'dan yo'qoladi.
@@ -768,6 +1087,8 @@
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg.cmd !== "togglePanel") return;
     if (!panelAlive()) { panel = null; buildPanel(); wantOpen = true; return; }
+    // Yig'ilgan bo'lsa — amal tugmasi panelni ochadi (yashirmaydi)
+    if (collapsed && panel.style.display !== "none") { setCollapsed(false); return; }
     const hidden = panel.style.display === "none";
     panel.style.display = hidden ? "" : "none";
     wantOpen = hidden;
@@ -777,6 +1098,6 @@
   if (!window.__u4790_test) setInterval(() => { if (wantOpen && !panelAlive() && document.body) { panel = null; buildPanel(); } }, 1500);
 
   // Test uchun (oddiy sahifada ishlamaydi).
-  if (window.__u4790_test) window.__u4790_test = { readOsvFromText, parseMoxelCells, finishParse, parseNum, amountText };
+  if (window.__u4790_test) window.__u4790_test = { readOsvFromText, parseMoxelCells, finishParse, parseNum, amountText, sameKt, ktText };
   load();
 })();

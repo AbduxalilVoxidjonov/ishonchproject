@@ -167,7 +167,8 @@ export function BasesPage({
                         // scroll-mt: tanlangan qatorga aylantirilganda u yopishqoq sarlavha ostida qolmasin
                         'cursor-default scroll-mt-11 border-b border-slate-100 dark:border-slate-800/70',
                         isSel
-                          ? 'bg-brand-50 dark:bg-brand-500/15'
+                          // Tanlangan baza aniq ko'rinsin: to'qroq yashil fon va chapda yashil chiziq (yulduzli sariq qatorlardan ajralsin)
+                          ? 'bg-emerald-200/80 shadow-[inset_4px_0_0_#16a34a] dark:bg-emerald-500/30'
                           : pinned ? 'bg-amber-50/60 hover:bg-amber-50 dark:bg-amber-500/5 dark:hover:bg-amber-500/10'
                             : 'hover:bg-slate-50 dark:hover:bg-slate-800/50',
                       )}

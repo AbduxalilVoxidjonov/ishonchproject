@@ -47,6 +47,7 @@ export type BaseAction =
   | 'unmarked'
   | 'doverennost'
   | 'debtor'
+  | 'material'
   | 'u4790'
   | 'markCheck';
 

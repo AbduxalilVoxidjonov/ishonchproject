@@ -1,30 +1,116 @@
+/* 4790 to'ldiruvchi — 1C sahifasi ustidagi suzuvchi oyna.
+   Sarlavhadan suriladi, istalgan chetidan/burchagidan o'lchami o'zgaradi, × — tepaga yig'adi. */
 #u4790-panel {
   position: fixed; right: 16px; bottom: 16px; z-index: 2147483647;
-  width: 460px; max-height: 80vh; display: flex; flex-direction: column;
-  background: #fff; color: #222; border: 1px solid #c9c9c9; border-radius: 8px;
-  box-shadow: 0 6px 24px rgba(0,0,0,.18); font: 12px/1.4 Arial, sans-serif;
+  width: 440px; height: min(640px, 86vh); min-width: 320px; min-height: 220px; max-width: 98vw; max-height: 96vh;
+  display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box;
+  background: #fff; color: #1f2937; border: 1px solid #cbd5e1; border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, .22); font: 12.5px/1.4 "Segoe UI", Arial, sans-serif;
 }
-#u4790-panel .u4790-head { display: flex; justify-content: space-between; align-items: center;
-  padding: 8px 12px; background: #fbe156; border-radius: 8px 8px 0 0; }
-#u4790-panel .u4790-x { cursor: pointer; font-size: 18px; line-height: 1; padding: 0 4px; }
-#u4790-panel .u4790-body { padding: 8px 12px 12px; overflow: auto; }
-#u4790-panel .u4790-step { margin: 10px 0 4px; font-weight: bold; }
-#u4790-panel .u4790-hint { color: #666; margin: 4px 0; }
-#u4790-panel button { margin: 2px 4px 2px 0; padding: 4px 10px; border: 1px solid #aaa;
-  border-radius: 4px; background: #f4f4f4; cursor: pointer; font: inherit; }
-#u4790-panel button.primary { background: #fbe156; border-color: #d8bd2c; font-weight: bold; }
-#u4790-panel button.link { border: none; background: none; color: #0b5cad; padding: 2px 0; margin-right: 12px; }
-#u4790-panel textarea { width: 100%; box-sizing: border-box; font: 11px monospace; }
-#u4790-panel details { margin: 4px 0; }
-#u4790-panel .u4790-tbl { width: 100%; border-collapse: collapse; margin-top: 8px; }
-#u4790-panel .u4790-tbl th, #u4790-panel .u4790-tbl td { border: 1px solid #e2e2e2; padding: 2px; text-align: left; }
-#u4790-panel .u4790-tbl input:not([type=checkbox]) { width: 100%; box-sizing: border-box; border: none; font: inherit; background: transparent; }
+#u4790-panel * { box-sizing: border-box; }
+
+/* ---- sarlavha ---- */
+#u4790-panel .u4790-head {
+  display: flex; align-items: center; gap: 8px; flex: none;
+  padding: 8px 10px 8px 14px; background: #14532d; color: #fff; cursor: move; user-select: none;
+}
+#u4790-panel .u4790-head b { font-size: 13.5px; font-weight: 600; }
+#u4790-panel .u4790-stat { margin-left: auto; font-weight: 600; white-space: nowrap; color: #bbf7d0; }
+#u4790-panel .u4790-x {
+  cursor: pointer; width: 24px; height: 24px; line-height: 22px; text-align: center; font-size: 17px;
+  border-radius: 6px; background: rgba(255, 255, 255, .14);
+}
+#u4790-panel .u4790-x:hover { background: rgba(255, 255, 255, .3); }
+
+/* ---- tana ---- */
+#u4790-panel .u4790-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 10px; }
+#u4790-panel section { border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px 10px; background: #fff; }
+#u4790-panel .u4790-step { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-weight: 600; font-size: 13px; }
+#u4790-panel .u4790-step span {
+  flex: none; width: 20px; height: 20px; border-radius: 50%; background: #16a34a; color: #fff;
+  font-size: 11.5px; line-height: 20px; text-align: center;
+}
+#u4790-panel .u4790-hint { color: #64748b; margin: 4px 0; font-size: 12px; }
+
+/* ---- tugmalar ---- */
+#u4790-panel button {
+  margin: 0; padding: 6px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; color: #1f2937;
+  cursor: pointer; font: inherit;
+}
+#u4790-panel button:hover { background: #eef2f7; }
+#u4790-panel button.wide { width: 100%; }
+#u4790-panel button.primary { background: #16a34a; border-color: #15803d; color: #fff; font-weight: 600; }
+#u4790-panel button.primary:hover { background: #15803d; }
+#u4790-panel button.link { border: none; background: none; color: #0f766e; padding: 0; font-weight: 400; font-size: 12px; }
+#u4790-panel button.link:hover { text-decoration: underline; background: none; }
+#u4790-panel button.link.right { margin-left: auto; }
+#u4790-panel .u4790-run { display: flex; gap: 8px; border: none; padding: 0; }
+#u4790-panel .u4790-run button.primary { flex: 1; }
+
+/* ---- xodimlar jadvali ---- */
+#u4790-panel .u4790-tbl { width: 100%; border-collapse: collapse; margin-top: 8px; table-layout: fixed; }
+#u4790-panel .u4790-tbl th, #u4790-panel .u4790-tbl td { border: 1px solid #e2e8f0; padding: 2px 4px; text-align: left; }
+#u4790-panel .u4790-tbl th { background: #f1f5f9; font-weight: 600; font-size: 12px; }
+#u4790-panel .u4790-tbl th:first-child, #u4790-panel .u4790-tbl td:first-child { width: 26px; text-align: center; }
+#u4790-panel .u4790-tbl th:nth-child(4), #u4790-panel .u4790-tbl td:nth-child(4) { width: 104px; }
+#u4790-panel .u4790-tbl th:last-child, #u4790-panel .u4790-tbl td:last-child { width: 22px; text-align: center; }
+#u4790-panel .u4790-tbl input:not([type=checkbox]) { width: 100%; border: none; font: inherit; background: transparent; color: inherit; }
 #u4790-panel .u4790-tbl input.num { text-align: right; }
-#u4790-panel .u4790-tbl tr.done { background: #e9f7e9; color: #777; }
-#u4790-panel .u4790-total { text-align: right; margin-top: 4px; font-weight: bold; }
-#u4790-panel .u4790-log { margin: 8px 0 0; padding: 6px; height: 140px; overflow: auto; background: #f7f7f7;
-  border: 1px solid #e2e2e2; white-space: pre-wrap; font: 11px/1.35 monospace; }
-#u4790-panel .u4790-kt { margin: 4px 0; color: #555; }
-#u4790-panel .u4790-kt label { display: flex; gap: 6px; align-items: center; margin: 2px 0; }
-#u4790-panel .u4790-kt label span { width: 95px; flex: none; }
-#u4790-panel .u4790-kt label input { flex: 1; font: inherit; padding: 2px 4px; border: 1px solid #ccc; border-radius: 3px; }
+#u4790-panel .u4790-tbl tr.picked { background: #dcfce7; }
+#u4790-panel .u4790-tbl tr.picked td { border-color: #bbf7d0; }
+#u4790-panel .u4790-tbl tr.done { background: #f1f5f9; color: #94a3b8; }
+#u4790-panel .u4790-tbl tbody:empty::after { content: ""; }
+#u4790-panel .u4790-total { text-align: right; margin-top: 6px; font-weight: 600; }
+#u4790-panel input[type=checkbox], #u4790-panel input[type=radio] { accent-color: #16a34a; }
+
+/* ---- Кт tomoni ---- */
+#u4790-panel .u4790-kt label { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+#u4790-panel .u4790-kt label span { width: 92px; flex: none; color: #475569; }
+#u4790-panel .u4790-kt label input, #u4790-panel .u4790-kt label select {
+  flex: 1; min-width: 0; font: inherit; padding: 4px 6px; border: 1px solid #cbd5e1; border-radius: 5px; color: inherit; background: #fff;
+}
+#u4790-panel .u4790-kt label input[readonly] { background: #f1f5f9; color: #64748b; }
+#u4790-panel .u4790-kt label input.edit-first { border-color: #16a34a; box-shadow: 0 0 0 2px #dcfce7; }
+/* rejim: ikki tugmali almashtirgich */
+#u4790-panel .u4790-mode { display: flex; gap: 0; margin: 0 0 8px; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; }
+#u4790-panel .u4790-mode label { flex: 1; margin: 0; padding: 5px 8px; justify-content: center; cursor: pointer; background: #f8fafc; color: #475569; }
+#u4790-panel .u4790-mode label + label { border-left: 1px solid #cbd5e1; }
+#u4790-panel .u4790-mode label span { width: auto; flex: none; color: inherit; }
+#u4790-panel .u4790-mode label input { display: none; }
+#u4790-panel .u4790-mode label.on { background: #16a34a; color: #fff; font-weight: 600; }
+
+/* ---- jurnal va qo'shimcha ---- */
+#u4790-panel details { border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px 10px; }
+#u4790-panel details summary { cursor: pointer; font-weight: 600; color: #475569; user-select: none; }
+#u4790-panel .u4790-body > * { flex: none; }
+#u4790-panel .u4790-log {
+  margin: 6px 0 2px; padding: 6px; min-height: 90px; height: 130px; flex: 1; overflow: auto; background: #f8fafc;
+  border: 1px solid #e2e8f0; border-radius: 6px; white-space: pre-wrap; font: 11.5px/1.35 Consolas, monospace; resize: vertical;
+}
+#u4790-panel textarea { width: 100%; font: 11.5px Consolas, monospace; border: 1px solid #cbd5e1; border-radius: 5px; margin-bottom: 6px; }
+#u4790-panel .u4790-more button.link { margin: 8px 14px 0 0; }
+
+/* ---- o'lcham tutqichlari: 4 chet + 4 burchak ---- */
+#u4790-panel .u4790-rs { position: absolute; z-index: 2; }
+#u4790-panel .u4790-rs.n { top: 0; left: 10px; right: 10px; height: 5px; cursor: ns-resize; }
+#u4790-panel .u4790-rs.s { bottom: 0; left: 10px; right: 10px; height: 5px; cursor: ns-resize; }
+#u4790-panel .u4790-rs.w { left: 0; top: 10px; bottom: 10px; width: 5px; cursor: ew-resize; }
+#u4790-panel .u4790-rs.e { right: 0; top: 10px; bottom: 10px; width: 5px; cursor: ew-resize; }
+#u4790-panel .u4790-rs.nw { left: 0; top: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+#u4790-panel .u4790-rs.se { right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize;
+  background: linear-gradient(135deg, transparent 50%, #94a3b8 50%, #94a3b8 60%, transparent 60%, transparent 72%, #94a3b8 72%, #94a3b8 82%, transparent 82%); border-bottom-right-radius: 9px; }
+#u4790-panel .u4790-rs.ne { right: 0; top: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+#u4790-panel .u4790-rs.sw { left: 0; bottom: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+
+/* ---- yig'ilgan holat ---- */
+/* Ishonch ichida: panel ko'rinmaydi, holati tepadagi «≡» tugmasida */
+#u4790-panel.hosted { display: none !important; }
+/* Brauzer kengaytmasida: sahifaning yuqori o'ng burchagidagi kichik tugma */
+#u4790-panel.collapsed {
+  left: auto !important; top: 4px !important; right: 16px !important; bottom: auto !important;
+  width: auto !important; height: auto !important; min-width: 0; min-height: 0; max-width: 420px; border-radius: 16px;
+}
+#u4790-panel.collapsed .u4790-body, #u4790-panel.collapsed .u4790-x, #u4790-panel.collapsed .u4790-rs { display: none; }
+#u4790-panel.collapsed .u4790-head { padding: 5px 14px; cursor: pointer; }
+#u4790-panel.collapsed.alert .u4790-head { background: #b45309; }
+#u4790-panel.collapsed.alert .u4790-stat::before { content: "⚠ "; }

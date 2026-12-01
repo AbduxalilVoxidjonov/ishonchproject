@@ -54,6 +54,7 @@ public sealed class MainForm : Form
         home.OpenUnmarked += b => OpenUnmarked(b);
         home.OpenDoverennost += b => OpenDoverennost(b);
         home.OpenDebtor += b => OpenDebtor(b);
+        home.OpenMaterial += b => OpenMaterial(b);
         home.OpenBatchDebtor += OpenBatchDebtor;
         home.Open4790 += async b => await Open4790Async(b);
         home.OpenMarkCheck += OpenMarkCheck;
@@ -216,6 +217,13 @@ public sealed class MainForm : Form
         var tab = OpenBase(b);
         if (tab.HasSidePanel("debtor")) { tab.ShowSidePanel(640, "debtor"); return; }
         tab.AttachSidePanel(new DebtorPanel(tab, b), 640, "debtor");
+    }
+
+    void OpenMaterial(BaseEntry b)
+    {
+        var tab = OpenBase(b);
+        if (tab.HasSidePanel("material")) { tab.ShowSidePanel(560, "material"); return; }
+        tab.AttachSidePanel(new MaterialPanel(tab, b), 560, "material");
     }
 
     void OpenDoverennost(BaseEntry b)

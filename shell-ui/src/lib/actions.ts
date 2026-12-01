@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  Calculator, Database, FileText, FileSignature, Globe, PackageOpen,
+  Boxes, Calculator, Database, FileText, FileSignature, Globe, PackageOpen,
   Receipt, ScanSearch, Scale, Tag, Zap,
 } from 'lucide-react';
 import type { AppTarget, BaseAction } from './types';
@@ -63,6 +63,10 @@ const allActions: ActionDef[] = [
   {
     key: 'debtor', title: 'Debitor / kreditor', description: 'ОСВ: 4010, 4310, 6010, 6310 kontragentlar bo\'yicha.',
     icon: Scale, run: { kind: 'base', action: 'debtor', group: 'accounting' },
+  },
+  {
+    key: 'material', title: 'Material hisobot (MXIK)', description: '«Материальный отчет (old)» ni IKPU kodi bilan oyma-oy Excelga yuklaydi.',
+    icon: Boxes, run: { kind: 'base', action: 'material', group: 'accounting' },
   },
   {
     key: 'doverennost', title: 'Dovernis yaratish', description: 'Excel\'dan «Доверенности» hujjatlari: oxirgisidan nusxa, «Записать».',

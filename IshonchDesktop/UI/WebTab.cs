@@ -95,7 +95,11 @@ public sealed class WebTab : UserControl
         bar.Controls.Add(panelMode);
         panelMenu.Dock = DockStyle.Right;
         panelMenu.Width = LogicalToDeviceUnits(84);
-        panelMenu.Click += (_, _) => { if (floatCollapsed) ExpandFloating(); else CollapseFloating(); };
+        panelMenu.Click += (_, _) =>
+        {
+            if (!floatShown && pagePanelExpand is { } expand) { expand(); return; }
+            if (floatCollapsed) ExpandFloating(); else CollapseFloating();
+        };
         bar.Controls.Add(panelMenu);
         bar.Controls.Add(Gap(8, DockStyle.Left));
         // my.soliq.uz tabida: bir bosishda «Markirovka kodini tekshirish» bo'limiga o'tadi
@@ -451,6 +455,27 @@ public sealed class WebTab : UserControl
 
     string panelStatus = "";
     bool panelAlert;
+
+    Action? pagePanelExpand;
+
+    /// <summary>
+    /// Sahifa ichidagi panel (4790 to'ldiruvchi) yig'ilganda: tepadagi «≡» tugmasi shu matn bilan ko'rinadi, bosilsa
+    /// <paramref name="expand"/> chaqiriladi. text = null — panel ochiq yoki yopilgan: tugma yashiriladi.
+    /// Shu tabda suzuvchi WinForms paneli ochiq bo'lsa tugma o'shaniki bo'lib qoladi. Istalgan oqimdan chaqirish mumkin.
+    /// </summary>
+    public void SetPagePanelButton(string? text, bool alert, Action? expand)
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired) { try { BeginInvoke(() => SetPagePanelButton(text, alert, expand)); } catch { /* tab yopilgan */ } return; }
+        pagePanelExpand = text is null ? null : expand;
+        if (floatShown) return;
+        panelMenu.Visible = text is not null;
+        if (text is null) return;
+        panelMenu.Text = "≡  " + (alert ? "⚠ " : "") + text;
+        panelMenu.ForeColor = alert ? Color.FromArgb(180, 60, 0) : SystemColors.ControlText;
+        panelMenu.Width = Math.Clamp(TextRenderer.MeasureText(panelMenu.Text, panelMenu.Font).Width + LogicalToDeviceUnits(22), LogicalToDeviceUnits(84), LogicalToDeviceUnits(460));
+        panelMenu.Invalidate();
+    }
 
     /// <summary>
     /// Jarayonning qisqa holati (masalan «3/20-chek · ≈98 537 828 so'm»): panel yig'ilgan bo'lsa tepadagi «≡» tugmasida
