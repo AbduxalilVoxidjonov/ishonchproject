@@ -225,24 +225,48 @@ public static class ContractFiller
             pdf = pdf is null ? null : Convert.ToBase64String(pdf),
             pdfName = "Shartnoma " + string.Concat(c.Number.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch)) + ".pdf",
             note,
-            parties = Parties(c, firm.Name, firm.Tin, req.Account),
+            sides = pdf is not null,
         });
+        if (pdf is not null) await PostSidesAsync(core, c, pdf, firm);
     }
 
     /// <summary>
-    /// Oyna yonidagi panel uchun tomonlar: yuboruvchi va qabul qiluvchi. Didox'da yo'q hisob raqam/MFO shartnomadan
-    /// (faktura, OCR) topilgani bilan to'ldiriladi. Eski keshda tomonlar yo'q — unda «firma / hamkor» sifatida (known = false).
+    /// Shartnoma rekvizitlari topilmaganda o'ng panel uchun tomonlar — faqat Didox hujjatining o'zidagi ma'lumot
+    /// (CRM yoki fakturadagi hisob raqam aralashtirilmaydi: ular shartnomadagidan farq qilishi mumkin).
     /// </summary>
-    public static object Parties(DidoxContract c, string firmName, string firmTin, string firmAccount)
+    public static object? Parties(DidoxContract c, string firmTin)
     {
-        static string Or(string a, string b) => a.Length > 0 ? a : b;
-        DidoxParty Fill(DidoxParty x) => x.Tin.Length > 0 && x.Tin == c.PartnerTin
-            ? x with { Ours = false, Name = Or(x.Name, c.PartnerName), Account = Or(x.Account, c.PartnerAccount), Mfo = Or(x.Mfo, c.PartnerMfo) }
-            : x with { Ours = true, Name = Or(x.Name, firmName), Tin = Or(x.Tin, firmTin), Account = Or(x.Account, Or(c.FirmAccount, firmAccount)), Mfo = Or(x.Mfo, c.FirmMfo) };
-        var known = c.Sender is not null && c.Receiver is not null;
-        var sender = Fill(c.Sender ?? new DidoxParty(firmName, firmTin));
-        var receiver = Fill(c.Receiver ?? new DidoxParty(c.PartnerName, c.PartnerTin));
-        return new { sender, receiver, known };
+        if (c.Sender is null || c.Receiver is null) return null;
+        DidoxParty Mark(DidoxParty x) => x with { Ours = x.Tin.Length > 0 && x.Tin != c.PartnerTin };
+        return new { sender = Mark(c.Sender), receiver = Mark(c.Receiver), known = true };
+    }
+
+    /// <summary>
+    /// Shartnoma oxiridagi rekvizitlar (hujjatda qanday yozilgan bo'lsa shunday). Matnli sahifalar PDF ning o'z matnidan
+    /// (OCR siz) olinadi; faqat rasm (skan) sahifalar OCR qilinadi.
+    /// </summary>
+    static async Task<List<RequisiteSide>?> RequisitesAsync(string docId, byte[] pdf, bool signed)
+    {
+        try
+        {
+            var pages = PdfOcr.TextLayer(pdf);
+            if (pages is null || pages.Any(p => !PdfOcr.HasText(p)))
+            {
+                var ocr = await LayoutAsync(docId, pdf, signed);
+                pages = pages is null ? ocr : pages.Select((p, i) => PdfOcr.HasText(p) || i >= ocr.Count ? p : ocr[i]).ToList();
+            }
+            var r = ContractRequisites.Find(pages);
+            Log.Write($"CRM rekvizitlar {docId}: " + (r is null ? "topilmadi" : string.Join(" / ", r.Select(x => $"{x.Title} ({x.Lines.Count})"))));
+            return r;
+        }
+        catch (Exception e) { Log.Error("CRM rekvizitlar", e); return null; }
+    }
+
+    /// <summary>O'ng panel: PDF ochilgandan keyin alohida yuboriladi (skan bo'lsa OCR biroz vaqt oladi, PDF kutib turmasin).</summary>
+    static async Task PostSidesAsync(CoreWebView2 core, DidoxContract c, byte[] pdf, DidoxContracts.Firm? firm)
+    {
+        var req = await RequisitesAsync(c.DocId, pdf, IsSigned(c));
+        Post(core, new { kind = "crmSides", docId = c.DocId, requisites = req, parties = Parties(c, firm?.Tin ?? "") });
     }
 
 /// <summary>
@@ -424,8 +448,9 @@ public static class ContractFiller
                 {
                     kind = "crmPdf", docId, d.number, d.date, d.status,
                     pdf = Convert.ToBase64String(pdf),
-                    parties = Parties(c, p?.Firm.Name ?? req.Firm, p?.Firm.Tin ?? "", req.Account),
+                    sides = true,
                 });
+                await PostSidesAsync(core, c, pdf, p?.Firm);
                 return;
             }
             Status(core, "Shartnoma sahifalari tayyorlanmoqda (OCR)…");

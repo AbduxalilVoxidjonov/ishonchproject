@@ -262,6 +262,9 @@ public static class EImzoClient
         return sig;
     }
 
+    /// <summary>Shu kalit E-IMZO'ga yuklangan bo'lsa — uning keyId si (my.soliq.uz kirishida so'raladi).</summary>
+    public static string? KeyIdOf(EImzoCert cert) => Loaded.TryGetValue(cert.Serial, out var id) ? id : null;
+
     static async Task<EImzoSignature> CreateAsync(string keyId, string data64)
     {
         _ = FocusPasswordWindowAsync();

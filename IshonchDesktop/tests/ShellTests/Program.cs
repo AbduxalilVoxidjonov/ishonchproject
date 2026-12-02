@@ -180,11 +180,6 @@ Console.WriteLine("Bank importi");
     Check(!Ok(Reply("""{"id":5,"method":"import.bankCreate","args":{"id":1,"content":"MUNDbGllbnRCYW5r","lines":[]}}""", a)), "bo'sh tanlov rad");
     Check(!Ok(Reply("""{"id":6,"method":"import.bankCreate","args":{"id":1,"content":"MUNDbGllbnRCYW5r","lines":[-1]}}""", a)), "manfiy qator rad");
     Check(!Ok(Reply("""{"id":7,"method":"import.bankCreate","args":{"id":1,"content":"MUNDbGllbnRCYW5r","lines":["1"]}}""", a)), "matnli qator rad");
-    Check(Ok(Reply("""{"id":8,"method":"import.receipts","args":{"content":"MUNDbGllbnRCYW5r","fileName":"cheklar.xlsx"}}""", a))
-          && a.Log.Last() == "receipts:cheklar.xlsx:12:", "soliq cheklari: bazasiz, fayl nomi bilan");
-    Check(Ok(Reply("""{"id":10,"method":"import.receipts","args":{"id":2,"content":"MUNDbGllbnRCYW5r","fileName":"c.csv"}}""", a))
-          && a.Log.Last() == "receipts:c.csv:12:301000200", "soliq cheklari: baza tanlangan bo'lsa — firma INN i tekshiruv uchun");
-    Check(!Ok(Reply("""{"id":9,"method":"import.receipts","args":{"content":"MUNDbGllbnRCYW5r","fileName":""}}""", a)), "fayl nomisiz rad");
 }
 
 Console.WriteLine("Sotib bo'lmaydigan kodlar");
@@ -297,6 +292,7 @@ sealed class FakeActions(List<BaseEntry> bases) : IShellActions
 
     public BaseEntry? FindBase(int id) => bases.FirstOrDefault(b => b.Id == id);
     public void SelectBase(BaseEntry b) => Log.Add($"select:{b.Id}");
+    public void ClearSelection() => Log.Add("unselect");
     public void SetPinned(BaseEntry b, bool pinned) => Log.Add($"pin:{b.Id}:{pinned}");
 
     public void OpenForBase(BaseEntry b, string action)
@@ -397,11 +393,6 @@ sealed class FakeActions(List<BaseEntry> bases) : IShellActions
 
     public void RemoveUnsellable(IReadOnlyList<UnsellableKeyDto> keys) => Log.Add("unsell:" + string.Join(",", keys.Select(k => k.Code)));
 
-    public ReportTable PreviewReceipts(byte[] file, string fileName, string ourInn)
-    {
-        Log.Add($"receipts:{fileName}:{file.Length}:{ourInn}");
-        return new ReportTable("Cheklar", "", [], [], null, []);
-    }
 
     public SavedFileDto ExportLastReport() { Log.Add("excel"); return new("/tmp/r.xlsx", "r.xlsx", false); }
 

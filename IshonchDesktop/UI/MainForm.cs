@@ -61,7 +61,8 @@ public sealed class MainForm : Form
         home.OpenElektr += () => OpenElektrTab();
         home.OpenCrm += () => OpenCrmTab();
         home.OpenDidox += () => OpenDidoxTab();
-        home.SelectionChanged += b => settings.LastBaseId = b.Id;
+        home.OpenCheklar += () => OpenCheklarTab();
+        home.SelectionChanged += b => settings.LastBaseId = b?.Id;
 
         updater = new UpdateCoordinator(this, settings, home);
         problems = new ProblemSender(settings.Collector);
@@ -161,6 +162,7 @@ public sealed class MainForm : Form
             {
                 if (FindTab(key) is not null) continue;
                 if (key == ElektrKey) OpenElektrTab(select: false);
+                else if (key == CheklarKey) OpenCheklarTab(select: false);
                 else if (key == UnsellableKey) OpenUnsellableTab(select: false);
                 else if (key == CrmKey) OpenCrmTab(select: false);
                 else if (key == DidoxKey) OpenDidoxTab(select: false);
@@ -253,6 +255,23 @@ public sealed class MainForm : Form
         }
         var page = new TabPage("Elektr") { Tag = ElektrKey, Padding = new Padding(0) };
         page.Controls.Add(new ElektrTab(OpenCabinetAsync));
+        tabs.TabPages.Add(page);
+        if (select) tabs.SelectedTab = page;
+    }
+
+    // ---- Soliqdan cheklarni yuklash ----------------------------------------------------------
+
+    const string CheklarKey = "cheklar";
+
+    void OpenCheklarTab(bool select = true)
+    {
+        if (FindTab(CheklarKey) is { } existing)
+        {
+            if (select) tabs.SelectedTab = existing;
+            return;
+        }
+        var page = new TabPage("Soliqdan cheklar") { Tag = CheklarKey, Padding = new Padding(0), ToolTipText = "Soliqdan cheklarni yuklash" };
+        page.Controls.Add(new CheklarTab());
         tabs.TabPages.Add(page);
         if (select) tabs.SelectedTab = page;
     }

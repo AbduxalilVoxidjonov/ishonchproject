@@ -95,7 +95,7 @@ export function AiPage({ active, selected, onOpenSettings }: { active: boolean; 
   }
 
   return (
-    <div className="mx-auto flex h-full max-w-4xl flex-col">
+    <div className="flex h-full flex-col">
       <div className="mb-3 flex items-center gap-3">
         <Sparkles className="h-5 w-5 text-brand-600" />
         <div className="min-w-0">

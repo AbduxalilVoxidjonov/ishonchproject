@@ -1,14 +1,14 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  Boxes, Calculator, Database, FileText, FileSignature, Globe, PackageOpen,
+  Boxes, Calculator, Database, FileSpreadsheet, FileText, FileSignature, Globe, PackageOpen,
   Receipt, ScanSearch, Scale, Tag, Zap,
 } from 'lucide-react';
 import type { AppTarget, BaseAction } from './types';
 
 /** Interfeysdagi sahifalar: bazalar, hisobotlar va yordam. Qolgan hamma narsa — amal (tab yoki panel ochadi). */
-export type SectionId = 'bases' | 'today' | 'reports' | 'checks' | 'ai' | 'unsellable' | 'epos' | 'journal' | 'help';
+export type SectionId = 'bases' | 'today' | 'reports' | 'ai' | 'unsellable' | 'epos' | 'journal' | 'help';
 
-export const sectionIds: SectionId[] = ['bases', 'today', 'reports', 'checks', 'ai', 'unsellable', 'epos', 'journal', 'help'];
+export const sectionIds: SectionId[] = ['bases', 'today', 'reports', 'ai', 'unsellable', 'epos', 'journal', 'help'];
 
 /** Reliz ko'rinishida qoladigan bo'limlar (qolganlari faqat sinov nusxasida). */
 export const releaseSections: SectionId[] = ['bases', 'epos', 'unsellable', 'help'];
@@ -25,6 +25,8 @@ export type GroupId = 'main' | 'sales' | 'accounting';
 export interface ActionDef {
   key: string;
   title: string;
+  /** O'ng panelda nom tagida ikkinchi qatorda ko'rinadi. */
+  subtitle?: string;
   description: string;
   icon: LucideIcon;
   run:
@@ -61,7 +63,8 @@ const allActions: ActionDef[] = [
     icon: ScanSearch, run: { kind: 'baseOptional', action: 'markCheck', fallback: 'markCheck', group: 'sales' },
   },
   {
-    key: 'debtor', title: 'Debitor / kreditor', description: 'ОСВ: 4010, 4310, 6010, 6310 kontragentlar bo\'yicha.',
+    key: 'debtor', title: 'Debitor/kreditor', subtitle: 'Оборотно-сальдовая ведомость',
+    description: 'Tanlangan baza: ОСВ (4010, 4310, 6010, 6310 kontragentlar bo\'yicha), 1C ning «Сохранить» tugmasi bilan Excelga (.xls).',
     icon: Scale, run: { kind: 'base', action: 'debtor', group: 'accounting' },
   },
   {
@@ -89,6 +92,11 @@ const allActions: ActionDef[] = [
   {
     key: 'didox', title: 'Didox', description: 'didox.uz — elektron hujjatlar (hisob-faktura, shartnoma) kabineti.',
     icon: FileText, run: { kind: 'app', target: 'didox' },
+  },
+  {
+    key: 'cheklar', title: 'Soliqdan cheklarni yuklash',
+    description: 'my.soliq.uz: fiskal modullar cheklarini oyma-oy Excelga yuklash, IKPU bo\'yicha sotuv va 1C kirimi bilan solishtirish.',
+    icon: FileSpreadsheet, run: { kind: 'app', target: 'cheklar' },
   },
 ];
 
