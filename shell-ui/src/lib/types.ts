@@ -60,7 +60,8 @@ export type AppTarget =
   | 'batchDebtor'
   | 'elektr'
   | 'crm'
-  | 'didox';
+  | 'didox'
+  | 'cheklar';
 
 /** Yordam amallari (C#: ShellProtocol.HelpActions). */
 export type HelpAction = 'copyPhone' | 'telegram' | 'problemLog' | 'dataFolder' | 'updateSettings' | 'about';

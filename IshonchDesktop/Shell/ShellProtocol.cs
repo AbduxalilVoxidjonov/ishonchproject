@@ -71,6 +71,8 @@ public interface IShellActions
     ShellStateDto GetState();
     BaseEntry? FindBase(int id);
     void SelectBase(BaseEntry b);
+    /// <summary>Tanlovni bekor qilish (bazalar ro'yxatida qatordan tashqariga bosilganda).</summary>
+    void ClearSelection();
     void SetPinned(BaseEntry b, bool pinned);
     /// <summary>action — <see cref="ShellProtocol.BaseActions"/> dan biri (tekshirilgan).</summary>
     void OpenForBase(BaseEntry b, string action);
@@ -113,7 +115,6 @@ public interface IShellActions
     /// <summary>Tanlangan to'lovlar uchun 1C da qoralama (o'tkazilmagan) hujjatlar — foydalanuvchi tasdiqlagandan keyin.</summary>
     Task<ReportTable> CreateBankDocumentsAsync(BaseEntry b, byte[] file, IReadOnlyList<int> lines, CancellationToken ct);
     /// <summary>my.soliq.uz cheklari fayli → kunma-kun yig'indi (1C ga tegmaydi).</summary>
-    ReportTable PreviewReceipts(byte[] file, string fileName, string ourInn);
     IReadOnlyList<UnsellableDto> ListUnsellable();
     /// <summary>E-POS orqali yaratilgan cheklar (sotuv va qaytarish), yangisi birinchi.</summary>
     IReadOnlyList<EposReceiptDto> ListEposReceipts();
@@ -170,7 +171,7 @@ public static class ShellProtocol
 
     /// <summary>Bazaga bog'liq bo'lmagan bo'limlar ("soliq" va "markCheck" — umumiy, firmasiz).</summary>
     public static readonly IReadOnlySet<string> AppTargets = new HashSet<string>(StringComparer.Ordinal)
-        { "soliq", "markCheck", "batchDebtor", "elektr", "crm", "didox" };
+        { "soliq", "markCheck", "batchDebtor", "elektr", "crm", "didox", "cheklar" };
 
     public static readonly IReadOnlySet<string> HelpActions = new HashSet<string>(StringComparer.Ordinal)
         { "copyPhone", "telegram", "problemLog", "dataFolder", "updateSettings", "about" };
@@ -261,6 +262,9 @@ public static class ShellProtocol
                 return a.GetState();
             case "base.select":
                 a.SelectBase(Base(args, a));
+                return null;
+            case "base.unselect":
+                a.ClearSelection();
                 return null;
             case "base.pin":
                 a.SetPinned(Base(args, a), Bool(args, "pinned"));
@@ -423,14 +427,6 @@ public static class ShellProtocol
                 if (keys.Count is 0 or > 20_000) throw new ShellException("Kodlar soni noto'g'ri.");
                 a.RemoveUnsellable(keys);
                 return null;
-            }
-            case "import.receipts":
-            {
-                var name = Str(args, "fileName");
-                if (name.Length is 0 or > 200) throw new ShellException("Fayl nomi noto'g'ri.");
-                var inn = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("id", out var rid) && rid.ValueKind == JsonValueKind.Number
-                    ? Base(args, a).Inn : "";
-                return a.PreviewReceipts(File(args), name, inn);
             }
             case "import.bankCreate":
             {

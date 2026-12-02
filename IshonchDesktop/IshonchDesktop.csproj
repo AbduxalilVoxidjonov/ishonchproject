@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Ishonch</AssemblyName>
     <RootNamespace>IshonchDesktop</RootNamespace>
-    <Version>0.18.0</Version>
+    <Version>0.19.0</Version>
     <!-- Mahsulot nomi «Ishonch» o'zgarmaydi: eski versiyalar yangilanish faylini shu nom bo'yicha tekshiradi -->
     <Product>Ishonch</Product>
     <!-- Ko'rinadigan nom (Vazifalar menejeri, fayl xususiyatlari) va belgi -->
@@ -94,6 +94,10 @@
     <EmbeddedResource Include="Crm\crm.js" LogicalName="crm/crm.js" />
 
     <!-- Elektr bo'limi: interfeys + parallel-app mantiqi o'zgarishsiz -->
+    <EmbeddedResource Include="Cheklar\web\index.html" LogicalName="cheklar/index.html" />
+    <EmbeddedResource Include="Cheklar\web\app.css" LogicalName="cheklar/app.css" />
+    <EmbeddedResource Include="Cheklar\web\app.js" LogicalName="cheklar/app.js" />
+    <EmbeddedResource Include="Cheklar\web\ikpu.js" LogicalName="cheklar/ikpu.js" />
     <EmbeddedResource Include="Elektr\web\index.html" LogicalName="elektr/index.html" />
     <EmbeddedResource Include="Elektr\web\app.js" LogicalName="elektr/app.js" />
     <EmbeddedResource Include="Elektr\web\boot.js" LogicalName="elektr/boot.js" />

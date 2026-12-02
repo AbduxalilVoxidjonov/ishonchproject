@@ -30,7 +30,7 @@ export function JournalPage() {
   }, [items]);
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div>
       <PageHeader title="Tarix" subtitle="Dastur 1C ga yozgan, saqlagan va yuborgan narsalar — shu kompyuterda">
         <Button icon={RefreshCw} onClick={() => void load()}>Yangilash</Button>
       </PageHeader>

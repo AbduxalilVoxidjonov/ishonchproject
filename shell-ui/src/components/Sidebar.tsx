@@ -1,21 +1,31 @@
 import { useState } from 'react';
-import { Ban, BarChart3, CalendarCheck, ChevronDown, LayoutGrid, Receipt, History, ListChecks, Moon, RefreshCw, Settings, Sparkles, Sun, Users, type LucideIcon } from 'lucide-react';
+import { ArrowLeftRight, Ban, ChevronDown, LayoutGrid, Receipt, Moon, RefreshCw, Settings, Sun, Users, type LucideIcon } from 'lucide-react';
+import type { BaseInfo } from '../lib/types';
 import { actions, type ActionDef, type SectionId } from '../lib/actions';
+import { directions, general, type Direction } from '../lib/directions';
 import { cx } from './ui';
 
 /**
- * Chap menyu: to'q yashil fon, ikki guruh — «Asosiy» (bazalar, tezkor amallar, yangilanish/sozlamalar) va «Yo'nalishlar» (hisobotlar,
- * tekshiruvlar, E-POS, AI, tarix, kundalik nazorat). «Yo'nalishlar» yopilib-ochiladi: boshida yopiq, ochilsa — foydalanuvchi o'zi
- * yopmaguncha ochiq qoladi (keyingi ishga tushishda ham). Baza amallari (markirovka, dovernis…) faqat o'ng paneldagi
+ * Chap menyu: to'q yashil fon. «Asosiy» (bazalar, tezkor amallar, yangilanish/sozlamalar) ostida — to'liq nusxada hisobotlar va
+ * vositalar yo'nalishlar bo'yicha (har yo'nalish bitta band, ichidagilar sahifada tab bo'lib turadi); reliz ko'rinishida bitta «Yo'nalishlar» (E-POS, sotilmaydigan
+ * kodlar): boshida yopiq, ochilsa — foydalanuvchi o'zi yopmaguncha ochiq qoladi (keyingi ishga tushishda ham). Baza amallari (markirovka, dovernis…) faqat o'ng paneldagi
  * baza kartasida — bu yerda takrorlanmaydi. Tor oynada faqat belgilar qoladi.
  */
 const NAV_OPEN_KEY = 'ishonch.navOpen';
+/** Yopilgan guruhlar: «Asosiy» ('main') va to'liq nusxadagi «Yo'nalishlar» ('dirs') — keyingi ishga tushishda ham shunday qoladi. */
+const NAV_CLOSED_KEY = 'ishonch.navClosed';
 
 export function Sidebar({
-  section, onSection, onTool, version, dark, onToggleTheme, updateAvailable, full = true,
+  section, onSection, activeDirection, onDirection, dirBase = null, onPickDirBase, onTool, version, dark, onToggleTheme, updateAvailable, full = true,
 }: {
   section: SectionId;
   onSection: (s: SectionId) => void;
+  /** Hozir ochiq sahifa tegishli yo'nalish (to'liq nusxa); bosilsa — yo'nalish ichidagi oxirgi ochilgan tab ochiladi. */
+  activeDirection: string | null;
+  onDirection: (d: Direction) => void;
+  /** Yo'nalishlarning 1C bazasi (hammasi uchun bitta) va uni almashtirish — «Yo'nalishlar» ostida, birinchi band. */
+  dirBase?: BaseInfo | null;
+  onPickDirBase?: () => void;
   /** «Asosiy» dagi tezkor amallar (Main Ishonch, my.soliq.uz): bosilsa o'z tabi ochiladi. */
   onTool: (a: ActionDef) => void;
   version: string;
@@ -33,23 +43,57 @@ export function Sidebar({
     return !v;
   });
 
+  const [closed, setClosed] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem(NAV_CLOSED_KEY) ?? '[]') as string[]; } catch { return []; }
+  });
+  const toggleDirection = (id: string) => setClosed((list) => {
+    const next = list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
+    try { localStorage.setItem(NAV_CLOSED_KEY, JSON.stringify(next)); } catch { /* saqlanmasa ham ishlaydi */ }
+    return next;
+  });
+
   const base = 'group relative flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13.5px] font-medium transition-colors';
   const idle = 'text-slate-200/85 hover:bg-side-hover hover:text-white';
   const active = 'bg-side-active text-white';
 
-  const page = (id: SectionId, title: string, Icon: LucideIcon, badge?: boolean) => (
+  const navButton = (key: string, title: string, Icon: LucideIcon, on: boolean, onClick: () => void, hint = title, badge?: boolean) => (
     <button
-      key={id}
-      onClick={() => onSection(id)}
-      title={title}
-      aria-current={section === id ? 'page' : undefined}
-      className={cx(base, section === id ? active : idle)}
+      key={key}
+      onClick={onClick}
+      title={hint}
+      aria-current={on ? 'page' : undefined}
+      className={cx(base, on ? active : idle)}
     >
-      <Icon className={cx('h-[17px] w-[17px] shrink-0', section === id ? 'text-brand-300' : 'text-side-muted group-hover:text-slate-100')} aria-hidden />
+      <Icon className={cx('h-[17px] w-[17px] shrink-0', on ? 'text-brand-300' : 'text-side-muted group-hover:text-slate-100')} aria-hidden />
       <span className="truncate max-lg:hidden">{title}</span>
       {badge && <span className="ml-auto h-2 w-2 rounded-full bg-emerald-400 max-lg:absolute max-lg:right-2 max-lg:top-2" />}
     </button>
   );
+  const page = (id: SectionId, title: string, Icon: LucideIcon, badge?: boolean) =>
+    navButton(id, title, Icon, section === id, () => onSection(id), title, badge);
+
+  // Yig'iladigan guruh sarlavhasi; yopiq guruh ichida ochiq sahifa bo'lsa — sarlavha belgilanadi (qayerdaligi ko'rinsin)
+  const groupHeader = (id: string, title: string, isOpen: boolean, hasActive: boolean, first = false) => (
+    <button
+      onClick={() => toggleDirection(id)}
+      aria-expanded={isOpen}
+      title={title}
+      className={cx(
+        'group relative mb-1 flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider transition-colors hover:bg-side-hover hover:text-white max-lg:mt-2 max-lg:justify-center max-lg:px-0 max-lg:py-1',
+        first ? 'mt-3' : 'mt-4',
+        !isOpen && hasActive ? 'bg-side-active text-white' : 'text-side-muted',
+      )}
+    >
+      <span className="truncate max-lg:hidden">{title}</span>
+      <ChevronDown className={cx('ml-auto h-3.5 w-3.5 shrink-0 transition-transform max-lg:ml-0', !isOpen && '-rotate-90')} aria-hidden />
+    </button>
+  );
+
+  // To'liq nusxa: har yo'nalish — bitta band; ichidagi hisobot va vositalar sahifa tepasida tab bo'lib turadi
+  const direction = (d: Direction) =>
+    navButton(`d:${d.id}`, d.title, d.icon, activeDirection === d.id, () => onDirection(d), `${d.title} — ${d.items.length} ta bo'lim`);
+  const mainOpen = !closed.includes('main');
+  const dirsOpen = !closed.includes('dirs');
 
   // Tez-tez kerak bo'ladigan ikki amal bazalar ostida turadi: Main Ishonch (CRM) va my.soliq.uz (tanlangan baza firmasi uchun)
   const tool = (key: string, title: string) => {
@@ -63,13 +107,6 @@ export function Sidebar({
     );
   };
 
-  const heading = (text: string) => (
-    <>
-      <div className="mb-1 mt-5 px-3 text-[11px] font-semibold uppercase tracking-wider text-side-muted max-lg:hidden">{text}</div>
-      <div className="my-2 border-t border-side-border lg:hidden" />
-    </>
-  );
-
   return (
     <aside className="flex w-60 shrink-0 flex-col bg-side px-3 py-4 max-lg:w-16 max-lg:px-2">
       <div className="mb-2 flex items-center gap-2.5 px-2">
@@ -81,44 +118,71 @@ export function Sidebar({
       </div>
 
       <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto" aria-label="Bo'limlar">
-        {heading('Asosiy')}
-        {page('bases', 'Bazalar', Users)}
-        {tool('didox', 'Didox')}
-        {tool('soliq', 'my.soliq.uz')}
-        {tool('crm', 'Main Ishonch')}
-        {tool('elektr', 'Elektr (HET)')}
-        {/* Yangilanish (va sozlamalar) doim ko'rinib tursin — «Yo'nalishlar» ichida yashirinmaydi */}
-        {page('help', full ? 'Sozlamalar' : 'Yangilanish', full ? Settings : RefreshCw, updateAvailable)}
-
-        <div className="my-2 border-t border-side-border lg:hidden" />
-        <button
-          onClick={toggle}
-          aria-expanded={open}
-          title={open ? "Yo'nalishlarni yopish" : "Yo'nalishlarni ochish"}
-          className={cx(
-            'group relative mb-1 mt-5 flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider transition-colors hover:bg-side-hover hover:text-white max-lg:mt-0 max-lg:justify-center max-lg:px-0 max-lg:py-2',
-            // Yopiq turganda ochiq sahifa shu guruh ichida bo'lsa — sarlavha belgilanadi (qayerdaligi ko'rinsin)
-            !open && section !== 'bases' && section !== 'help' ? 'bg-side-active text-white' : 'text-side-muted',
-          )}
-        >
-          <LayoutGrid className="h-[17px] w-[17px] shrink-0 lg:hidden" aria-hidden />
-          <span className="max-lg:hidden">Yo'nalishlar</span>
-          <ChevronDown className={cx('ml-auto h-3.5 w-3.5 shrink-0 transition-transform max-lg:hidden', !open && '-rotate-90')} aria-hidden />
-        </button>
-        {open && (
+        {/* «Asosiy» ham yig'iladi (holati boshqa yo'nalishlar bilan birga eslab qolinadi) */}
+        {groupHeader('main', 'Asosiy', mainOpen, section === 'bases', true)}
+        {mainOpen && (
           <>
-            {full && page('reports', 'Hisobotlar', BarChart3)}
-            {full && page('checks', 'Hamma firmalar', ListChecks)}
-            {page('epos', 'E-POS cheklari', Receipt)}
-            {page('unsellable', 'Sotilmaydigan kodlar', Ban)}
-            {full && page('ai', 'AI yordamchi', Sparkles)}
-            {full && page('journal', 'Tarix', History)}
-            {full && page('today', 'Kundalik nazorat', CalendarCheck)}
+            {page('bases', 'Bazalar', Users)}
+            {tool('didox', 'Didox')}
+            {tool('soliq', 'my.soliq.uz')}
+            {tool('cheklar', 'Soliqdan cheklarni yuklash')}
+            {tool('crm', 'Main Ishonch')}
+            {/* To'liq nusxada E-POS va sotilmaydigan kodlar «Asosiy» da (relizda — o'z guruhida, pastda) */}
+            {full && page('epos', 'E-POS cheklari', Receipt)}
+            {full && page('unsellable', 'Sotilmaydigan kodlar', Ban)}
+            {tool('elektr', 'Elektr (HET)')}
+          </>
+        )}
+        {/* Relizda «Yangilanish» shu yerda; to'liq nusxada «Sozlamalar» menyuning eng pastida (versiya ustida) */}
+        {!full && page('help', 'Yangilanish', RefreshCw, updateAvailable)}
+
+        {full ? (
+          <>
+            {groupHeader('dirs', "Yo'nalishlar", dirsOpen, activeDirection !== null && activeDirection !== general.id)}
+            {dirsOpen && onPickDirBase && (
+              <button onClick={onPickDirBase} title={dirBase ? `Yo'nalishlar bazasi: ${dirBase.firm} · ${dirBase.db} — almashtirish` : "Yo'nalishlar uchun bazani tanlash"}
+                className="group mb-1 flex w-full items-center gap-2.5 rounded-lg border border-side-border bg-white/[0.04] px-3 py-2 text-left transition-colors hover:border-brand-400/60 hover:bg-side-hover max-lg:justify-center max-lg:px-0">
+                <ArrowLeftRight className="h-[17px] w-[17px] shrink-0 text-brand-300" aria-hidden />
+                <span className="min-w-0 flex-1 max-lg:hidden">
+                  <span className="block text-[10.5px] font-medium uppercase tracking-wider text-side-muted">Bazani almashtirish</span>
+                  <span className="block truncate text-[13px] font-semibold text-white">{dirBase ? dirBase.firm : 'Baza tanlanmagan'}</span>
+                </span>
+              </button>
+            )}
+            {dirsOpen && directions.map(direction)}
+            {/* Umumiy sahifalar — yo'nalishlardan tashqarida */}
+            <div className="my-2 border-t border-side-border" />
+            {direction(general)}
+          </>
+        ) : (
+          <>
+            <div className="my-2 border-t border-side-border lg:hidden" />
+            <button
+              onClick={toggle}
+              aria-expanded={open}
+              title={open ? "Yo'nalishlarni yopish" : "Yo'nalishlarni ochish"}
+              className={cx(
+                'group relative mb-1 mt-5 flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider transition-colors hover:bg-side-hover hover:text-white max-lg:mt-0 max-lg:justify-center max-lg:px-0 max-lg:py-2',
+                // Yopiq turganda ochiq sahifa shu guruh ichida bo'lsa — sarlavha belgilanadi (qayerdaligi ko'rinsin)
+                !open && section !== 'bases' && section !== 'help' ? 'bg-side-active text-white' : 'text-side-muted',
+              )}
+            >
+              <LayoutGrid className="h-[17px] w-[17px] shrink-0 lg:hidden" aria-hidden />
+              <span className="max-lg:hidden">Yo'nalishlar</span>
+              <ChevronDown className={cx('ml-auto h-3.5 w-3.5 shrink-0 transition-transform max-lg:hidden', !open && '-rotate-90')} aria-hidden />
+            </button>
+            {open && (
+              <>
+                {page('epos', 'E-POS cheklari', Receipt)}
+                {page('unsellable', 'Sotilmaydigan kodlar', Ban)}
+              </>
+            )}
           </>
         )}
       </nav>
 
       <div className="flex flex-col gap-1 border-t border-side-border pt-3">
+        {full && page('help', 'Sozlamalar', Settings, updateAvailable)}
         <div className="flex items-center justify-between px-2 max-lg:flex-col max-lg:gap-2">
           <span className="text-xs text-side-muted max-lg:hidden">v{version}</span>
           <button

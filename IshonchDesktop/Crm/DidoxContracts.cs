@@ -790,7 +790,7 @@ public sealed class DidoxContracts
     public async Task<byte[]?> PdfAsync(string token, string docId)
     {
         var id = Uri.EscapeDataString(docId);
-        foreach (var (kind, path) in new[] { ("pdf", $"/v1/documents/{id}/pdf/uz"), ("view", $"/v1/documents/view/{id}/pdf/uz"), ("file", $"/v1/documents/{id}/file/true/uz") })
+        foreach (var (kind, path) in new[] { ("view", $"/v1/documents/view/{id}/pdf/uz"), ("pdf", $"/v1/documents/{id}/pdf/uz"), ("file", $"/v1/documents/{id}/file/true/uz") })
             for (var attempt = 0; attempt < 3; attempt++)
             {
                 try

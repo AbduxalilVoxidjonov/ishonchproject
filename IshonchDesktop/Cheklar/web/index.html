@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Soliqdan cheklarni yuklash</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/></svg>
+      </div>
+      <div class="brand-title">Soliqdan cheklarni yuklash</div>
+    </div>
+    <nav class="views" id="views">
+      <button data-v="dl" class="on">Cheklarni yuklash</button>
+      <button data-v="ikpu">IKPU bo'yicha sotuv</button>
+    </nav>
+  </header>
+
+  <main class="layout" id="view-dl">
+    <section class="col">
+      <div class="card">
+        <div class="card-head">
+          <span class="step">1</span><h2>ERI kaliti</h2>
+          <button class="ghost sm" id="reloadKeys" title="Kalitlarni qayta o'qish">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+          </button>
+        </div>
+        <div class="select-wrap">
+          <select id="keySel"><option>E-IMZO dan kalitlar yuklanmoqda…</option></select>
+        </div>
+        <div class="login-row">
+          <div class="user" id="userBox">
+            <span class="dot red"></span>
+            <div><div class="user-name">Kirilmagan</div><div class="user-sub">Kalitni tanlab «Kirish»ni bosing</div></div>
+          </div>
+          <button class="primary" id="loginBtn">Kirish
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          </button>
+        </div>
+        <div class="hint">Parol faqat E-IMZO'ning o'z oynasida kiritiladi.</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><span class="step">2</span><h2>Davr va sozlamalar</h2></div>
+        <div class="grid2">
+          <div class="field"><span>Sana (dan)</span>
+            <div class="date-box">
+              <input type="text" id="d1" placeholder="KK.OO.YYYY" maxlength="10" inputmode="numeric" autocomplete="off">
+              <button class="cal" data-for="d1" title="Kalendardan tanlash" tabindex="-1">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+              </button>
+              <input type="date" class="picker" data-for="d1" tabindex="-1">
+            </div>
+          </div>
+          <div class="field"><span>Sana (gacha)</span>
+            <div class="date-box">
+              <input type="text" id="d2" placeholder="KK.OO.YYYY" maxlength="10" inputmode="numeric" autocomplete="off">
+              <button class="cal" data-for="d2" title="Kalendardan tanlash" tabindex="-1">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+              </button>
+              <input type="date" class="picker" data-for="d2" tabindex="-1">
+            </div>
+          </div>
+        </div>
+        <div class="chips" id="quick">
+          <button class="chip" data-q="y5">5 yil</button>
+          <button class="chip" data-q="y4">4 yil</button>
+          <button class="chip" data-q="y3">3 yil</button>
+          <button class="chip" data-q="y2">2 yil</button>
+          <button class="chip" data-q="y1">1 yil</button>
+          <button class="chip" data-q="m6">Oxirgi 6 oy</button>
+          <button class="chip" data-q="m1">Oxirgi oy</button>
+        </div>
+        <div class="period-info" id="periodInfo"></div>
+
+        <div class="label">Chek turi</div>
+        <div class="seg" id="subs"></div>
+
+        <div class="label">Saqlash papkasi</div>
+        <div class="path-row">
+          <input type="text" id="outDir" spellcheck="false">
+          <button class="ghost" id="pickDir" title="Papka tanlash">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          </button>
+        </div>
+
+        <label class="switch"><input type="checkbox" id="skipExist" checked><i></i><span>Avval yuklanganlarni qayta yuklamaslik</span></label>
+        <label class="switch"><input type="checkbox" id="skipEmpty" checked><i></i><span>Cheki yo'q oylarni o'tkazib yuborish</span></label>
+      </div>
+
+      <div class="actions">
+        <button class="go" id="startBtn">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>
+          Yuklashni boshlash
+        </button>
+        <button class="stop" id="stopBtn" disabled>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+          To'xtatish
+        </button>
+      </div>
+    </section>
+
+    <section class="col">
+      <div class="card grow">
+        <div class="card-head">
+          <span class="step">3</span><h2>Fiskal modullar</h2>
+          <span class="muted" id="termCount"></span>
+        </div>
+        <div class="toolbar">
+          <div class="search">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input type="text" id="search" placeholder="FM raqami, nomi yoki manzil bo'yicha qidirish">
+          </div>
+          <div class="tabs" id="filter">
+            <button data-f="all" class="on">Hammasi</button>
+            <button data-f="active">Faol</button>
+            <button data-f="inactive">Nofaol</button>
+          </div>
+        </div>
+        <div class="sel-row">
+          <label class="check"><input type="checkbox" id="selAll"><i></i><span>Ko'rinayotganlarning hammasini tanlash</span></label>
+        </div>
+        <div class="terms" id="terms">
+          <div class="empty">
+            <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6"/></svg>
+            <div>Kalit bilan kirganingizdan so'ng<br>fiskal modullar shu yerda chiqadi</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="step">4</span><h2>Jarayon</h2>
+          <button class="ghost sm" id="openDir">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            Papkani ochish
+          </button>
+        </div>
+        <div class="stats">
+          <div class="stat s-green"><b id="stSaved">0</b><span>Saqlandi</span></div>
+          <div class="stat s-gray"><b id="stEmpty">0</b><span>Cheki yo'q</span></div>
+          <div class="stat s-blue"><b id="stExist">0</b><span>Avval bor</span></div>
+          <div class="stat s-red"><b id="stErr">0</b><span>Xatolik</span></div>
+        </div>
+        <div class="prog">
+          <div class="bar"><div id="bar"></div></div>
+          <span id="pct">0%</span>
+        </div>
+        <div class="status" id="status">Tayyor</div>
+        <div class="log" id="log"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ================= IKPU BO'YICHA SOTUV ================= -->
+  <main class="ik-layout" id="view-ikpu" hidden>
+    <div class="card ik-set">
+      <div class="ik-firm">
+        <span class="ik-firm-lbl">Firma</span>
+        <span class="select-wrap"><select id="ikFirm"><option value="">Firmalar o'qilmoqda…</option></select></span>
+        <span class="muted" id="ikFirmHint">Jadval, 1C kirim fayli va saqlangan hisob — tanlangan firma bo'yicha</span>
+      </div>
+      <div class="ik-grid">
+        <div class="field"><span>Cheklar papkasi (yuklangan Excel fayllar)</span>
+          <div class="path-row">
+            <input type="text" id="ikChecks" spellcheck="false">
+            <button class="ghost" id="ikPickChecks" title="Papka tanlash">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="field"><span>1C kirim fayli — ixtiyoriy, solishtirish uchun</span>
+          <div class="path-row">
+            <input type="text" id="ikKirim" spellcheck="false" placeholder="Tanlansa: har oy yonida kirim bilan solishtiriladi">
+            <button class="ghost" id="ikClearKirim" title="Kirim faylini olib tashlash">✕</button>
+            <button class="ghost" id="ikPickKirim" title="Faylni tanlash">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>
+            </button>
+            <button class="ghost" id="ikTemplate" title="1C kirim shablonini ochish">Shablon</button>
+          </div>
+        </div>
+        <div class="field ik-period"><span>Davr (oy)</span>
+          <div class="ik-months">
+            <input type="month" id="ikP1"><b>—</b><input type="month" id="ikP2">
+          </div>
+        </div>
+        <div class="ik-btns">
+          <button class="go" id="ikCalc">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>Hisoblash
+          </button>
+          <button class="ghost" id="ikExport" disabled title="Natijani Excel faylga chiqarish">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Excel
+          </button>
+        </div>
+      </div>
+      <div class="ik-status" id="ikStatus">Cheklar papkasini tanlab «Hisoblash»ni bosing. 1C kirim fayli qo'shilsa — har oy yonida solishtiriladi.</div>
+    </div>
+
+    <div class="ik-stats" id="ikStats">
+      <div class="stat s-blue"><b id="ikStSold">—</b><span>Sotilgan IKPU</span></div>
+      <div class="stat s-gray"><b id="ikStLines">—</b><span>Chek qatorlari (davrda)</span></div>
+      <div class="stat s-red k-only"><b id="ikStOver">—</b><span>Kirimdan oshib ketgan IKPU</span></div>
+      <div class="stat s-red k-only"><b id="ikStOverQty">—</b><span>Jami oshgan miqdor</span></div>
+      <div class="stat s-amber k-only"><b id="ikStMiss">—</b><span>1C da yo'q IKPU</span></div>
+      <div class="stat s-violet"><b id="ikStMark">—</b><span>Markirovkali IKPU</span></div>
+    </div>
+
+    <div class="card grow ik-table-card">
+      <div class="toolbar">
+        <div class="search">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input type="text" id="ikSearch" placeholder="IKPU, tovar nomi yoki 1C kodi bo'yicha qidirish">
+        </div>
+        <span class="select-wrap ik-fm" title="Fiskal modul"><select id="ikFm"><option value="">Barchasi</option></select></span>
+        <div class="tabs" id="ikKind" title="IKPU turi (cheklardagi markirovka kodi bo'yicha)">
+          <button data-k="all" class="on">Hammasi</button>
+          <button data-k="m">Markirovkali</button>
+          <button data-k="u">Markirovkasiz</button>
+        </div>
+        <div class="tabs k-only" id="ikFilter" title="1C kirim bilan solishtirish">
+          <button data-f="all" class="on">Barchasi</button>
+          <button data-f="over">Oshib ketgan</button>
+          <button data-f="missing">1C da yo'q</button>
+        </div>
+        <label class="ik-chk" title="Faqat tanlangan davrda sotilgan IKPU lar"><input type="checkbox" id="ikSoldOnly"> Faqat sotilganlar</label>
+        <div class="ik-exp">
+          <button class="ghost sm" id="ikYearsOpen" title="Barcha yillarni oyma-oy ochish">▾ Oylar</button>
+          <button class="ghost sm" id="ikYearsClose" title="Yillarni jami ko'rinishga yig'ish">▸ Yillar</button>
+        </div>
+      </div>
+      <div class="ik-wrap" id="ikWrap">
+        <div class="empty">
+          <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
+          <div>Hisoblangandan so'ng har bir IKPU bo'yicha<br>qaysi oyda qancha sotilgani shu yerda chiqadi</div>
+        </div>
+      </div>
+      <div class="ik-pager" id="ikPager" hidden>
+        <span class="muted" id="ikPgInfo"></span>
+        <div class="ik-legend" id="ikLegend">
+          <span><i class="lg sold"></i>Sotuv (sotuv − qaytarish)</span>
+          <span class="k-only"><i class="lg ok"></i>Limit</span>
+          <span class="k-only"><i class="lg zero"></i>0 — qo'yib bo'lmaydi</span>
+          <span class="k-only"><i class="lg bad"></i>oshib ketgan</span>
+          <span class="k-only"><i class="lg miss"></i>1C da yo'q</span>
+          <span>Yil sarlavhasi — oyma-oy · qator — cheklari</span>
+        </div>
+        <span class="grow"></span>
+        <span class="muted">Sahifada:</span>
+        <div class="tabs" id="ikSize"><button data-n="20">20</button><button data-n="50">50</button><button data-n="100">100</button></div>
+        <button class="ghost sm" id="ikFirst" title="Birinchi sahifa">«</button>
+        <button class="ghost sm" id="ikPrev" title="Oldingi sahifa">‹</button>
+        <span class="ik-pgno" id="ikPgNo"></span>
+        <button class="ghost sm" id="ikNext" title="Keyingi sahifa">›</button>
+        <button class="ghost sm" id="ikLast" title="Oxirgi sahifa">»</button>
+      </div>
+    </div>
+  </main>
+
+  <div class="modal" id="ikModal" hidden>
+    <div class="modal-box">
+      <div class="modal-head">
+        <div><div class="modal-title" id="ikMTitle"></div><div class="muted" id="ikMSub"></div></div>
+        <button class="icon-btn" id="ikMClose" title="Yopish">✕</button>
+      </div>
+      <div class="modal-body" id="ikMBody"></div>
+    </div>
+  </div>
+
+  <div class="modal" id="doneModal" hidden>
+    <div class="done-box ok" id="doneBox" role="alertdialog" aria-labelledby="doneTitle">
+      <div class="done-icon" id="doneIcon">✓</div>
+      <div class="done-title" id="doneTitle">Yuklab bo'lindi</div>
+      <div class="done-text" id="doneText"></div>
+      <div class="stats done-stats" id="doneStats"></div>
+      <div class="done-path" id="donePath"></div>
+      <button class="primary done-ok" id="doneOk">OK</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="app.js"></script>
+  <script src="ikpu.js"></script>
+</body>
+</html>

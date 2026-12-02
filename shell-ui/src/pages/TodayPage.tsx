@@ -95,7 +95,7 @@ export function TodayPage({ selected, onPickBase, onOpenSettings, onNotify }: {
   const shown = rates?.filter((r) => ['USD', 'EUR', 'RUB', 'CNY', 'KZT'].includes(r.code)) ?? [];
 
   return (
-    <div className="mx-auto flex h-full max-w-6xl flex-col">
+    <div className="flex h-full flex-col">
       <PageHeader
         title={greeting(now)}
         subtitle={`${now.getDate()}-${months[now.getMonth()]}, ${weekdays[now.getDay()]}` + (selected ? ` · ${selected.firm} · ${selected.db}` : ' · bazani tanlang — ko\'rsatkichlar va tekshiruv shu baza bo\'yicha')}

@@ -54,6 +54,56 @@ public static class PdfOcr
         return sb.ToString();
     }
 
+    /// <summary>
+    /// PDF ning o'z matn qatlami (OCR siz): matnli PDF da so'zlar hujjatdagidek aniq, nusxalash uchun yaroqli.
+    /// Skanerlangan (rasm) sahifada matn yo'q — u bo'sh qaytadi (o'sha sahifaga OCR kerak, <see cref="HasText"/>). Xato bo'lsa null.
+    /// So'z joylari sahifaga nisbatan 0..1.
+    /// </summary>
+    public static List<OcrPage>? TextLayer(byte[] pdf, int maxPages = DefaultPages)
+    {
+        var pages = new List<OcrPage>();
+        try
+        {
+            lock (PdfiumGate)
+            {
+                using var reader = Docnet.Core.DocLib.Instance.GetDocReader(pdf, new Docnet.Core.Models.PageDimensions(2));
+                for (var i = 0; i < Math.Min(reader.GetPageCount(), maxPages); i++)
+                {
+                    using var page = reader.GetPageReader(i);
+                    double w = page.GetPageWidth(), h = page.GetPageHeight();
+                    if (w <= 0 || h <= 0) { pages.Add(new OcrPage([], 0, 0, [])); continue; }
+                    var words = new List<OcrWord>();
+                    var sb = new System.Text.StringBuilder();
+                    int l = 0, t = 0, r = 0, b = 0;
+                    void Flush()
+                    {
+                        if (sb.Length > 0) words.Add(new OcrWord(sb.ToString(), l / w, t / h, (r - l) / w, (b - t) / h));
+                        sb.Clear();
+                    }
+                    foreach (var c in page.GetCharacters())
+                    {
+                        var x = c.Box;
+                        if (char.IsWhiteSpace(c.Char) || char.IsControl(c.Char) || x.Right <= x.Left) { Flush(); continue; }
+                        // Harf o'lchami (em) shrift kattaligidan: belgining o'z qutisi (masalan nuqta) juda kichik bo'lishi mumkin.
+                        // So'zlar asosan PDF dagi bo'sh joy belgisi bilan ajraladi; bo'sh joysiz katta oraliq yoki boshqa qator — yangi so'z
+                        var em = Math.Max(4, c.FontSize * 2);
+                        if (sb.Length > 0 && (x.Left - r > em || x.Left < l - em || Math.Abs(x.Bottom - b) > em * 0.6 && Math.Abs(x.Top - t) > em * 0.6)) Flush();
+                        if (sb.Length == 0) (l, t, r, b) = (x.Left, x.Top, x.Right, x.Bottom);
+                        else (r, t, b) = (Math.Max(r, x.Right), Math.Min(t, x.Top), Math.Max(b, x.Bottom));
+                        sb.Append(c.Char);
+                    }
+                    Flush();
+                    pages.Add(new OcrPage([], (int)w, (int)h, ContractRequisites.Rows(words).Select(row => new OcrLine(string.Join(" ", row.Select(z => z.Text)), row)).ToList()));
+                }
+            }
+        }
+        catch (Exception e) { Models.Log.Error("PDF matn qatlami", e); return null; }
+        return pages;
+    }
+
+    /// <summary>Sahifada haqiqiy matn bormi (skan sahifada matn qatlami bo'sh yoki bir-ikki so'z).</summary>
+    public static bool HasText(OcrPage page) => page.Lines.Sum(l => l.Words.Sum(w => w.Text.Length)) >= 100;
+
     /// <summary>Nechta sahifa o'qiladi: skanerlangan shartnomada rekvizitlar (hisob raqam, MFO) odatda oxirgi sahifada bo'ladi.</summary>
     public const int DefaultPages = 15;
 

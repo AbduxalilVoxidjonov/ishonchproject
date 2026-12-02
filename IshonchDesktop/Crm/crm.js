@@ -336,11 +336,13 @@
   // ---- shartnomani ko'rish: «Шартнома яратиш» oynasining yonida, shu sahifaning o'zida ----
   // Chapda — PDF asl ko'rinishida (brauzerning o'z PDF ko'rsatkichi), o'ngda — yuboruvchi va uning ostida qabul qiluvchi.
   let shownItems = [];
-  let side = null; // { left, right, url, docId }
+  let side = null; // { left, right, tabL, tabR, url, docId, narrow, open }
+  // Rekvizitlar javobi panel ochilishidan oldin kelishi mumkin (to'ldirish paytida): saqlab qo'yiladi, panel ochilganda chiziladi
+  const sidesSeen = new Map();
   const SIDE_FONT = '13px Inter,Segoe UI,sans-serif';
   // Panellar oynadan tashqarida turadi: CRM ularga bosilishini «oyna tashqarisiga bosildi» deb oynani yopib yubormasligi,
   // fokusni tortib olmasligi va g'ildirakni to'smasligi uchun hodisalar sahifaga yetmasdan shu yerda to'xtatiladi.
-  const inPanel = (t) => !!(side && t instanceof Node && ((side.left && side.left.contains(t)) || (side.right && side.right.contains(t))));
+  const inPanel = (t) => !!(side && t instanceof Node && [side.left, side.right, side.tabL, side.tabR].some((x) => x && x.contains(t)));
   ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'touchstart', 'touchend', 'wheel', 'focusin', 'focusout', 'keydown', 'keyup', 'contextmenu']
     .forEach((type) => window.addEventListener(type, (e) => {
       if (!inPanel(e.target)) return;
@@ -353,8 +355,7 @@
 
   function closeViewer() {
     if (!side) return;
-    if (side.left) side.left.remove();
-    if (side.right) side.right.remove();
+    [side.left, side.right, side.tabL, side.tabR].forEach((x) => { if (x) x.remove(); });
     if (side.url) URL.revokeObjectURL(side.url);
     side = null;
   }
@@ -367,12 +368,14 @@
     return b;
   }
   const closeBtn = (act) => actBtn('✕', 'Yopish', 'background:rgba(255,255,255,.12);color:#fff;font-size:13px;padding:5px 9px', act);
-  if (!document.getElementById('ish-side-css')) {
+  // Uslub panel birinchi ochilganda qo'shiladi: skript hujjat yaratilayotganda ishlaydi, unda documentElement hali yo'q
+  function sideCss() {
+    if (document.getElementById('ish-side-css') || !document.head) return;
     const st = el('style');
     st.id = 'ish-side-css';
     st.textContent = '@keyframes ishSideIn{from{transform:translateY(8px)}to{transform:none}}'
       + '.ish-side-scroll::-webkit-scrollbar{width:8px}.ish-side-scroll::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:8px}';
-    document.documentElement.append(st);
+    document.head.append(st);
   }
   function panel(icon, title, sub) {
     const box = el('div', 'position:fixed;z-index:2147483000;pointer-events:auto;display:flex;flex-direction:column;background:#fff;border-radius:16px;'
@@ -388,26 +391,65 @@
     box.append(head);
     return { box, head };
   }
-  // Oynaning ko'rinadigan qutisi (ba'zi kutubxonalarda role=dialog butun ekranni egallaydi — ichidagi tor quti olinadi)
+  // Oynaning ko'rinadigan oq qutisi. CRM da role=dialog — oynadan kengroq qobiq bo'lishi mumkin, shuning uchun quti
+  // sarlavha («Шартнома яратиш») bilan pastdagi «Яратиш» tugmasini o'z ichiga olgan eng kichik element bo'yicha olinadi.
   function dialogRect(dlg) {
-    let e = dlg, r = e.getBoundingClientRect();
-    for (let i = 0; i < 4 && r.width > innerWidth * 0.9 && e.firstElementChild; i++) { e = e.firstElementChild; r = e.getBoundingClientRect(); }
+    const title = [...dlg.querySelectorAll('h1,h2,h3,h4,h5,h6,div,span,p')]
+      .find((e) => !e.children.length && /^(Шартнома яратиш|Shartnoma yaratish)$/i.test(norm(e.textContent)));
+    const go = [...dlg.querySelectorAll('button')].filter(vis).find((b) => /^(Яратиш|Yaratish)$/i.test(norm(b.textContent)));
+    let box = null;
+    if (title && go) { box = title.parentElement; while (box && box !== dlg && !box.contains(go)) box = box.parentElement; }
+    let r = (box || dlg).getBoundingClientRect();
+    // Topilmasa yoki baribir juda keng bo'lsa — ichkariga, eng tor ko'rinadigan bolasigacha tushiladi
+    for (let e = box || dlg, i = 0; i < 6 && r.width > innerWidth * 0.8 && e.firstElementChild; i++) { e = e.firstElementChild; r = e.getBoundingClientRect(); }
     return r;
   }
+  // Panellar oynaning ikki yonidagi butun bo'sh joyni egallaydi: chapda — ekran chetidan oynagacha, o'ngda — oynadan ekran chetigacha.
+  // Har qanday ekran va masshtabga moslashadi: yonlarda joy yetmasa (kichik ekran, katta masshtab) panellar ekran chetidagi
+  // «PDF» / «Rekvizitlar» tugmalariga yig'iladi va bosilganda oyna ustida ochiladi — o'rtadagi oyna to'silib qolmaydi.
+  const MIN_SIDE = 320;
   function placePanels() {
     if (!side) return;
     const dlg = dialog();
     if (!dlg) { closeViewer(); return; }
-    const r = dialogRect(dlg), gap = 12, vw = innerWidth, vh = innerHeight;
-    if (side.left) {
-      const w = Math.max(r.left - 2 * gap, Math.min(360, vw - 2 * gap));
-      Object.assign(side.left.style, { left: gap + 'px', top: gap + 'px', width: w + 'px', height: (vh - 2 * gap) + 'px' });
+    const r = dialogRect(dlg), gap = 10, vw = innerWidth, vh = innerHeight;
+    const roomL = r.left - 2 * gap, roomR = vw - r.right - 2 * gap;
+    side.narrow = roomL < MIN_SIDE || roomR < MIN_SIDE;
+    const size = { top: gap + 'px', height: (vh - 2 * gap) + 'px', maxHeight: '' };
+    if (!side.narrow) {
+      if (side.left) Object.assign(side.left.style, size, { display: 'flex', left: gap + 'px', width: roomL + 'px' });
+      if (side.right) Object.assign(side.right.style, size, { display: 'flex', left: (vw - gap - roomR) + 'px', width: roomR + 'px' });
+      [side.tabL, side.tabR].forEach((t) => { if (t) t.style.display = 'none'; });
+      return;
     }
+    if (side.left) Object.assign(side.left.style, size, { display: side.open === 'left' ? 'flex' : 'none', left: gap + 'px', width: Math.min(vw - 2 * gap, 820) + 'px' });
     if (side.right) {
-      const w = Math.min(Math.max(vw - r.right - 2 * gap, 290), 440);
-      const top = Math.max(gap, Math.min(r.top, vh - 240));
-      Object.assign(side.right.style, { left: Math.min(r.right + gap, vw - w - gap) + 'px', top: top + 'px', width: w + 'px', maxHeight: (vh - top - gap) + 'px' });
+      const w = Math.min(vw - 2 * gap, 500);
+      Object.assign(side.right.style, size, { display: side.open === 'right' ? 'flex' : 'none', left: (vw - gap - w) + 'px', width: w + 'px' });
     }
+    if (side.tabL) side.tabL.style.display = side.left && side.open !== 'left' ? 'flex' : 'none';
+    if (side.tabR) side.tabR.style.display = side.right && side.open !== 'right' ? 'flex' : 'none';
+  }
+  // Tor ekranda: chetdagi tugma (vertikal yozuv)
+  function edgeTab(where, icon, text, act) {
+    const t = el('div', 'position:fixed;z-index:2147483000;top:50%;transform:translateY(-50%);display:none;flex-direction:column;align-items:center;gap:6px;'
+      + 'padding:14px 8px;cursor:pointer;color:#fff;background:linear-gradient(180deg,#0f2f2b,#115e59);box-shadow:0 8px 24px rgba(15,47,43,.35);'
+      + 'font:700 13px Inter,Segoe UI,sans-serif;' + (where === 'left' ? 'left:0;border-radius:0 12px 12px 0' : 'right:0;border-radius:12px 0 0 12px'));
+    t.append(el('span', 'font-size:16px', icon), el('span', 'writing-mode:vertical-rl;transform:rotate(180deg);letter-spacing:.04em', text));
+    t.title = text + ' — ochish';
+    t.dataset.ishAct = '1';
+    t.__act = act;
+    document.body.append(t);
+    return t;
+  }
+  // Panelni yopish: keng ekranda — butunlay, tor ekranda — chetdagi tugmaga yig'iladi
+  function hidePanel(which) {
+    if (!side) return;
+    if (side.narrow) { side.open = null; placePanels(); return; }
+    const box = side[which];
+    if (box) box.remove();
+    side[which] = null;
+    if (which === 'right') side.rightBody = null;
   }
 
   // Tomon kartochkasi: sarlavha (yuboruvchi / qabul qiluvchi), nomi va rekvizitlari. Raqamli qiymat bosilsa — nusxalanadi.
@@ -427,7 +469,7 @@
       .filter(([, v, mono]) => v || mono);
     rows.forEach(([k, v, mono], i) => {
       const line = el('div', 'display:flex;gap:10px;align-items:baseline;padding:7px 10px' + (i ? ';border-top:1px solid #eef2f6' : ''));
-      line.append(el('span', 'flex:none;width:108px;color:#64748b;font-size:11.5px', k));
+      line.append(el('span', 'flex:none;width:118px;color:#64748b;font-size:12px', k));
       const val = el('span', 'flex:1;min-width:0;word-break:break-word;border-radius:5px;transition:background .15s;color:' + (v ? '#0f172a' : '#94a3b8')
         + (mono && v ? ';font:600 13px Consolas,ui-monospace,monospace;letter-spacing:.02em;cursor:copy' : ';font-size:12.5px'), v || '—');
       if (mono && v) {
@@ -447,9 +489,10 @@
 
   function openPanels(d) {
     closeViewer();
+    sideCss();
     const dlg = dialog();
     if (!dlg) return;
-    side = { left: null, right: null, url: '', docId: d.docId || '' };
+    side = { left: null, right: null, tabL: null, tabR: null, url: '', docId: d.docId || '', narrow: false, open: null };
     const sub = [d.date, d.status].filter(Boolean).join(' · ');
     if (d.pdf) {
       const bytes = Uint8Array.from(atob(d.pdf), (c) => c.charCodeAt(0));
@@ -462,7 +505,7 @@
         say('Belgilangan ko\'rinish alohida oynada ochilmoqda…');
         chrome.webview.postMessage({ kind: 'crmPreview', docId: d.docId, marks: true, ...lastReq });
       }));
-      p.head.append(closeBtn(() => { side.left.remove(); side.left = null; }));
+      p.head.append(closeBtn(() => hidePanel('left')));
       // Asl PDF: brauzerning o'z ko'rsatkichida — hujjat Didox'da qanday bo'lsa shunday (imzo belgilari, muhrlar, jadvallar bilan)
       const frame = el('iframe', 'flex:1;width:100%;border:0;background:#525659');
       frame.src = side.url + '#view=FitH&navpanes=0';
@@ -471,25 +514,79 @@
       side.left = p.box;
       document.body.append(p.box);
     }
-    const ps = d.parties;
-    if (ps && ps.sender && ps.receiver) {
-      const p = panel('⇄', 'Hujjat tomonlari', '№' + (d.number || '—') + (sub ? ' · ' + sub : ''));
-      p.head.append(closeBtn(() => { side.right.remove(); side.right = null; }));
-      const body = el('div', 'padding:12px;display:flex;flex-direction:column;gap:8px;overflow:auto;background:#f1f5f9');
+    if (d.sides) {
+      // O'ng panel: shartnoma oxiridagi rekvizitlar (Ishonch PDF ni o'qib bo'lgach «crmSides» bilan to'ldiradi)
+      const p = panel('⇄', 'Rekvizitlar', 'Shartnoma №' + (d.number || '—') + (sub ? ' · ' + sub : ''));
+      p.head.append(closeBtn(() => hidePanel('right')));
+      const body = el('div', 'padding:12px;display:flex;flex-direction:column;gap:10px;overflow:auto;flex:1;background:#f1f5f9');
       body.className = 'ish-side-scroll';
-      const teal = { main: '#0d9488', bg: '#ccfbf1', fg: '#0f766e' }, blue = { main: '#2563eb', bg: '#dbeafe', fg: '#1d4ed8' };
-      // Eski saqlangan ma'lumotda kim yuborgani yozilmagan — unda «firma / hamkor» deb ko'rsatiladi
-      body.append(partyCard(ps.known ? 'Yuboruvchi' : 'Firma', '↗', ps.sender, teal));
-      const mid = el('div', 'display:flex;justify-content:center;margin:-2px 0');
-      mid.append(el('div', 'width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px #e2e8f0;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:13px', '↓'));
-      body.append(mid);
-      body.append(partyCard(ps.known ? 'Qabul qiluvchi' : 'Hamkor', '↙', ps.receiver, blue));
-      body.append(el('div', 'text-align:center;color:#94a3b8;font-size:11px;padding-top:2px', 'STIR, hisob raqam yoki MFO bosilsa — nusxalanadi'));
+      body.append(el('div', 'padding:24px 8px;text-align:center;color:#64748b', "Shartnomadan rekvizitlar o'qilmoqda…"));
       p.box.append(body);
       side.right = p.box;
+      side.rightBody = body;
       document.body.append(p.box);
     }
+    const toggle = (which) => { if (!side) return; side.open = side.open === which ? null : which; placePanels(); };
+    if (side.left) side.tabL = edgeTab('left', '📄', 'Shartnoma PDF', () => toggle('left'));
+    if (side.right) side.tabR = edgeTab('right', '⇄', 'Rekvizitlar', () => toggle('right'));
+    if (side.right && sidesSeen.has(side.docId)) showSides(sidesSeen.get(side.docId));
     placePanels();
+  }
+
+  // Raqamlar (STIR, hisob raqam, MFO, telefon …) bosilsa — faqat o'sha raqam nusxalanadi (bo'sh joylarsiz)
+  const NUM = /\d[\d ]{3,}\d/g;
+  function copyText(text, flashEl) {
+    const done = () => { if (!flashEl) return; flashEl.style.background = '#99f6e4'; setTimeout(() => { flashEl.style.background = ''; }, 600); };
+    try { navigator.clipboard.writeText(text).then(done, () => {}); } catch { /* ruxsat yo'q */ }
+  }
+  function reqLine(text) {
+    const line = el('div', 'padding:3px 0;word-break:break-word');
+    let at = 0;
+    for (const m of text.matchAll(NUM)) {
+      if (m.index > at) line.append(document.createTextNode(text.slice(at, m.index)));
+      const n = el('span', 'font:700 15px Consolas,ui-monospace,monospace;color:#0f766e;border-radius:4px;padding:0 2px;cursor:copy;transition:background .15s', m[0]);
+      n.title = 'Raqamni nusxalash';
+      n.dataset.ishAct = '1';
+      n.__act = () => copyText(m[0].replace(/\s+/g, ''), n);
+      line.append(n);
+      at = m.index + m[0].length;
+    }
+    if (at < text.length) line.append(document.createTextNode(text.slice(at)));
+    return line;
+  }
+  // Bir tomon: sarlavhasi hujjatdagidek, ostida rekvizit qatorlari (belgilab nusxalasa ham bo'ladi)
+  function reqCard(r, color, n) {
+    const card = el('div', 'position:relative;border-radius:14px;background:#fff;box-shadow:0 0 0 1px #e2e8f0,0 2px 6px rgba(15,23,42,.06);overflow:hidden;flex:none');
+    card.append(el('div', 'position:absolute;left:0;top:0;bottom:0;width:4px;background:' + color.main));
+    const top = el('div', 'display:flex;align-items:center;gap:10px;padding:10px 12px 8px 16px;border-bottom:1px solid #eef2f6');
+    top.append(el('div', 'flex:none;width:30px;height:30px;border-radius:10px;display:flex;align-items:center;justify-content:center;font:700 14px Inter,Segoe UI,sans-serif;background:' + color.bg + ';color:' + color.fg, String(n)));
+    top.append(el('div', 'flex:1;min-width:0;font:800 15px Inter,Segoe UI,sans-serif;letter-spacing:.06em;color:' + color.fg, r.title));
+    top.append(actBtn('⧉ Nusxalash', "Shu tomonning hamma rekvizitlarini nusxalash", 'background:' + color.bg + ';color:' + color.fg, function () { copyText(r.lines.join('\n'), card); }));
+    const body = el('div', 'padding:10px 16px 12px 18px;font:15px/1.55 Inter,Segoe UI,sans-serif;color:#0f172a;user-select:text;cursor:text');
+    (r.lines.length ? r.lines : ['—']).forEach((t) => body.append(reqLine(t)));
+    card.append(top, body);
+    return card;
+  }
+  function showSides(d) {
+    if (!side || !side.rightBody || side.docId !== d.docId) return;
+    const body = side.rightBody;
+    body.textContent = '';
+    const teal = { main: '#0d9488', bg: '#ccfbf1', fg: '#0f766e' }, blue = { main: '#2563eb', bg: '#dbeafe', fg: '#1d4ed8' };
+    const rq = d.requisites;
+    if (rq && rq.length >= 2) {
+      body.append(el('div', 'color:#475569;font-size:12px', "Shartnomaning oxiridagi rekvizitlar — hujjatda qanday yozilgan bo'lsa shunday."));
+      body.append(reqCard(rq[0], teal, 1));
+      body.append(reqCard(rq[1], blue, 2));
+      body.append(el('div', 'text-align:center;color:#94a3b8;font-size:11px', 'Raqam bosilsa — nusxalanadi. Matnni belgilab ham nusxalash mumkin.'));
+    } else {
+      body.append(el('div', 'padding:8px 10px;border-radius:10px;background:#fef3c7;color:#92400e;font-size:12px',
+        "Shartnomada rekvizitlar bloki topilmadi — chapdagi PDF dan qarang." + (d.parties ? " Pastda — Didox'dagi hujjat ma'lumoti." : '')));
+      const ps = d.parties;
+      if (ps && ps.sender && ps.receiver) {
+        body.append(partyCard('Yuboruvchi', '↗', ps.sender, teal));
+        body.append(partyCard('Qabul qiluvchi', '↙', ps.receiver, blue));
+      }
+    }
   }
 
   function preview(it) {
@@ -507,7 +604,7 @@
     if (d.error) { say(d.error, 'err'); return; }
     if (d.opened) { say('№' + d.number + " belgilangan ko'rinishda alohida oynada ochildi."); return; }
     openPanels(d);
-    say('№' + (d.number || '—') + " chapda ochildi, o'ngda — yuboruvchi va qabul qiluvchi. Tanlash uchun paneldagi «Shu shartnomani tanlash» ni yoki ro'yxatdagi qatorni bosing.");
+    say('№' + (d.number || '—') + " chapda ochildi, o'ngda — shartnoma rekvizitlari. Tanlash uchun paneldagi «Shu shartnomani tanlash» ni yoki ro'yxatdagi qatorni bosing.");
   }
 
   chrome.webview.addEventListener('message', async (ev) => {
@@ -521,6 +618,7 @@
     }
     if (d.kind === 'crmStatus') { say(d.text, d.level); if (d.done) { busy = false; if (btn) { btn.disabled = false; btn.style.opacity = '1'; } } return; }
     if (d.kind === 'crmPdf') { showPdf(d); return; }
+    if (d.kind === 'crmSides') { if (sidesSeen.size > 30) sidesSeen.clear(); sidesSeen.set(d.docId, d); showSides(d); return; }
     if (d.kind === 'crmChoose') { const it = shownItems.find((x) => x.docId === d.docId); if (it) pick(it); return; }
     if (d.kind === 'crmList') {
       busy = false; if (btn) { btn.disabled = false; btn.style.opacity = '1'; }
@@ -534,7 +632,7 @@
       const errs = await fill(d.contract, d.pdf, d.pdfName);
       filledId = d.contract.docId || '';
       // To'ldirilgach: tekshirish uchun chapda shartnoma PDF i, o'ngda tomonlar
-      openPanels({ docId: d.contract.docId, number: d.contract.number, date: d.contract.date, status: d.contract.status, pdf: d.pdf, parties: d.parties, filled: true });
+      openPanels({ docId: d.contract.docId, number: d.contract.number, date: d.contract.date, status: d.contract.status, pdf: d.pdf, sides: d.sides, filled: true });
       const head = '№' + d.contract.number + ' (' + d.contract.date + ', ' + d.contract.status + ')' + (d.note ? ' — ' + d.note : '');
       if (errs.length) say('To\'ldirildi: ' + head + '. Qo\'lda tekshiring: ' + errs.join('; '), 'err');
       else say('To\'ldirildi: ' + head + '. Tekshirib, «tasdiqlayman» belgisini qo\'yib, «Яратиш» ni o\'zingiz bosing.', /tekshiring/.test(d.note || '') ? 'err' : 'ok');
