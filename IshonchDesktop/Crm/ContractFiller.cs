@@ -25,8 +25,8 @@ public static class ContractFiller
         using (var r = new StreamReader(s))
             await core.AddScriptToExecuteOnDocumentCreatedAsync(await r.ReadToEndAsync());
         // Бухгалтерия arizalari kuzatuvi: holat o'zgarsa Windows bildirishnomasi, tab nomida son, sahifa tepasida ro'yxat
-        // Didox paroli (hamma firmalar uchun bir xil) kerak bo'lsa — bir marta so'raladi, shifrlab saqlanadi
-        DidoxContracts.PasswordPrompt = note => DidoxPasswordForm.AskAsync(tab.FindForm(), note);
+        // Didox'ga firmaning ERI kaliti bilan kiriladi (E-IMZO). Kalit o'zi topilmasa — ro'yxatdan tanlash oynasi
+        DidoxContracts.KeyPicker = (firm, certs) => EImzoKeyForm.PickAsync(tab.FindForm(), firm, certs);
         var watcher = new CrmWatcher(tab);
         watcher.UnseenChanged += n =>
         {
@@ -77,7 +77,7 @@ public static class ContractFiller
     }
 
     sealed record Req(string Kind, string Inn, string Firm, string Account, string? DocId = null, int Id = 0, double X = 0, double Y = 0, bool Force = false, string? Key = null,
-        string? Text = null);
+        string? Text = null, bool Marks = false);
 
     /// <summary>Joriy so'rov qaysi oyna (hamkor STIRi + firma hisobi) uchun: javoblarga qo'shiladi, sahifa boshqa oynanikini tashlab yuboradi.</summary>
     static readonly AsyncLocal<string?> CurrentKey = new();
@@ -164,6 +164,13 @@ public static class ContractFiller
                     });
                     return;
                 }
+                catch (DidoxLoginCancelledException e)
+                {
+                    // Foydalanuvchi o'zi to'xtatdi: keyingi STIR uchun yana kalit/parol so'ralmaydi
+                    Log.Write($"CRM shartnoma: {firm.Tin} ga kirish bekor qilindi — {e.Message}");
+                    Status(core, e.Message + " «Didox'dan to'ldirish» ni qayta bosing.", "err", true);
+                    return;
+                }
                 catch (Exception e) { last = e; Log.Error("CRM shartnoma " + firm.Tin, e); }
             }
             Status(core, last?.Message ?? "Shartnoma topilmadi.", "err", true);
@@ -218,7 +225,24 @@ public static class ContractFiller
             pdf = pdf is null ? null : Convert.ToBase64String(pdf),
             pdfName = "Shartnoma " + string.Concat(c.Number.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch)) + ".pdf",
             note,
+            parties = Parties(c, firm.Name, firm.Tin, req.Account),
         });
+    }
+
+    /// <summary>
+    /// Oyna yonidagi panel uchun tomonlar: yuboruvchi va qabul qiluvchi. Didox'da yo'q hisob raqam/MFO shartnomadan
+    /// (faktura, OCR) topilgani bilan to'ldiriladi. Eski keshda tomonlar yo'q — unda «firma / hamkor» sifatida (known = false).
+    /// </summary>
+    public static object Parties(DidoxContract c, string firmName, string firmTin, string firmAccount)
+    {
+        static string Or(string a, string b) => a.Length > 0 ? a : b;
+        DidoxParty Fill(DidoxParty x) => x.Tin.Length > 0 && x.Tin == c.PartnerTin
+            ? x with { Ours = false, Name = Or(x.Name, c.PartnerName), Account = Or(x.Account, c.PartnerAccount), Mfo = Or(x.Mfo, c.PartnerMfo) }
+            : x with { Ours = true, Name = Or(x.Name, firmName), Tin = Or(x.Tin, firmTin), Account = Or(x.Account, Or(c.FirmAccount, firmAccount)), Mfo = Or(x.Mfo, c.FirmMfo) };
+        var known = c.Sender is not null && c.Receiver is not null;
+        var sender = Fill(c.Sender ?? new DidoxParty(firmName, firmTin));
+        var receiver = Fill(c.Receiver ?? new DidoxParty(c.PartnerName, c.PartnerTin));
+        return new { sender, receiver, known };
     }
 
 /// <summary>
@@ -229,7 +253,8 @@ public static class ContractFiller
         DidoxContract c;
         byte[]? pdf;
         string pdfNote;
-        token ??= await didox.TokenAsync(firm, t => Status(core, t));
+        // Token har safar shu firmaning sessiyasidan olinadi (ro'yxat ochilgandan beri eskirgan bo'lishi mumkin; saqlangani qayta so'rovsiz qaytadi)
+        token = await didox.TokenAsync(firm, t => Status(core, t));
         c = await didox.DetailsAsync(token, item, req.Inn);
         Status(core, $"№{c.Number} topildi, PDF yuklanmoqda…");
         // Imzolanmagan shartnoma hali o'zgarishi mumkin — PDF har safar yangidan olinadi
@@ -286,7 +311,16 @@ public static class ContractFiller
             if (c.PartnerAccount.Length == 0 && f.PartnerAccount is { } acc) { c = c with { PartnerAccount = acc }; got.Add("hisob raqam"); }
             if (c.PartnerMfo.Length == 0 && f.PartnerMfo is { } mfo) { c = c with { PartnerMfo = mfo }; got.Add("MFO"); }
             Log.Write($"CRM shartnoma PDF OCR: {text.Length} belgi, topildi: {string.Join(", ", got)}");
-            return (c, got.Count > 0 ? "PDF dan (OCR) olindi: " + string.Join(", ", got) + " — tekshiring" : "", text);
+            var note = got.Count > 0 ? "PDF dan (OCR) olindi: " + string.Join(", ", got) + " — tekshiring" : "";
+            // Kirill OCR tili yo'q kompyuterda rus/o'zbek (kirill) shartnoma matni o'qilmaydi — sababi aytiladi
+            if (!PdfOcr.HasCyrillic)
+            {
+                Log.Write("PDF OCR: Windows'da rus tili OCR to'plami o'rnatilmagan — kirill matn o'qilmaydi");
+                note = string.Join("; ", new[] { note, "Windows'da rus tili OCR to'plami yo'q — kirill shartnoma matni o'qilmadi (Sozlamalar → Vaqt va til → Til → Rus tili → «Matnni optik aniqlash» ni o'rnating)" }.Where(x => x.Length > 0));
+            }
+            else if (PdfOcr.Quality(text) < 40)
+                note = string.Join("; ", new[] { note, "PDF matni deyarli o'qilmadi (skaner sifati past bo'lishi mumkin) — maydonlarni qo'lda tekshiring" }.Where(x => x.Length > 0));
+            return (c, note, text);
         }
         catch (Exception e)
         {
@@ -363,27 +397,41 @@ public static class ContractFiller
         CurrentKey.Value = req.Key;
         try
         {
-            if (req.DocId is null || !Choices.TryGetValue(req.DocId, out var p))
-            {
-                Post(core, new { kind = "crmPdf", docId = req.DocId, error = "Ro'yxat eskirgan: «Didox'dan to'ldirish» ni qayta bosing." });
-                return;
-            }
-            var docId = req.DocId;
+            var docId = req.DocId ?? "";
+            Choices.TryGetValue(docId, out var p);
             DidoxContract c;
             string pdfNote;
             byte[]? pdf;
             if (CachedSigned(docId) is { } cached) (c, pdfNote, pdf) = cached;
-            else (c, pdfNote, pdf) = await ProcessAsync(core, new DidoxContracts(), p.Firm, p.Token, p.Item, req with { Force = false });
+            else if (p is not null) (c, pdfNote, pdf) = await ProcessAsync(core, new DidoxContracts(), p.Firm, p.Token, p.Item, req with { Force = false });
+            // Ro'yxatsiz to'ldirilgan (bitta shartnoma yoki Didox ID bo'yicha) — hozirgina o'qilgani keshda turibdi
+            else if (docId.Length > 0 && CrmCache.GetDoc(docId) is { } any) (c, pdfNote, pdf) = any;
+            else
+            {
+                Post(core, new { kind = "crmPdf", docId = req.DocId, error = "Ro'yxat eskirgan: «Didox'dan to'ldirish» ni qayta bosing." });
+                return;
+            }
             if (pdf is null)
             {
                 Post(core, new { kind = "crmPdf", docId, error = "Didox shartnoma PDF ini bermadi." });
                 return;
             }
+            var d = p is null ? (number: c.Number, date: c.Date, status: c.Status, type: "") : DidoxContracts.Describe(p.Item);
+            if (!req.Marks)
+            {
+                // Sahifaning o'zida: chapda PDF asl ko'rinishida, o'ngda yuboruvchi va qabul qiluvchi
+                Post(core, new
+                {
+                    kind = "crmPdf", docId, d.number, d.date, d.status,
+                    pdf = Convert.ToBase64String(pdf),
+                    parties = Parties(c, p?.Firm.Name ?? req.Firm, p?.Firm.Tin ?? "", req.Account),
+                });
+                return;
+            }
             Status(core, "Shartnoma sahifalari tayyorlanmoqda (OCR)…");
             var pages = await LayoutAsync(docId, pdf, IsSigned(c));
             var found = Targets(c).Select(t => (t, ContractHighlights.Find(pages, t))).ToList();
-            var d = DidoxContracts.Describe(p.Item);
-            var title = $"Shartnoma №{d.number} · {d.date} · {d.status} · {d.type}";
+            var title = string.Join(" · ", new[] { $"Shartnoma №{d.number}", d.date, d.status, d.type }.Where(x => x.Length > 0));
             var purposeNote = c.PurposeOrigin == "faktura" || c.PurposeSource.Length == 0
                 ? "Maqsad shartnoma matnidan emas, oxirgi fakturadagi tovarlardan olingan — PDF da sariq belgi yo'q."
                 : found[0].Item2.Count > 0

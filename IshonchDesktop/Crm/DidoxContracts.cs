@@ -17,18 +17,36 @@ public sealed record DidoxContract(
     string FirmAccount, decimal Sum, string Purpose, string Note = "", bool SumIsDefault = false, string FirmMfo = "",
     string ContractText = "", string InvoiceGoods = "",
     // Maqsad qayerdan: «shartnoma» (PurposeSource — shartnomadagi so'zma-so'z parcha) yoki «faktura»
-    string PurposeSource = "", string PurposeOrigin = "");
+    string PurposeSource = "", string PurposeOrigin = "",
+    // Hujjat tomonlari: yuboruvchi (hujjatni tuzgan) va qabul qiluvchi — CRM oynasi yonidagi panel uchun
+    DidoxParty? Sender = null, DidoxParty? Receiver = null);
+
+/// <summary>Hujjat tomoni rekvizitlari (Didox ma'lumotidan). Ours — bizning firma (hamkor emas).</summary>
+public sealed record DidoxParty(string Name, string Tin, string Address = "", string Account = "", string Mfo = "",
+    string Director = "", string Phone = "", bool Ours = false);
+
+/// <summary>Foydalanuvchi kirishni o'zi to'xtatdi (kalit tanlamadi yoki E-IMZO parol oynasini yopdi) — boshqa firma sinalmaydi.</summary>
+public sealed class DidoxLoginCancelledException : InvalidOperationException
+{
+    public DidoxLoginCancelledException(string message, Exception? inner = null) : base(message, inner) { }
+}
 
 /// <summary>
-/// Didox'dan shartnomalarni FAQAT O'QIYDI (doctype 007). Kirish Solishtiruv saqlagan sessiya tokenlari bilan
-/// (shu Windows foydalanuvchisi, DPAPI), ular eskirgan bo'lsa — Solishtiruv'dagi umumiy Didox paroli bilan.
-/// Token va parol hech qayerga yozilmaydi va jurnalga chiqmaydi.
+/// Didox'dan shartnomalarni FAQAT O'QIYDI (doctype 007 va erkin shakl 000) — Didox'da hech narsa o'zgartirilmaydi.
+/// Kirish: har bir firmaning o'z sessiyasi (shu Windows foydalanuvchisi uchun DPAPI bilan saqlanadi); sessiya tugagan bo'lsa —
+/// firmaning ERI kaliti bilan (E-IMZO, parol faqat E-IMZO oynasida kiritiladi). Parol bilan kirish YO'Q.
+/// Token jurnalga chiqmaydi.
 /// </summary>
 public sealed class DidoxContracts
 {
     const string Api = "https://api2.didox.uz";
+
+    static DidoxContracts()
+    {
+        // Oldingi versiyalar saqlagan Didox paroli endi ishlatilmaydi — fayli o'chiriladi
+        try { File.Delete(Path.Combine(Paths.AppData, "didox-parol.dat")); } catch { /* fayl yo'q yoki band */ }
+    }
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
-    static readonly Dictionary<string, string> Session = new(); // tin -> token (faqat xotirada)
 
     // Didox holatlari (Solishtiruv bilan bir xil guruhlar)
     static readonly HashSet<int> Signed = new() { 3, 33, 180, 1170 };
@@ -210,28 +228,45 @@ public sealed class DidoxContracts
         catch { return new(); }
     }
 
-    static string SolishtiruvPassword(string dd)
-    {
-        try { return Str(JsonNode.Parse(Unprotect(File.ReadAllText(Path.Combine(dd, "didox_parol.dat"))))?["parol"]); }
-        catch { return ""; }
-    }
-
     async Task<bool> ValidAsync(string token)
     {
-        using var r = await SendAsync(token, "/v2/documents?page=1&limit=1&owner=0");
-        return r.StatusCode is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) && r.IsSuccessStatusCode;
+        try
+        {
+            using var r = await SendAsync(token, "/v2/documents?page=1&limit=1&owner=0");
+            return r.StatusCode is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) && r.IsSuccessStatusCode;
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { return false; }
     }
 
-    // ---- Ishonch'ning o'z Didox paroli va sessiyalari (Solishtiruv o'rnatilmagan kompyuterlar uchun) ----------
-    // Parol hamma firmalar uchun bir xil: bir marta so'raladi va shu Windows foydalanuvchisi uchun DPAPI bilan saqlanadi.
-    // Sessiya tokenlari ham saqlanadi — har safar parol bilan kirilmaydi (Didox ko'p kirishni bloklaydi).
+    // ---- sessiyalar: har bir firma (STIR) uchun ALOHIDA ---------------------------------------------------
+    // Didox'ga faqat ERI kalit (E-IMZO) bilan kiriladi — parol bilan kirish yo'q. Har bir firmaning sessiyasi o'z STIRi
+    // ostida saqlanadi (shu Windows foydalanuvchisi uchun DPAPI bilan shifrlangan) va boshqa firmaga kirilganda o'chmaydi:
+    // firmadan firmaga o'tilganda qayta kirilmaydi, sessiya Didox'da tugaganidagina (≈6 soat) kalit bilan yangilanadi.
 
     static readonly byte[] Entropy = Encoding.UTF8.GetBytes("Ishonch.Didox.v1");
-    public static string PasswordFile { get; set; } = Path.Combine(Paths.AppData, "didox-parol.dat");
     public static string TokensFile { get; set; } = Path.Combine(Paths.AppData, "didox-sessiya.dat");
 
-    /// <summary>Parolni so'rash oynasi (UI dan beriladi). Argument — izoh (masalan «parol noto'g'ri»); null — bekor qilindi.</summary>
-    public static Func<string, Task<string?>>? PasswordPrompt { get; set; }
+    /// <summary>Saqlangan sessiya: token, qachon olingani va qaysi kalit (sertifikat raqami) bilan.</summary>
+    public sealed record SavedSession(string Token, DateTime? At = null, string? Key = null);
+
+    /// <summary>Xotiradagi sessiya: token va oxirgi marta Didox'da tekshirilgan vaqt.</summary>
+    sealed record Live(string Token, DateTime Checked);
+    static readonly Dictionary<string, Live> Session = new(); // tin -> sessiya (har firma alohida)
+
+    /// <summary>Yaqinda tekshirilgan sessiya qayta tekshirilmaydi (har bosishda ortiqcha so'rov ketmasin).</summary>
+    static readonly TimeSpan Recheck = TimeSpan.FromMinutes(10);
+
+    /// <summary>Kalit paroli kiritilmay yopilgan firmalar: keyingi urinishda kalit o'zi tanlanmaydi — ro'yxat chiqadi.</summary>
+    static readonly HashSet<string> AskNext = new();
+
+    /// <summary>Bir vaqtda faqat bitta kirish: ikki so'rov ketma-ket ikki E-IMZO oynasini ochmasin.</summary>
+    static readonly SemaphoreSlim LoginGate = new(1, 1);
+
+    /// <summary>
+    /// Firma kaliti topilmaganda (yoki bir nechta bo'lganda) kalitni tanlash oynasi — UI dan beriladi.
+    /// Argumentlar: firma, kalitlar ro'yxati (shu firmanikilari birinchi). null — bekor qilindi.
+    /// </summary>
+    public static Func<Firm, IReadOnlyList<EImzoCert>, Task<EImzoCert?>>? KeyPicker { get; set; }
 
     static string? ReadProtected(string path)
     {
@@ -247,101 +282,274 @@ public sealed class DidoxContracts
         File.Move(tmp, path, overwrite: true);
     }
 
-    /// <summary>Shu ishga tushishda Didox qabul qilgan parol (faqat xotirada) — firma xatosini parol xatosidan ajratish uchun.</summary>
-    static string? VerifiedPassword;
-
-    public static string OwnPassword() => ReadProtected(PasswordFile) ?? "";
-    public static void SaveOwnPassword(string pwd) => WriteProtected(PasswordFile, pwd);
-    public static void ForgetOwnPassword() { try { File.Delete(PasswordFile); } catch { } }
-
-    static Dictionary<string, string> OwnTokens()
+    /// <summary>Saqlangan sessiyalar (STIR → sessiya). Eski ko'rinish (STIR → token) ham o'qiladi.</summary>
+    public static Dictionary<string, SavedSession> SavedSessions()
     {
-        try { return JsonSerializer.Deserialize<Dictionary<string, string>>(ReadProtected(TokensFile) ?? "{}") ?? new(); }
-        catch { return new(); }
+        var res = new Dictionary<string, SavedSession>();
+        try
+        {
+            if (JsonNode.Parse(ReadProtected(TokensFile) ?? "{}") is not JsonObject root) return res;
+            foreach (var (tin, v) in root)
+            {
+                if (v is JsonObject o)
+                    res[tin] = new SavedSession(Str(o["token"]),
+                        DateTime.TryParse(Str(o["at"]), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at : null,
+                        Str(o["key"]) is { Length: > 0 } k ? k : null);
+                else if (v is not null) res[tin] = new SavedSession(Str(v));
+            }
+        }
+        catch { /* buzilgan fayl — sessiyalar yo'q deb olinadi */ }
+        return res;
     }
 
-    static void SaveOwnToken(string tin, string token)
+    static void WriteSessions(Dictionary<string, SavedSession> all)
     {
-        try { var t = OwnTokens(); t[tin] = token; WriteProtected(TokensFile, JsonSerializer.Serialize(t)); }
+        var root = new JsonObject();
+        foreach (var (tin, s) in all)
+            root[tin] = new JsonObject { ["token"] = s.Token, ["at"] = s.At?.ToString("o", CultureInfo.InvariantCulture), ["key"] = s.Key };
+        WriteProtected(TokensFile, root.ToJsonString());
+    }
+
+    /// <summary>Bitta firma sessiyasini saqlaydi — boshqa firmalarniki o'zgarmaydi.</summary>
+    public static void SaveSession(string tin, string token, string? keySerial)
+    {
+        try
+        {
+            var all = SavedSessions();
+            all[tin] = new SavedSession(token, DateTime.UtcNow, keySerial ?? (all.TryGetValue(tin, out var old) ? old.Key : null));
+            WriteSessions(all);
+        }
         catch (Exception e) { Log.Error("Didox sessiyasini saqlash", e); }
     }
 
-    /// <summary>Firma uchun yaroqli token: xotiradagi, Ishonch saqlagan sessiya, Solishtiruv sessiyasi, keyin parol bilan kirish.</summary>
-    public async Task<string> TokenAsync(Firm firm, Action<string> status)
+    /// <summary>Shu firma uchun eslab qolingan kalit unutiladi (u bilan kirib bo'lmaganda) — keyingi safar qaytadan tanlanadi.</summary>
+    static void ForgetKey(string tin)
     {
-        if (Session.TryGetValue(firm.Tin, out var t) && await ValidAsync(t)) return t;
-        if (OwnTokens().TryGetValue(firm.Tin, out var own) && own.Length > 0 && await ValidAsync(own)) return Session[firm.Tin] = own;
-        var dirs = DataDirs();
-        foreach (var dd in dirs)
+        try
         {
-            var toks = SolishtiruvTokens(dd);
-            foreach (var slug in Firms().Where(f => f.Tin == firm.Tin && f.DataDir == dd).Select(f => f.Slug).Distinct())
-                if (toks.TryGetValue(slug, out var tok) && tok.Length > 0 && await ValidAsync(tok))
-                    return Session[firm.Tin] = tok;
+            var all = SavedSessions();
+            if (!all.TryGetValue(tin, out var s) || s.Key is null) return;
+            all[tin] = s with { Key = null };
+            WriteSessions(all);
         }
-        // Parol: Ishonch'da saqlangani, bo'lmasa Solishtiruv'dagisi, bo'lmasa foydalanuvchidan bir marta so'raladi
-        var pwd = OwnPassword();
-        var fromUser = false;
-        if (pwd.Length == 0) pwd = dirs.Select(SolishtiruvPassword).FirstOrDefault(p => p.Length > 0) ?? "";
-        var asked0 = false;
-        for (var attempt = 0; attempt < 3; attempt++)
-        {
-            if (pwd.Length == 0)
-            {
-                var asked = PasswordPrompt is null ? null
-                    : await PasswordPrompt(asked0 ? $"{firm.Name}: Didox parolni qabul qilmadi — qayta kiriting." : "");
-                if (string.IsNullOrEmpty(asked)) throw new InvalidOperationException("Didox paroli kiritilmadi.");
-                pwd = asked;
-                fromUser = true;
-            }
-            status("Didox'ga kirilmoqda…");
-            var (token, code) = await LoginAsync(firm.Tin, pwd);
-            if (token is not null)
-            {
-                if (fromUser) SaveOwnPassword(pwd); // to'g'ri chiqqan parol saqlanadi (keyingi safar so'ralmaydi)
-                VerifiedPassword = pwd;
-                SaveOwnToken(firm.Tin, token);
-                return Session[firm.Tin] = token;
-            }
-            if (code == 423) throw new InvalidOperationException("Didox parol bilan kirishni vaqtincha bloklagan (423). Keyinroq urinib ko'ring.");
-            if (code == 404) throw new InvalidOperationException($"{firm.Name} ({firm.Tin}) Didox'da topilmadi (HTTP 404) — firma STIRini tekshiring.");
-            if (code is >= 400 and < 500 and not 429)
-            {
-                // Shu parol shu ishga tushishda boshqa firmada ishlagan: muammo parolda emas, firmada — parol so'ralmaydi
-                if (VerifiedPassword == pwd)
-                    throw new InvalidOperationException($"{firm.Name} ({firm.Tin}) Didox'iga kirib bo'lmadi (HTTP {code}); parol boshqa firmalarda ishlayapti — firma STIRini yoki Didox'dagi hisobini tekshiring.");
-                // Parol noto'g'ri bo'lishi mumkin: qayta so'raladi. Saqlangan parol O'CHIRILMAYDI — yangisi to'g'ri chiqsa ustidan yoziladi
-                pwd = "";
-                asked0 = true;
-                continue;
-            }
-            throw new InvalidOperationException($"Didox'ga kirib bo'lmadi (HTTP {code}).");
-        }
-        throw new InvalidOperationException("Didox'ga kirib bo'lmadi: parol noto'g'ri.");
+        catch (Exception e) { Log.Error("Didox kalit tanlovini o'chirish", e); }
     }
 
-    static async Task<(string? token, int code)> LoginAsync(string tin, string pwd)
+    /// <summary>Hamma firmalar sessiyasi va tanlangan kalitlar unutiladi (menyudan): keyingi safar kalit qaytadan tanlanadi.</summary>
+    public static void ForgetSessions()
     {
-        using var req = new HttpRequestMessage(HttpMethod.Post, $"{Api}/v1/auth/{tin}/password/uz")
+        Session.Clear();
+        try { File.Delete(TokensFile); } catch { /* fayl yo'q */ }
+    }
+
+    /// <summary>Token ishlamay qolganda (401): xotiradan olib tashlanadi — keyingi so'rovda qayta kiriladi.</summary>
+    static void Drop(string token)
+    {
+        foreach (var tin in Session.Where(kv => kv.Value.Token == token).Select(kv => kv.Key).ToList()) Session.Remove(tin);
+    }
+
+    /// <summary>Shu firmaning hali ishlayotgan sessiyasi (xotiradagi yoki saqlangan); yo'q bo'lsa null.</summary>
+    async Task<string?> CachedAsync(string tin)
+    {
+        if (Session.TryGetValue(tin, out var live))
         {
-            Content = new StringContent(JsonSerializer.Serialize(new { password = pwd }), Encoding.UTF8, "application/json"),
+            if (DateTime.UtcNow - live.Checked < Recheck) return live.Token;
+            if (await ValidAsync(live.Token)) { Session[tin] = live with { Checked = DateTime.UtcNow }; return live.Token; }
+            Session.Remove(tin);
+        }
+        if (SavedSessions().TryGetValue(tin, out var saved) && saved.Token.Length > 0 && await ValidAsync(saved.Token))
+        {
+            Session[tin] = new Live(saved.Token, DateTime.UtcNow);
+            return saved.Token;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Firma uchun yaroqli token: shu firmaning saqlangan sessiyasi (xotiradagi, Ishonch saqlagani, Solishtiruv'niki);
+    /// hech biri ishlamasa — ERI kalit bilan kirish (E-IMZO parol oynasi chiqadi).
+    /// </summary>
+    public async Task<string> TokenAsync(Firm firm, Action<string> status)
+    {
+        if (await CachedAsync(firm.Tin) is { } ready) return ready;
+        await LoginGate.WaitAsync();
+        try
+        {
+            // Navbat kutilayotganda boshqa so'rov shu firmaga kirib bo'lgan bo'lishi mumkin
+            if (await CachedAsync(firm.Tin) is { } again) return again;
+            foreach (var dd in DataDirs())
+            {
+                var toks = SolishtiruvTokens(dd);
+                foreach (var slug in Firms().Where(f => f.Tin == firm.Tin && f.DataDir == dd).Select(f => f.Slug).Distinct())
+                    if (toks.TryGetValue(slug, out var tok) && tok.Length > 0 && await ValidAsync(tok))
+                    {
+                        Session[firm.Tin] = new Live(tok, DateTime.UtcNow);
+                        return tok;
+                    }
+            }
+            var (token, serial) = await EImzoLoginAsync(firm, status);
+            SaveSession(firm.Tin, token, serial);
+            Session[firm.Tin] = new Live(token, DateTime.UtcNow);
+            return token;
+        }
+        finally { LoginGate.Release(); }
+    }
+
+    // ---- ERI kalit (E-IMZO) bilan kirish ---------------------------------------------------------------
+
+    /// <summary>
+    /// Firma uchun kalitni o'zi tanlaydi: avval shu firma uchun oldin tanlangan kalit (hali amalda bo'lsa), keyin
+    /// STIRi firma STIRiga teng yagona kalit. Topilmasa yoki bir nechta bo'lsa — null (foydalanuvchi ro'yxatdan tanlaydi).
+    /// Muddati o'tgan kalitlar hisobga olinmaydi.
+    /// </summary>
+    public static EImzoCert? ChooseKey(string firmTin, IEnumerable<EImzoCert> certs, DateTime now, string? rememberedSerial = null)
+    {
+        var live = certs.Where(c => !c.IsExpired(now)).ToList();
+        if (rememberedSerial is { Length: > 0 } && live.FirstOrDefault(c => c.Serial == rememberedSerial) is { } remembered) return remembered;
+        var own = live.Where(c => c.OrgTin == firmTin).ToList();
+        return own.Count == 1 ? own[0] : null;
+    }
+
+    /// <summary>Tanlash oynasi uchun tartib: shu firmaning kalitlari, keyin amaldagilari (nom bo'yicha), oxirida muddati o'tganlari.</summary>
+    public static List<EImzoCert> OrderForPicker(string firmTin, IEnumerable<EImzoCert> certs, DateTime now) =>
+        certs.OrderByDescending(c => c.OrgTin == firmTin && !c.IsExpired(now))
+            .ThenBy(c => c.IsExpired(now))
+            .ThenBy(c => c.Title, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    async Task<(string token, string serial)> EImzoLoginAsync(Firm firm, Action<string> status)
+    {
+        status("E-IMZO kalitlari o'qilmoqda…");
+        List<EImzoCert> certs;
+        try { certs = await EImzoClient.ListAsync(); }
+        catch (EImzoException e) { throw new InvalidOperationException(e.Message, e); }
+        if (certs.Count == 0)
+            throw new InvalidOperationException("E-IMZO'da birorta ham ERI kalit topilmadi — firma kaliti (.pfx) C:\\DSKEYS papkasida yoki ulangan fleshkada bo'lishi kerak.");
+        var remembered = SavedSessions().TryGetValue(firm.Tin, out var saved) ? saved.Key : null;
+        // O'tgan safar o'zi tanlangan kalitning parol oynasi yopilgan bo'lsa — bu safar ro'yxat ko'rsatiladi (boshqa kalit tanlash uchun)
+        var cert = AskNext.Remove(firm.Tin) && certs.Count > 1 ? null : ChooseKey(firm.Tin, certs, DateTime.Now, remembered);
+        var auto = cert is not null;
+        if (cert is null)
+        {
+            // Firma STIRi yozilgan kalit yo'q (yoki bir nechta): foydalanuvchi ro'yxatdan tanlaydi, tanlovi shu firma uchun eslab qolinadi
+            status($"{firm.Name} ({firm.Tin}) uchun ERI kalitni tanlang…");
+            Log.Write($"Didox ERI: {firm.Tin} uchun kalit o'zi tanlanmadi ({certs.Count(c => c.OrgTin == firm.Tin && !c.IsExpired(DateTime.Now))} ta mos, jami {certs.Count}) — ro'yxat ko'rsatildi");
+            cert = KeyPicker is null ? null : await KeyPicker(firm, OrderForPicker(firm.Tin, certs, DateTime.Now));
+            if (cert is null) throw new DidoxLoginCancelledException("ERI kalit tanlanmadi.");
+        }
+        // Firmaning o'z kaliti — firma STIRi bilan kiriladi; boshqa kalit (rahbar/buxgalterning shaxsiy kaliti) — avval
+        // egasi sifatida, keyin shu firma kabinetiga o'tiladi (Didox'da unga ruxsat berilgan bo'lishi kerak)
+        var own = cert.OrgTin == firm.Tin;
+        var loginId = own ? firm.Tin : cert.PersonId.Length > 0 ? cert.PersonId : cert.OrgTin;
+        if (loginId.Length == 0) throw new InvalidOperationException($"«{cert.Title}» kalitida STIR ham, JShShIR ham yo'q — boshqa kalitni tanlang.");
+        status($"E-IMZO oynasida «{cert.Title}» kaliti parolini kiriting…");
+        EImzoSignature sig;
+        try { sig = await EImzoClient.SignAsync(cert, loginId); }
+        catch (EImzoException e) when (e.Cancelled)
+        {
+            if (auto) AskNext.Add(firm.Tin);
+            throw new DidoxLoginCancelledException("ERI kalit paroli kiritilmadi (E-IMZO oynasi yopildi).", e);
+        }
+        catch (EImzoException e) { throw new InvalidOperationException(e.Message, e); }
+        status("Didox'ga ERI kalit bilan kirilmoqda…");
+        var signature = await TimestampAsync(sig);
+        var (code, body) = await PostAsync($"/v1/auth/{loginId}/token/uz", new { signature });
+        if (code is < 200 or >= 300)
+        {
+            Log.Write($"Didox ERI kirish: {loginId.Length} xonali ID, HTTP {code}: {Short(body)}");
+            ForgetKey(firm.Tin); // shu kalit bilan kirib bo'lmadi — keyingi safar eslab qolingani ishlatilmaydi
+            throw new InvalidOperationException(LoginError(code, body, own ? $"{firm.Name} ({firm.Tin})" : $"«{cert.Title}» kaliti egasi"));
+        }
+        var token = TokenOf(body) ?? throw new InvalidOperationException("Didox javobida token yo'q.");
+        if (!own)
+        {
+            (code, body) = await PostAsync($"/v1/auth/company/{firm.Tin}/login/uz", new { signature }, token);
+            if (code is < 200 or >= 300)
+            {
+                Log.Write($"Didox ERI: {firm.Tin} kabinetiga o'tish HTTP {code}: {Short(body)}");
+                ForgetKey(firm.Tin);
+                throw new InvalidOperationException($"«{cert.Title}» kaliti bilan {firm.Name} ({firm.Tin}) Didox kabinetiga kirib bo'lmadi (HTTP {code}) — " +
+                    "bu kalit egasiga shu firmada ruxsat berilmagan. Firmaning o'z kalitini tanlang.");
+            }
+            token = TokenOf(body) ?? token; // Didox shu sessiyani firma kabinetiga o'tkazadi (token o'zgarmasligi mumkin)
+        }
+        Log.Write($"Didox ERI: {firm.Tin} ga kirildi ({(own ? "firma kaliti" : "boshqa kalit orqali")}, kalit …{cert.Serial[^Math.Min(4, cert.Serial.Length)..]})");
+        return (token, cert.Serial);
+    }
+
+    /// <summary>
+    /// Imzoga vaqt tamg'asi (timestamp) qo'shadi — Didox kirishda shuni talab qiladi. Odatda Didox tamg'ani imzoga
+    /// o'zi biriktirib qaytaradi; biriktirmagan bo'lsa E-IMZO biriktiradi.
+    /// </summary>
+    static async Task<string> TimestampAsync(EImzoSignature sig)
+    {
+        var (code, body) = await PostAsync("/v1/dsvs/timestamp", new { pkcs7 = sig.Pkcs7, signatureHex = sig.SignatureHex });
+        JsonNode? j = null;
+        try { j = JsonNode.Parse(body); } catch { /* JSON emas */ }
+        var stamp = Str(j?["timeStampTokenB64"]);
+        if (code is < 200 or >= 300 || j?["success"]?.GetValue<bool>() != true || stamp.Length == 0)
+        {
+            Log.Write($"Didox vaqt tamg'asi: HTTP {code}: {Short(body)}");
+            throw new InvalidOperationException($"Didox imzoga vaqt tamg'asi qo'ymadi (HTTP {code}{(Str(j?["reason"]) is { Length: > 0 } r ? ": " + r : "")}).");
+        }
+        if (j?["isAttachedPkcs7"]?.GetValue<bool>() == true) return stamp;
+        try { return await EImzoClient.AttachTimestampAsync(sig, stamp); }
+        catch (EImzoException e) { throw new InvalidOperationException(e.Message, e); }
+    }
+
+    static async Task<(int code, string body)> PostAsync(string path, object body, string? userKey = null)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, Api + path)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"),
         };
+        if (userKey is not null) req.Headers.Add("user-key", userKey);
+        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        req.Headers.AcceptLanguage.ParseAdd("uz");
         req.Headers.UserAgent.ParseAdd("Mozilla/5.0");
         using var resp = await Http.SendAsync(req);
-        if (!resp.IsSuccessStatusCode) return (null, (int)resp.StatusCode);
-        var j = JsonNode.Parse(await resp.Content.ReadAsStringAsync());
-        var token = Str(j?["token"]) is { Length: > 0 } a ? a : Str(j?["data"]?["token"]) is { Length: > 0 } b ? b : Str(j?["user"]?["token"]);
-        if (token.Length == 0) throw new InvalidOperationException("Didox javobida token yo'q.");
-        return (token, 200);
+        return ((int)resp.StatusCode, await resp.Content.ReadAsStringAsync());
+    }
+
+    static string? TokenOf(string body)
+    {
+        try
+        {
+            var j = JsonNode.Parse(body);
+            var token = Str(j?["token"]) is { Length: > 0 } a ? a : Str(j?["data"]?["token"]) is { Length: > 0 } b ? b : Str(j?["user"]?["token"]);
+            return token.Length > 0 ? token : null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Jurnal uchun: javobning boshi (token bo'lishi mumkin bo'lgan uzun satrlarsiz).</summary>
+    static string Short(string body)
+    {
+        var s = Regex.Replace(body ?? "", @"[A-Za-z0-9+/=_\-]{40,}", "…");
+        s = Regex.Replace(s, @"\s+", " ").Trim();
+        return s.Length > 200 ? s[..200] + "…" : s;
+    }
+
+    /// <summary>Didox kirish xatosini tushunarli matnga aylantiradi.</summary>
+    public static string LoginError(int code, string body, string who)
+    {
+        var text = Short(body);
+        if (text.Contains("not registered", StringComparison.OrdinalIgnoreCase))
+            return $"{who} Didox'da ro'yxatdan o'tmagan — Didox'da shu kalit bilan bir marta ro'yxatdan o'tish kerak.";
+        if (code == 423) return "Didox kirishni vaqtincha bloklagan (423) — keyinroq urinib ko'ring.";
+        if (code == 429) return "Didox'ga so'rovlar juda ko'p (429) — bir daqiqadan keyin urinib ko'ring.";
+        if (code >= 500) return $"Didox serveri javob bermayapti (HTTP {code}) — keyinroq urinib ko'ring.";
+        return $"{who} Didox'iga ERI kalit bilan kirib bo'lmadi (HTTP {code}{(text.Length > 0 ? ": " + text : "")}).";
     }
 
     // ---- so'rovlar ----------------------------------------------------------------------------
 
-    static Task<HttpResponseMessage> SendAsync(string token, string path)
+    static Task<HttpResponseMessage> SendAsync(string token, string path, string accept = "application/json")
     {
         var req = new HttpRequestMessage(HttpMethod.Get, Api + path);
         req.Headers.Add("user-key", token);
-        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
+        if (accept != "application/json") req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*", 0.8));
         req.Headers.AcceptLanguage.ParseAdd("uz");
         req.Headers.UserAgent.ParseAdd("Mozilla/5.0");
         return Http.SendAsync(req);
@@ -353,7 +561,10 @@ public sealed class DidoxContracts
         {
             using var r = await SendAsync(token, path);
             if (r.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                throw new InvalidOperationException("Didox sessiyasi eskirgan.");
+            {
+                Drop(token); // keyingi bosishda shu firmaga qayta kiriladi
+                throw new InvalidOperationException("Didox sessiyasi eskirgan — tugmani qayta bosing.");
+            }
             if (((int)r.StatusCode == 429 || (int)r.StatusCode >= 500) && a < 3) { await Task.Delay(1500 * (a + 1)); continue; }
             if (!r.IsSuccessStatusCode) throw new InvalidOperationException($"Didox xatosi (HTTP {(int)r.StatusCode}).");
             return JsonNode.Parse(await r.Content.ReadAsStringAsync());
@@ -475,8 +686,14 @@ public sealed class DidoxContracts
             Str(partner?["account"]) is { Length: > 0 } a ? a : inv.Account,
             Str(partner?["bankid"]) is { Length: > 0 } b ? b : inv.Mfo,
             Str(firm?["account"]), sum, purpose, Join(sumNote, inv.Note), sumNote.Length > 0, Str(firm?["bankid"]) is { Length: > 0 } fm ? fm : inv.FirmMfo,
-            ContractText(js), inv.Goods);
+            ContractText(js), inv.Goods,
+            Sender: Party(js["owner"]), Receiver: Party((js["clients"] as JsonArray)?.FirstOrDefault()));
     }
+
+    /// <summary>Didox hujjatidagi tomon (owner/clients yoki seller/buyer) rekvizitlari.</summary>
+    static DidoxParty? Party(JsonNode? s, string? tin = null) => s is null ? null : new DidoxParty(
+        Str(s["name"]).Trim(), tin ?? Str(s["tin"]), Str(s["address"]).Trim(), Str(s["account"]), Str(s["bankid"]),
+        Str(s["fio"]).Trim(), Str(s["mobile"]) is { Length: > 0 } m ? m : Str(s["workphone"]));
 
     static string Join(params string[] notes) => string.Join("; ", notes.Where(n => n.Length > 0));
 
@@ -497,7 +714,8 @@ public sealed class DidoxContracts
         return new DidoxContract(Str(item["doc_id"]), number.Trim(), date.Length >= 10 ? date[..10] : date, "",
             StatusName(Int(item["doc_status"])) + ", erkin shakl", name.Trim(), partnerTin, inv.Account, inv.Mfo, "", sum,
             inv.Purpose.Length > 0 ? inv.Purpose : Str(d?["documentname"]).Trim(), Join(sumNote, inv.Note), sumNote.Length > 0, inv.FirmMfo,
-            "", inv.Goods);
+            "", inv.Goods,
+            Sender: Party(js["seller"], Str(js["sellertin"])), Receiver: Party(js["buyer"], Str(js["buyertin"])));
     }
 
     public sealed record InvoiceInfo(string Account, string Mfo, string Purpose, string Note, string FirmAccount = "", string FirmMfo = "", string Goods = "");
@@ -564,12 +782,73 @@ public sealed class DidoxContracts
         return list;
     }
 
+    /// <summary>
+    /// Hujjatning Didox'dagi PDF i — AYNAN o'zi, bayti-baytiga (hech narsa o'zgartirilmaydi, Didox'ga hech narsa yozilmaydi:
+    /// faqat o'qish so'rovlari). Skanerlangan (rasm) hujjat ham shunday olinadi — matni keyin OCR bilan o'qiladi.
+    /// Bir manzil bermasa keyingisi sinaladi; nima uchun olinmagani jurnalga yoziladi.
+    /// </summary>
     public async Task<byte[]?> PdfAsync(string token, string docId)
     {
-        using var r = await SendAsync(token, $"/v1/documents/{docId}/pdf/uz");
-        if (!r.IsSuccessStatusCode) return null;
-        var bytes = await r.Content.ReadAsByteArrayAsync();
-        return bytes.Length > 4 && bytes[0] == '%' && bytes[1] == 'P' ? bytes : null;
+        var id = Uri.EscapeDataString(docId);
+        foreach (var (kind, path) in new[] { ("pdf", $"/v1/documents/{id}/pdf/uz"), ("view", $"/v1/documents/view/{id}/pdf/uz"), ("file", $"/v1/documents/{id}/file/true/uz") })
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                try
+                {
+                    using var r = await SendAsync(token, path, kind == "file" ? "application/json" : "application/pdf");
+                    var bytes = await r.Content.ReadAsByteArrayAsync();
+                    var code = (int)r.StatusCode;
+                    if (r.IsSuccessStatusCode && ExtractPdf(bytes) is { } pdf) return pdf;
+                    Log.Write($"Didox PDF {docId} [{kind}]: HTTP {code}, {r.Content.Headers.ContentType?.MediaType ?? "tur yo'q"}, {bytes.Length} bayt{(bytes.Length > 0 ? ", boshi: " + Head(bytes) : "")}");
+                    if (code == 429 || code >= 500) { await Task.Delay(1500 * (attempt + 1)); continue; }
+                    break;
+                }
+                catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
+                {
+                    Log.Write($"Didox PDF {docId} [{kind}]: {e.GetType().Name}: {e.Message}");
+                    await Task.Delay(1000 * (attempt + 1));
+                }
+            }
+        return null;
+    }
+
+    /// <summary>
+    /// Javobdan PDF: javobning o'zi PDF bo'lsa — o'sha baytlar (o'zgartirilmagan); JSON ichida base64 bo'lsa — ochilgani.
+    /// PDF bo'lmasa null.
+    /// </summary>
+    public static byte[]? ExtractPdf(byte[] bytes)
+    {
+        if (IsPdf(bytes)) return bytes;
+        if (bytes.Length < 16 || bytes.Length > 80_000_000) return null;
+        // JSON: {"data":"JVBERi0x…"} yoki ichma-ich — «%PDF-» ning base64 ko'rinishi «JVBERi0» bilan boshlanadi
+        var text = Encoding.UTF8.GetString(bytes);
+        var m = Regex.Match(text, @"JVBERi0[A-Za-z0-9+/=\\rn\s]{100,}");
+        if (!m.Success) return null;
+        try
+        {
+            var raw = Convert.FromBase64String(Regex.Replace(m.Value, @"\\[rn]|\s", "").TrimEnd('\\'));
+            return IsPdf(raw) ? raw : null;
+        }
+        catch (FormatException) { return null; }
+    }
+
+    /// <summary>«%PDF-» belgisi fayl boshida (ba'zan oldida bir necha bayt bo'ladi) turibdimi.</summary>
+    public static bool IsPdf(byte[] b)
+    {
+        var limit = Math.Min(b.Length - 5, 1024);
+        for (var i = 0; i <= limit; i++)
+            if (b[i] == '%' && b[i + 1] == 'P' && b[i + 2] == 'D' && b[i + 3] == 'F' && b[i + 4] == '-') return true;
+        return false;
+    }
+
+    /// <summary>Jurnal uchun javobning birinchi belgilari (PDF bo'lmagan javob nima ekanini ko'rish uchun).</summary>
+    static string Head(byte[] b)
+    {
+        var s = Encoding.UTF8.GetString(b, 0, Math.Min(b.Length, 240));
+        // JSON dagi «Нет» ko'rinishida kodlangan harflar o'qiladigan qilib ochiladi
+        s = Regex.Replace(s, @"\\u([0-9a-fA-F]{4})", m => ((char)Convert.ToInt32(m.Groups[1].Value, 16)).ToString());
+        s = Regex.Replace(new string(s.Select(ch => char.IsControl(ch) ? ' ' : ch).ToArray()), @"\s+", " ").Trim();
+        return s.Length > 120 ? s[..120] + "…" : s;
     }
 
     // ---- yordamchilar ---------------------------------------------------------------------------
