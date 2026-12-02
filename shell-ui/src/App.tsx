@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Loader2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, Loader2 } from 'lucide-react';
 import { bridge, getState } from './lib/bridge';
 import { actions, releaseSections, sectionIds, setPlatform, type ActionDef, type SectionId } from './lib/actions';
 import type { BaseInfo, ColumnFilter, HelpAction, ShellState, UpdateStatus } from './lib/types';
@@ -13,9 +13,12 @@ import { ReportsPage } from './pages/ReportsPage';
 import { AiPage } from './pages/AiPage';
 import { UnsellablePage } from './pages/UnsellablePage';
 import { EposReceiptsPage } from './pages/EposReceiptsPage';
-import { ChecksPage } from './pages/ChecksPage';
 import { JournalPage } from './pages/JournalPage';
 import { TodayPage } from './pages/TodayPage';
+import { reportKindIds, type ReportTabId } from './lib/reportKinds';
+import { directionOf, general, type Direction, type DirectionItem } from './lib/directions';
+import { BasePickerDialog } from './components/BaseSwitcher';
+import { DirectionTabs } from './components/DirectionTabs';
 
 // Brauzer xotirasi faqat shu kompyuterdagi kichik qulayliklar uchun (mavzu, oxirgi bo'lim); bo'lmasa ham ishlaydi.
 const store = {
@@ -44,7 +47,38 @@ export default function App() {
     return saved ? saved === 'dark' : window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
   });
 
-  const setSection = (s: SectionId) => { setSectionRaw(s); store.set('ishonch.section', s); };
+  // Hisobotlardan «1C ulanish» bosilganda — sozlamalarda shu bazaning kartasi ochiladi
+  const [connFocus, setConnFocus] = useState<number | null>(null);
+  const setSection = (s: SectionId) => { setSectionRaw(s); store.set('ishonch.section', s); setConnFocus(null); };
+
+  // Hisobotlar sahifasida ochiq tur — chap menyudagi yo'nalishlardan tanlanadi
+  const [report, setReportRaw] = useState<ReportTabId>(() => {
+    const saved = store.get('ishonch.report') as ReportTabId | null;
+    return saved && reportKindIds.includes(saved) ? saved : 'trialBalance';
+  });
+  const openReport = (r: ReportTabId) => { setReportRaw(r); store.set('ishonch.report', r); setSection('reports'); };
+  // Yo'nalish ichidagi tab ochiladi va shu yo'nalishda oxirgi ochilgani sifatida eslab qolinadi
+  // Yo'nalish bosilganda avval o'rtada baza tanlash oynasi ochiladi; baza tanlangach — yo'nalishning o'zi
+  const [pendingDir, setPendingDir] = useState<Direction | null>(null);
+  // Menyudagi «Bazani almashtirish» bosilganda — baza tanlash oynasi (yo'nalish ochilmaydi, faqat baza almashadi)
+  const [switching, setSwitching] = useState(false);
+  /*
+   * Yo'nalishlarning 1C bazasi — bitta, hamma yo'nalish uchun: yo'nalish birinchi bosilganda tanlanadi, keyin istalgan yo'nalishda
+   * shu baza ishlaydi. Almashtirish — ochiq yo'nalishni yana bir marta bosish. Umumiy tanlovga (Bazalar sahifasi) bog'liq emas.
+   */
+  const [dirBaseId, setDirBaseIdRaw] = useState<number | null>(() => {
+    const v = Number(store.get('ishonch.dirBase'));
+    return Number.isInteger(v) && v > 0 ? v : null;
+  });
+  const setDirBaseId = (id: number) => { setDirBaseIdRaw(id); store.set('ishonch.dirBase', String(id)); };
+  const openItem = (d: Direction, item: DirectionItem) => {
+    store.set(`ishonch.dir.${d.id}`, String(d.items.indexOf(item)));
+    if ('report' in item) openReport(item.report); else setSection(item.section);
+  };
+  const openDirection = (d: Direction) => {
+    const last = Number(store.get(`ishonch.dir.${d.id}`));
+    openItem(d, d.items[Number.isInteger(last) && d.items[last] ? last : 0]);
+  };
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
@@ -94,10 +128,21 @@ export default function App() {
   }, []);
 
   const selected = useMemo(() => state?.bases.find((b) => b.id === state.selectedId) ?? null, [state]);
+  // Ochiq yo'nalish (Boshqa — umumiy, uning bazasi yo'q) va uning bazasi; yo'nalish ichida sahifalar shu bazani oladi
+  const curDir = state?.app.full !== false ? directionOf(section, report) : null;
+  const baseDir = curDir && curDir.id !== general.id ? curDir : null;
+  const dirBase = state?.bases.find((b) => b.id === dirBaseId) ?? null;
+  const pageBase = baseDir ? dirBase : selected;
 
   const selectBase = useCallback((b: BaseInfo) => {
     setState((s) => (s ? { ...s, selectedId: b.id } : s));
     void call('base.select', { id: b.id });
+  }, [call]);
+
+  // Bazalar ro'yxatida qatordan tashqariga bosilsa — tanlov bekor bo'ladi (tepadagi baza nomi ham yo'qoladi)
+  const clearBase = useCallback(() => {
+    setState((s) => (s && s.selectedId !== null ? { ...s, selectedId: null } : s));
+    void call('base.unselect');
   }, [call]);
 
   const run = useCallback(async (a: ActionDef, base?: BaseInfo) => {
@@ -150,6 +195,12 @@ export default function App() {
       <Sidebar
         section={section}
         onSection={setSection}
+        activeDirection={full ? directionOf(section, report)?.id ?? null : null}
+        // Yo'nalishga birinchi kirilganda — baza tanlash oynasi; bazasi bor bo'lsa — to'g'ridan-to'g'ri o'z bazasi bilan ochiladi
+        // Baza hali tanlanmagan bo'lsa — avval baza; aks holda yo'nalish shu baza bilan ochiladi (almashtirish — alohida band)
+        onDirection={(d) => (d.id === general.id || dirBase ? openDirection(d) : setPendingDir(d))}
+        dirBase={dirBase}
+        onPickDirBase={() => setSwitching(true)}
         onTool={(a) => void run(a)}
         version={state.app.version}
         dark={dark}
@@ -159,14 +210,24 @@ export default function App() {
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar
-          selected={selected}
-          onPickBase={() => setSection('bases')}
+          selected={pageBase}
+          onPickBase={() => (baseDir ? setPendingDir(baseDir) : setSection('bases'))}
           onOpenPalette={() => setPalette(true)}
           banner={bannerHidden ? null : state.update.banner}
           onInstallUpdate={() => void call('update.install')}
           onDismissBanner={() => setBannerHidden(true)}
         />
-        <main className="min-h-0 flex-1 overflow-auto p-5">
+        <main className="flex min-h-0 flex-1 flex-col overflow-auto p-5">
+          {/* To'liq nusxa: yo'nalish ichida — uning hamma hisobot va vositalari tepada tab bo'lib */}
+          {full && (() => {
+            const d = directionOf(section, report);
+            return d && (
+              <div className="w-full shrink-0">
+                <DirectionTabs direction={d} section={section} report={report} onPick={(item) => openItem(d, item)} />
+              </div>
+            );
+          })()}
+          <div className="min-h-0 flex-1">
           {section === 'bases' && (
             <BasesPage
               bases={state.bases}
@@ -176,6 +237,7 @@ export default function App() {
               filter={filter}
               setFilter={setFilter}
               onSelect={selectBase}
+              onClearSelection={() => { if (selected) clearBase(); }}
               onRun={(a, b) => void run(a, b)}
               onTogglePin={togglePin}
               onReload={() => void call('bases.reload').then(() => toast('Ro\'yxat qayta yuklandi', 'success'))}
@@ -185,12 +247,11 @@ export default function App() {
           )}
           {section === 'today' && <TodayPage selected={selected} onPickBase={() => setSection('bases')} onOpenSettings={() => setSection('help')} onNotify={toast} />}
           {section === 'reports' && (
-            <ReportsPage platform={state.app.platform} selected={selected} onPickBase={() => setSection('bases')} onCopy={(t) => void copy(t)} onNotify={toast} />
+            <ReportsPage kind={report} selected={pageBase}
+              onOpenConnection={() => { const b = pageBase; setSection('help'); if (b) setConnFocus(b.id); }} onCopy={(t) => void copy(t)} onNotify={toast} />
           )}
           {section === 'unsellable' && <UnsellablePage onCopy={(t) => void copy(t)} onNotify={toast} />}
           {section === 'epos' && <EposReceiptsPage onCopy={(t) => void copy(t)} onNotify={toast} />}
-          {/* Hamma firmalar tekshiruvi ham joyida qoladi — uzoq jarayon boshqa bo'limga o'tganda ham ko'rinib tursin */}
-          {full && <div className={section === 'checks' ? 'h-full' : 'hidden'}><ChecksPage onNotify={toast} /></div>}
           {section === 'journal' && <JournalPage />}
           {/* AI sahifasi doim joyida (yashiriladi): boshqa bo'limga o'tib qaytganda suhbat saqlanadi */}
           {full && (
@@ -204,12 +265,14 @@ export default function App() {
               update={state.update}
               bases={state.bases}
               selected={selected}
+              focusBaseId={connFocus}
               onHelp={(a) => void help(a)}
               onCheckUpdate={() => void call('update.check')}
               onInstallUpdate={() => void call('update.install')}
               onSaveUpdateToken={(token) => void call('update.setToken', { token })}
             />
           )}
+          </div>
         </main>
       </div>
 
@@ -223,6 +286,19 @@ export default function App() {
           onRun={(a) => void run(a)}
         />
       )}
+      {/* Yo'nalish bosilganda — yoki yo'nalish ochiq-u, baza tanlanmagan bo'lsa — «Qaysi baza bilan ishlaysiz?» */}
+      {full && (() => {
+        const needBase = !!baseDir && !dirBase;
+        if (!pendingDir && !switching && !needBase) return null;
+        const dir = pendingDir ?? baseDir;
+        const close = () => { setPendingDir(null); setSwitching(false); };
+        return (
+          <BasePickerDialog title={dir?.title ?? "Yo'nalishlar"} icon={dir?.icon ?? ArrowLeftRight} bases={state.bases} selected={dirBase}
+            onPick={(b) => { setDirBaseId(b.id); if (pendingDir && pendingDir.id !== baseDir?.id) openDirection(pendingDir); close(); }}
+            onOpenSettings={() => { close(); store.set('ishonch.settingsTab', 'onec'); setSection('help'); }}
+            onCancel={() => { close(); if (needBase) setSection('bases'); }} />
+        );
+      })()}
       <Toasts items={toasts} />
     </div>
   );

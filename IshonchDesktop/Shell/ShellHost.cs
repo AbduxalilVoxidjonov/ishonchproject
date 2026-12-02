@@ -59,12 +59,14 @@ public sealed class ShellHost : UserControl, IUpdateView
     public event Action? OpenElektr;
     public event Action? OpenCrm;
     public event Action? OpenDidox;
+    public event Action? OpenCheklar;
     /// <summary>Yordam bo'limidagi amal (<see cref="ShellProtocol.HelpActions"/>).</summary>
     public event Action<string>? HelpAction;
     public event Action? CheckUpdatesClicked;
     public event Action? InstallUpdateClicked;
     public event Action<string>? UpdateTokenEntered;
-    public event Action<BaseEntry>? SelectionChanged;
+    /// <summary>Tanlangan baza o'zgardi; null — tanlov bekor qilindi.</summary>
+    public event Action<BaseEntry?>? SelectionChanged;
     public event Action<double>? ZoomChanged;
 
     public ShellHost(BaseStore store, Settings settings)
@@ -402,6 +404,12 @@ public sealed class ShellHost : UserControl, IUpdateView
             host.SelectionChanged?.Invoke(b);
         }
 
+        public override void ClearSelection()
+        {
+            base.ClearSelection();
+            host.SelectionChanged?.Invoke(null);
+        }
+
         public override void OpenForBase(BaseEntry b, string action)
         {
             selectedId = b.Id;
@@ -429,6 +437,7 @@ public sealed class ShellHost : UserControl, IUpdateView
                 case "elektr": host.OpenElektr?.Invoke(); break;
                 case "crm": host.OpenCrm?.Invoke(); break;
                 case "didox": host.OpenDidox?.Invoke(); break;
+                case "cheklar": host.OpenCheklar?.Invoke(); break;
             }
         }
 

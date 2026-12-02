@@ -1,32 +1,24 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import {
-  Bug, ChevronDown, Copy, Cpu, Database, Download, FolderOpen, Info, Keyboard, Loader2, Phone, PlugZap, Plus, RefreshCw, Search, Send, Settings2, Wrench, X,
-} from 'lucide-react';
-import { bridge } from '../lib/bridge';
-import type { AppInfo, BaseInfo, HelpAction, OneCInfo, OneCMode, OneCTest, UpdateStatus } from '../lib/types';
+import { useState, type ReactNode } from 'react';
+import { Bug, ChevronDown, Copy, Database, Download, FolderOpen, Info, Keyboard, Phone, RefreshCw, Send, Settings2, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react';
+import type { AppInfo, BaseInfo, HelpAction, UpdateStatus } from '../lib/types';
 import { Button, Card, PageHeader, cx } from '../components/ui';
 import { IntegrationsCards } from '../components/IntegrationsCards';
-import { ConnectionCard } from './ReportsPage';
+import { OneCConnections } from '../components/OneCConnections';
 
-const modeText: Record<OneCMode, string> = { auto: 'Avtomatik (COM → OData)', com: 'COM — kompyuterdagi 1C orqali', odata: 'OData — veb-server orqali', web: '1C oynasi orqali' };
+type SettingsTab = 'onec' | 'access' | 'app';
+const TAB_KEY = 'ishonch.settingsTab';
+const settingsTabs: [SettingsTab, string, LucideIcon][] = [
+  ['onec', '1C bazalari', Database],
+  ['access', 'Ruxsatlar va ulanishlar', ShieldCheck],
+  ['app', 'Dastur', Info],
+];
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mt-6 first:mt-0">
-      <h2 className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">{title}</h2>
+      {title && <h2 className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">{title}</h2>}
       {children}
     </section>
-  );
-}
-
-function Chip({ tone = 'muted', children }: { tone?: 'ok' | 'warn' | 'muted'; children: ReactNode }) {
-  return (
-    <span className={cx('inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium',
-      tone === 'ok' ? 'bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
-        : tone === 'warn' ? 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
-          : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300')}>
-      {children}
-    </span>
   );
 }
 
@@ -41,153 +33,6 @@ function Collapsible({ icon: Icon, title, children }: { icon: typeof Wrench; tit
       </button>
       {open && <div className="border-t border-slate-100 px-5 py-4 dark:border-slate-800">{children}</div>}
     </Card>
-  );
-}
-
-/** «1C bazalari» dagi bitta baza: ulanish usuli, login holati, tekshirish, sozlash; × — ro'yxatdan olib tashlash (baza o'chmaydi). */
-function OneCBaseCard({ base: selected, mac, onRemove }: { base: BaseInfo; mac: boolean; onRemove: () => void }) {
-  const [info, setInfo] = useState<OneCInfo | null>(null);
-  const [edit, setEdit] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [test, setTest] = useState<OneCTest | null>(null);
-
-  const load = useCallback(async () => {
-    if (!selected) return;
-    try { setInfo(await bridge.call<OneCInfo>('onec.get', { id: selected.id })); } catch { setInfo(null); }
-  }, [selected]);
-  useEffect(() => { setInfo(null); setTest(null); setEdit(false); void load(); }, [load]);
-
-  const ready = info?.mode === 'web' || (!!info?.user && !!info.hasPassword);
-  const runTest = async () => {
-    setTesting(true);
-    setTest(null);
-    try { setTest(await bridge.call<OneCTest>('onec.test', { id: selected.id })); }
-    catch (e) { setTest({ ok: false, message: e instanceof Error ? e.message : String(e), objects: 0 }); }
-    finally { setTesting(false); }
-  };
-
-  return (
-    <>
-      <Card className="p-5">
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-brand-600 text-sm font-bold text-white">1C</div>
-          <div className="min-w-0 flex-1">
-            <div className="truncate font-semibold text-slate-900 dark:text-white">{selected.firm}</div>
-            <div className="truncate text-xs text-slate-500">{selected.db}{selected.server ? ` · ${selected.server}` : ''}</div>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {info && !mac && <Chip>{modeText[info.mode]}</Chip>}
-              {info && info.mode !== 'web' && (ready ? <Chip tone="ok">Login saqlangan</Chip> : <Chip tone="warn">Login kiritilmagan</Chip>)}
-              {test && <Chip tone={test.ok ? 'ok' : 'warn'}>{test.ok ? 'Ulangan' : 'Ulanmadi'}</Chip>}
-            </div>
-          </div>
-          <div className="flex gap-2">
-            <Button icon={testing ? Loader2 : PlugZap} className={testing ? '[&>svg]:animate-spin' : ''} disabled={testing || !ready} onClick={() => void runTest()}
-              title={ready ? '' : 'Avval login va parolni kiriting («Sozlash»)'}>
-              Tekshirish
-            </Button>
-            <Button variant={ready ? 'secondary' : 'primary'} icon={Settings2} onClick={() => setEdit((v) => !v)}>{edit ? 'Yopish' : 'Sozlash'}</Button>
-            <button onClick={onRemove} title="Ro'yxatdan olib tashlash (baza va uning sozlamalari o'chmaydi)"
-              className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800">
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-        {test && <p className={cx('mt-3 text-sm', test.ok ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400')}>{test.message}</p>}
-      </Card>
-      {edit && info && <div className="mt-3"><ConnectionCard base={selected} info={info} onSaved={load} mac={mac} /></div>}
-      {info && !mac && (
-        <div className="mt-2">
-          <Collapsible icon={Wrench} title="Muammo bo'lsa — COM ulagichi holati va jurnal">
-            <p className="flex items-start gap-2 text-sm text-slate-600 dark:text-slate-300"><Cpu className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />{info.comStatus}</p>
-            <p className="mt-2 text-xs text-slate-500">
-              COM uchun kompyuterda 1C:Предприятие platformasi (yupqa klient emas) o'rnatilgan bo'lishi kerak. OData uchun bazada «Standart OData interfeysi»
-              nashr qilingan bo'lishi kerak. OData manzili: <span className="break-all">{info.oDataUrl}</span>
-            </p>
-          </Collapsible>
-        </div>
-      )}
-    </>
-  );
-}
-
-const listKey = 'ishonch.settingsBases';
-const readList = (): number[] => {
-  try { const v = JSON.parse(localStorage.getItem(listKey) ?? 'null'); return Array.isArray(v) ? v.filter((x) => typeof x === 'number') : []; } catch { return []; }
-};
-const writeList = (ids: number[]) => { try { localStorage.setItem(listKey, JSON.stringify(ids)); } catch { /* saqlanmasa ham ishlaydi */ } };
-
-/** Bazani shu yerning o'zida qidirib tanlash (firma, baza nomi, STIR, server bo'yicha). */
-function BasePicker({ bases, exclude, onPick }: { bases: BaseInfo[]; exclude: Set<number>; onPick: (b: BaseInfo) => void }) {
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState('');
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false); };
-    window.addEventListener('mousedown', close);
-    return () => window.removeEventListener('mousedown', close);
-  }, [open]);
-  const list = useMemo(() => {
-    const t = q.trim().toLocaleLowerCase('uz');
-    return bases.filter((b) => !exclude.has(b.id) && (!t || [b.firm, b.db, b.inn, b.server].some((v) => v.toLocaleLowerCase('uz').includes(t)))).slice(0, 60);
-  }, [bases, exclude, q]);
-  const pick = (b: BaseInfo) => { onPick(b); setQ(''); setOpen(false); };
-  return (
-    <div ref={box} className="relative">
-      {!open ? (
-        <button onClick={() => setOpen(true)}
-          className="flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-200 px-5 py-4 text-sm font-medium text-slate-600 hover:border-brand-300 hover:bg-brand-50/40 hover:text-brand-700 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-brand-500/10">
-          <Plus className="h-4 w-4" /> Baza qo'shish
-        </button>
-      ) : (
-        <Card className="p-3">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Firma, baza nomi (baza5), STIR yoki server"
-              onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); if (e.key === 'Enter' && list[0]) pick(list[0]); }}
-              className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm outline-none focus:border-brand-400 focus:ring-4 focus:ring-brand-100 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:ring-brand-500/20" />
-          </div>
-          <div className="mt-2 max-h-72 overflow-y-auto">
-            {list.length === 0 && <p className="px-3 py-4 text-center text-sm text-slate-500">Mos baza topilmadi.</p>}
-            {list.map((b) => (
-              <button key={b.id} onClick={() => pick(b)}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800">
-                <Database className="h-4 w-4 shrink-0 text-slate-400" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium text-slate-900 dark:text-white">{b.firm}</span>
-                  <span className="block truncate text-xs text-slate-500">{b.db}{b.server ? ` · ${b.server}` : ''}{b.inn ? ` · STIR ${b.inn}` : ''}</span>
-                </span>
-              </button>
-            ))}
-          </div>
-        </Card>
-      )}
-    </div>
-  );
-}
-
-/**
- * «1C bazalari»: bir nechta bazani shu yerning o'zida qo'shib, har birining ulanishini sozlash. Ro'yxat shu kompyuterda eslab
- * qolinadi; birinchi ochilganda — hozir tanlangan baza.
- */
-function OneCBasesSection({ bases, selected, mac }: { bases: BaseInfo[]; selected: BaseInfo | null; mac: boolean }) {
-  const [ids, setIds] = useState<number[]>(() => {
-    const saved = readList();
-    return saved.length > 0 ? saved : selected ? [selected.id] : [];
-  });
-  const save = (next: number[]) => { setIds(next); writeList(next); };
-  const shown = ids.map((id) => bases.find((b) => b.id === id)).filter((b): b is BaseInfo => !!b);
-  return (
-    <div className="space-y-3">
-      {shown.length === 0 && (
-        <Card className="flex items-center gap-4 p-5">
-          <Database className="h-5 w-5 text-slate-400" />
-          <p className="flex-1 text-sm text-slate-600 dark:text-slate-300">Hali baza qo'shilmagan — pastdagi «Baza qo'shish» dan tanlang. Bir nechta bazani qo'shish mumkin.</p>
-        </Card>
-      )}
-      {shown.map((b) => <OneCBaseCard key={b.id} base={b} mac={mac} onRemove={() => save(ids.filter((x) => x !== b.id))} />)}
-      <BasePicker bases={bases} exclude={new Set(ids)} onPick={(b) => save([...ids, b.id])} />
-    </div>
   );
 }
 
@@ -229,33 +74,47 @@ function UpdatePassword({ saved, busy, onSave }: { saved: boolean; busy: boolean
   );
 }
 
-export function HelpPage({ app, update, bases, selected, onHelp, onCheckUpdate, onInstallUpdate, onSaveUpdateToken }: {
+export function HelpPage({ app, update, bases, selected, focusBaseId = null, onHelp, onCheckUpdate, onInstallUpdate, onSaveUpdateToken }: {
   onSaveUpdateToken: (token: string) => void;
   app: AppInfo;
   update: UpdateStatus;
   bases: BaseInfo[];
   selected: BaseInfo | null;
+  /** Shu bazaning 1C ulanish kartasi ochiq ko'rsatiladi (Hisobotlardagi «1C ulanish» dan kelinganda). */
+  focusBaseId?: number | null;
   onHelp: (a: HelpAction) => void;
   onCheckUpdate: () => void;
   onInstallUpdate: () => void;
 }) {
+  const full = app.full !== false;
+  // To'liq nusxada sozlamalar uch tabga bo'lingan — sahifa pastga cho'zilib ketmasin; oxirgi ochilgan tab eslab qolinadi
+  const [tab, setTabRaw] = useState<SettingsTab>(() => {
+    if (focusBaseId !== null) return 'onec';
+    try { const t = localStorage.getItem(TAB_KEY); return settingsTabs.some(([id]) => id === t) ? (t as SettingsTab) : 'onec'; } catch { return 'onec'; }
+  });
+  const setTab = (t: SettingsTab) => { setTabRaw(t); try { localStorage.setItem(TAB_KEY, t); } catch { /* saqlanmasa ham ishlaydi */ } };
+
   return (
-    <div className="mx-auto max-w-4xl pb-6">
-      <PageHeader title={app.full === false ? 'Yangilanish' : 'Sozlamalar'} subtitle={`${app.name} · versiya ${app.version}`} />
+    <div className="pb-6">
+      <PageHeader title={full ? 'Sozlamalar' : 'Yangilanish'} subtitle={`${app.name} · versiya ${app.version}`} />
 
-      {app.full !== false && (
-        <>
-          <Section title="1C bazalari">
-            <OneCBasesSection bases={bases} selected={selected} mac={app.platform === 'mac'} />
-          </Section>
-
-          <Section title="Ruxsatlar va ulanishlar">
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2"><IntegrationsCards /></div>
-          </Section>
-        </>
+      {full && (
+        <div className="mb-4 inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm dark:border-slate-800 dark:bg-slate-900" role="tablist" aria-label="Sozlamalar">
+          {settingsTabs.map(([id, title, Icon]) => (
+            <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
+              className={cx('flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors',
+                tab === id ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800')}>
+              <Icon className="h-4 w-4" aria-hidden /> {title}
+            </button>
+          ))}
+        </div>
       )}
 
-      <Section title="Dastur">
+      {full && tab === 'onec' && <OneCConnections bases={bases} selected={selected} focus={focusBaseId} mac={app.platform === 'mac'} />}
+
+      {full && tab === 'access' && <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3"><IntegrationsCards /></div>}
+
+      {(!full || tab === 'app') && <Section title={full ? '' : 'Dastur'}>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <Card className="p-5">
             <h3 className="font-semibold text-slate-900 dark:text-white">Yangilanish</h3>
@@ -315,7 +174,7 @@ export function HelpPage({ app, update, bases, selected, onHelp, onCheckUpdate, 
             </div>
           </Collapsible>
         </div>
-      </Section>
+      </Section>}
     </div>
   );
 }
