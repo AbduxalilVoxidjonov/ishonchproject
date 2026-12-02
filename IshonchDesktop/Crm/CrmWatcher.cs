@@ -46,9 +46,10 @@ public sealed class CrmWatcher : IDisposable
         var menu = new ContextMenuStrip();
         menu.Items.Add("Ishonch'ni ochish", null, (_, _) => Focus());
         menu.Items.Add("Hozir tekshirish", null, async (_, _) => await CheckAsync());
-        menu.Items.Add("Didox parolini o'zgartirish", null, async (_, _) =>
+        menu.Items.Add("Didox: sessiyalarni tozalash (kalit qayta tanlanadi)", null, (_, _) =>
         {
-            if (await DidoxPasswordForm.AskAsync(tab.FindForm(), "") is { } p) DidoxContracts.SaveOwnPassword(p);
+            DidoxContracts.ForgetSessions();
+            Log.Write("Didox sessiyalari va tanlangan kalitlar tozalandi (menyudan)");
         });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Chiqish", null, (_, _) => Exit());

@@ -216,9 +216,11 @@
       seenAt = 0;
       const other = [...document.querySelectorAll('[role=dialog]')].filter(vis).find((d) => /шартнома|shartnoma/i.test(d.textContent));
       if (other) diagOnce('shartnoma oynasi tanilmadi: ' + norm(other.textContent).slice(0, 120));
+      closeViewer();
       bar = btn = msg = idBox = list = null; autoKey = ''; return;
     }
     if (!seenAt) seenAt = Date.now();
+    placePanels();
     if (!(bar && dlg.contains(bar))) createBar(dlg);
     if (!bar) diagOnce('«Шартнома яратиш» oynasida «фирма номи» maydoni topilmadi: ' + [...dlg.querySelectorAll('label')].map((l) => norm(l.textContent)).join(' | ').slice(0, 200));
     if (!bar || busy) return;
@@ -229,6 +231,7 @@
       autoKey = k;
       filledId = '';
       if (idBox) idBox.value = '';
+      closeViewer();
       clearList();
       say(HINT);
     }
@@ -290,12 +293,13 @@
     busy = true; btn.disabled = true; btn.style.opacity = '.6';
     const byId = typedDocId(dlg);
     say(byId ? 'Didox ID ' + byId + ' bo\'yicha shartnoma olinmoqda…' : 'Didox\'dan qidirilmoqda…');
+    closeViewer();
     clearList();
     lastReq = { inn, firm: m[1], account: m[2], force: !!force, key: dialogKey(dlg) };
     chrome.webview.postMessage({ kind: 'crmFill', ...lastReq, ...(byId ? { docId: byId } : {}) });
   }
 
-  function clearList() { closeViewer(); if (list) { list.remove(); list = null; } }
+  function clearList() { if (list) { list.remove(); list = null; } }
 
   // Hamkorda bir nechta shartnoma bo'lsa: ro'yxat chiqadi, bosilgani Didox'dan o'qilib maydonlar to'ldiriladi
   function showList(items) {
@@ -310,7 +314,7 @@
       row.type = 'button';
       row.textContent = (i + 1) + '.  №' + (it.number || '—') + '  ·  ' + it.date + '  ·  ' + it.status + '  ·  ' + it.type + (i === 0 ? '  (eng yangisi)' : '');
       row.style.cssText = 'flex:1;text-align:left;background:#fff;border:1px solid #86efac;border-radius:6px;padding:6px 10px;cursor:pointer;font:13px Inter,Segoe UI,sans-serif;color:#14532d';
-      // 👁 — tanlashdan oldin shartnoma PDF ini alohida oynada ko'rish
+      // 👁 — tanlashdan oldin shartnoma PDF ini shu sahifada, oynaning chap yonida ko'rish
       const eye = document.createElement('button');
       eye.type = 'button';
       eye.title = "Shartnomani ko'rish";
@@ -329,12 +333,168 @@
     shownItems = items;
   }
 
-  // ---- shartnomani ko'rish: PDF alohida katta oynada (Ishonch), u yerdan tanlash ham mumkin ----
+  // ---- shartnomani ko'rish: «Шартнома яратиш» oynasining yonida, shu sahifaning o'zida ----
+  // Chapda — PDF asl ko'rinishida (brauzerning o'z PDF ko'rsatkichi), o'ngda — yuboruvchi va uning ostida qabul qiluvchi.
   let shownItems = [];
-  function closeViewer() { /* ko'rish oynasi Ishonch tomonida — sahifada yopiladigan narsa yo'q */ }
+  let side = null; // { left, right, url, docId }
+  const SIDE_FONT = '13px Inter,Segoe UI,sans-serif';
+  // Panellar oynadan tashqarida turadi: CRM ularga bosilishini «oyna tashqarisiga bosildi» deb oynani yopib yubormasligi,
+  // fokusni tortib olmasligi va g'ildirakni to'smasligi uchun hodisalar sahifaga yetmasdan shu yerda to'xtatiladi.
+  const inPanel = (t) => !!(side && t instanceof Node && ((side.left && side.left.contains(t)) || (side.right && side.right.contains(t))));
+  ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'touchstart', 'touchend', 'wheel', 'focusin', 'focusout', 'keydown', 'keyup', 'contextmenu']
+    .forEach((type) => window.addEventListener(type, (e) => {
+      if (!inPanel(e.target)) return;
+      e.stopPropagation();
+      if (type !== 'click') return;
+      const b = e.target.closest && e.target.closest('[data-ish-act]');
+      if (b && b.__act) b.__act();
+    }, true));
+  window.addEventListener('resize', () => placePanels());
+
+  function closeViewer() {
+    if (!side) return;
+    if (side.left) side.left.remove();
+    if (side.right) side.right.remove();
+    if (side.url) URL.revokeObjectURL(side.url);
+    side = null;
+  }
+  const el = (tag, css, text) => { const e = document.createElement(tag); if (css) e.style.cssText = css; if (text !== undefined) e.textContent = text; return e; };
+  function actBtn(text, title, css, act) {
+    const b = el('button', 'border:0;border-radius:999px;padding:6px 13px;cursor:pointer;white-space:nowrap;flex:none;transition:filter .12s;font:600 12px Inter,Segoe UI,sans-serif;' + css, text);
+    b.type = 'button'; b.title = title || ''; b.dataset.ishAct = '1'; b.__act = act;
+    b.onmouseenter = () => { b.style.filter = 'brightness(1.12)'; };
+    b.onmouseleave = () => { b.style.filter = ''; };
+    return b;
+  }
+  const closeBtn = (act) => actBtn('✕', 'Yopish', 'background:rgba(255,255,255,.12);color:#fff;font-size:13px;padding:5px 9px', act);
+  if (!document.getElementById('ish-side-css')) {
+    const st = el('style');
+    st.id = 'ish-side-css';
+    st.textContent = '@keyframes ishSideIn{from{transform:translateY(8px)}to{transform:none}}'
+      + '.ish-side-scroll::-webkit-scrollbar{width:8px}.ish-side-scroll::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:8px}';
+    document.documentElement.append(st);
+  }
+  function panel(icon, title, sub) {
+    const box = el('div', 'position:fixed;z-index:2147483000;pointer-events:auto;display:flex;flex-direction:column;background:#fff;border-radius:16px;'
+      + 'box-shadow:0 0 0 1px rgba(15,47,43,.14),0 24px 60px rgba(15,47,43,.38);overflow:hidden;color:#0f172a;animation:ishSideIn .18s ease-out;font:' + SIDE_FONT);
+    const head = el('div', 'display:flex;align-items:center;gap:10px;padding:10px 12px 10px 14px;background:linear-gradient(135deg,#0f2f2b,#115e59);color:#fff;flex:none');
+    head.append(el('div', 'flex:none;width:32px;height:32px;border-radius:10px;background:rgba(255,255,255,.14);display:flex;align-items:center;justify-content:center;font-size:16px', icon));
+    const text = el('div', 'flex:1;min-width:0;display:flex;flex-direction:column;gap:1px');
+    const name = el('div', 'font:700 14px Inter,Segoe UI,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis', title);
+    name.title = title;
+    text.append(name);
+    if (sub) text.append(el('div', 'font-size:11.5px;color:#99f6e4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis', sub));
+    head.append(text);
+    box.append(head);
+    return { box, head };
+  }
+  // Oynaning ko'rinadigan qutisi (ba'zi kutubxonalarda role=dialog butun ekranni egallaydi — ichidagi tor quti olinadi)
+  function dialogRect(dlg) {
+    let e = dlg, r = e.getBoundingClientRect();
+    for (let i = 0; i < 4 && r.width > innerWidth * 0.9 && e.firstElementChild; i++) { e = e.firstElementChild; r = e.getBoundingClientRect(); }
+    return r;
+  }
+  function placePanels() {
+    if (!side) return;
+    const dlg = dialog();
+    if (!dlg) { closeViewer(); return; }
+    const r = dialogRect(dlg), gap = 12, vw = innerWidth, vh = innerHeight;
+    if (side.left) {
+      const w = Math.max(r.left - 2 * gap, Math.min(360, vw - 2 * gap));
+      Object.assign(side.left.style, { left: gap + 'px', top: gap + 'px', width: w + 'px', height: (vh - 2 * gap) + 'px' });
+    }
+    if (side.right) {
+      const w = Math.min(Math.max(vw - r.right - 2 * gap, 290), 440);
+      const top = Math.max(gap, Math.min(r.top, vh - 240));
+      Object.assign(side.right.style, { left: Math.min(r.right + gap, vw - w - gap) + 'px', top: top + 'px', width: w + 'px', maxHeight: (vh - top - gap) + 'px' });
+    }
+  }
+
+  // Tomon kartochkasi: sarlavha (yuboruvchi / qabul qiluvchi), nomi va rekvizitlari. Raqamli qiymat bosilsa — nusxalanadi.
+  function partyCard(role, arrow, p, color) {
+    const card = el('div', 'position:relative;border-radius:14px;background:#fff;box-shadow:0 0 0 1px #e2e8f0,0 2px 6px rgba(15,23,42,.06);overflow:hidden');
+    card.append(el('div', 'position:absolute;left:0;top:0;bottom:0;width:4px;background:' + color.main));
+    const top = el('div', 'display:flex;align-items:center;gap:10px;padding:12px 12px 10px 16px');
+    top.append(el('div', 'flex:none;width:38px;height:38px;border-radius:12px;display:flex;align-items:center;justify-content:center;font:700 17px Inter,Segoe UI,sans-serif;background:' + color.bg + ';color:' + color.fg, arrow));
+    const who = el('div', 'flex:1;min-width:0;display:flex;flex-direction:column;gap:2px');
+    const tag = el('div', 'display:flex;align-items:center;gap:6px');
+    tag.append(el('span', 'font:700 10.5px Inter,Segoe UI,sans-serif;letter-spacing:.08em;color:' + color.fg, role.toUpperCase()));
+    tag.append(el('span', 'font:600 10.5px Inter,Segoe UI,sans-serif;padding:1px 8px;border-radius:999px;background:' + (p.ours ? '#ccfbf1;color:#0f766e' : '#f1f5f9;color:#475569'), p.ours ? 'Bizning firma' : 'Hamkor'));
+    who.append(tag, el('div', 'font:700 14.5px/1.25 Inter,Segoe UI,sans-serif;color:#0f172a;word-break:break-word', p.name || '—'));
+    top.append(who);
+    const body = el('div', 'margin:0 12px 12px 16px;border-radius:10px;background:#f8fafc;box-shadow:inset 0 0 0 1px #eef2f6');
+    const rows = [['STIR', p.tin, true], ['Hisob raqam (Х/Р)', p.account, true], ['MFO', p.mfo, true], ['Manzil', p.address], ['Rahbar', p.director], ['Telefon', p.phone]]
+      .filter(([, v, mono]) => v || mono);
+    rows.forEach(([k, v, mono], i) => {
+      const line = el('div', 'display:flex;gap:10px;align-items:baseline;padding:7px 10px' + (i ? ';border-top:1px solid #eef2f6' : ''));
+      line.append(el('span', 'flex:none;width:108px;color:#64748b;font-size:11.5px', k));
+      const val = el('span', 'flex:1;min-width:0;word-break:break-word;border-radius:5px;transition:background .15s;color:' + (v ? '#0f172a' : '#94a3b8')
+        + (mono && v ? ';font:600 13px Consolas,ui-monospace,monospace;letter-spacing:.02em;cursor:copy' : ';font-size:12.5px'), v || '—');
+      if (mono && v) {
+        val.title = 'Nusxalash uchun bosing';
+        val.dataset.ishAct = '1';
+        val.__act = () => {
+          const done = () => { val.style.background = '#99f6e4'; setTimeout(() => { val.style.background = ''; }, 600); };
+          try { navigator.clipboard.writeText(String(v)).then(done, () => {}); } catch { /* ruxsat yo'q */ }
+        };
+      }
+      line.append(val);
+      body.append(line);
+    });
+    card.append(top, body);
+    return card;
+  }
+
+  function openPanels(d) {
+    closeViewer();
+    const dlg = dialog();
+    if (!dlg) return;
+    side = { left: null, right: null, url: '', docId: d.docId || '' };
+    const sub = [d.date, d.status].filter(Boolean).join(' · ');
+    if (d.pdf) {
+      const bytes = Uint8Array.from(atob(d.pdf), (c) => c.charCodeAt(0));
+      side.url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+      const p = panel('📄', 'Shartnoma №' + (d.number || '—'), sub);
+      const it = shownItems.find((x) => x.docId === d.docId);
+      if (it && !d.filled) p.head.append(actBtn('✓ Shu shartnomani tanlash', "Maydonlarni shu shartnomadan to'ldirish", 'background:#14b8a6;color:#fff;box-shadow:0 2px 8px rgba(20,184,166,.45)', () => pick(it)));
+      p.head.append(actBtn('Belgilar bilan', "Alohida oynada: maqsad, summa, sana, hisob raqam va MFO olingan joylar rangda belgilangan", 'background:rgba(255,255,255,.12);color:#ccfbf1', () => {
+        if (!lastReq) return;
+        say('Belgilangan ko\'rinish alohida oynada ochilmoqda…');
+        chrome.webview.postMessage({ kind: 'crmPreview', docId: d.docId, marks: true, ...lastReq });
+      }));
+      p.head.append(closeBtn(() => { side.left.remove(); side.left = null; }));
+      // Asl PDF: brauzerning o'z ko'rsatkichida — hujjat Didox'da qanday bo'lsa shunday (imzo belgilari, muhrlar, jadvallar bilan)
+      const frame = el('iframe', 'flex:1;width:100%;border:0;background:#525659');
+      frame.src = side.url + '#view=FitH&navpanes=0';
+      frame.title = 'Shartnoma PDF';
+      p.box.append(frame);
+      side.left = p.box;
+      document.body.append(p.box);
+    }
+    const ps = d.parties;
+    if (ps && ps.sender && ps.receiver) {
+      const p = panel('⇄', 'Hujjat tomonlari', '№' + (d.number || '—') + (sub ? ' · ' + sub : ''));
+      p.head.append(closeBtn(() => { side.right.remove(); side.right = null; }));
+      const body = el('div', 'padding:12px;display:flex;flex-direction:column;gap:8px;overflow:auto;background:#f1f5f9');
+      body.className = 'ish-side-scroll';
+      const teal = { main: '#0d9488', bg: '#ccfbf1', fg: '#0f766e' }, blue = { main: '#2563eb', bg: '#dbeafe', fg: '#1d4ed8' };
+      // Eski saqlangan ma'lumotda kim yuborgani yozilmagan — unda «firma / hamkor» deb ko'rsatiladi
+      body.append(partyCard(ps.known ? 'Yuboruvchi' : 'Firma', '↗', ps.sender, teal));
+      const mid = el('div', 'display:flex;justify-content:center;margin:-2px 0');
+      mid.append(el('div', 'width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px #e2e8f0;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:13px', '↓'));
+      body.append(mid);
+      body.append(partyCard(ps.known ? 'Qabul qiluvchi' : 'Hamkor', '↙', ps.receiver, blue));
+      body.append(el('div', 'text-align:center;color:#94a3b8;font-size:11px;padding-top:2px', 'STIR, hisob raqam yoki MFO bosilsa — nusxalanadi'));
+      p.box.append(body);
+      side.right = p.box;
+      document.body.append(p.box);
+    }
+    placePanels();
+  }
+
   function preview(it) {
     if (!lastReq) return;
-    say('№' + (it.number || '—') + " shartnomasi alohida oynada ochilmoqda…");
+    say('№' + (it.number || '—') + " shartnomasi ochilmoqda…");
     chrome.webview.postMessage({ kind: 'crmPreview', docId: it.docId, ...lastReq });
   }
   function pick(it) {
@@ -345,7 +505,9 @@
   }
   function showPdf(d) {
     if (d.error) { say(d.error, 'err'); return; }
-    if (d.opened) say('№' + d.number + " alohida oynada ochildi. Ko'rib bo'lgach, o'sha oynadagi «Shu shartnomani tanlash» ni yoki ro'yxatdagi qatorni bosing.");
+    if (d.opened) { say('№' + d.number + " belgilangan ko'rinishda alohida oynada ochildi."); return; }
+    openPanels(d);
+    say('№' + (d.number || '—') + " chapda ochildi, o'ngda — yuboruvchi va qabul qiluvchi. Tanlash uchun paneldagi «Shu shartnomani tanlash» ni yoki ro'yxatdagi qatorni bosing.");
   }
 
   chrome.webview.addEventListener('message', async (ev) => {
@@ -371,6 +533,8 @@
     try {
       const errs = await fill(d.contract, d.pdf, d.pdfName);
       filledId = d.contract.docId || '';
+      // To'ldirilgach: tekshirish uchun chapda shartnoma PDF i, o'ngda tomonlar
+      openPanels({ docId: d.contract.docId, number: d.contract.number, date: d.contract.date, status: d.contract.status, pdf: d.pdf, parties: d.parties, filled: true });
       const head = '№' + d.contract.number + ' (' + d.contract.date + ', ' + d.contract.status + ')' + (d.note ? ' — ' + d.note : '');
       if (errs.length) say('To\'ldirildi: ' + head + '. Qo\'lda tekshiring: ' + errs.join('; '), 'err');
       else say('To\'ldirildi: ' + head + '. Tekshirib, «tasdiqlayman» belgisini qo\'yib, «Яратиш» ni o\'zingiz bosing.', /tekshiring/.test(d.note || '') ? 'err' : 'ok');

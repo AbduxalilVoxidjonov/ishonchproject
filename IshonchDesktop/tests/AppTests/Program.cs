@@ -716,20 +716,82 @@ Console.WriteLine("CRM shartnoma PDF shabloni (OCR)");
     nowMap.Remove("b");
     Check(!IshonchDesktop.Crm.CrmWatcher.Still(chB, nowMap), "kuzatuv: Бухгалтерия'dan chiqsa xabar o'zi ketadi");
 
-    // Didox paroli va sessiyasi: DPAPI bilan saqlanadi, faylda ochiq matn yo'q
-    var oldPf = IshonchDesktop.Crm.DidoxContracts.PasswordFile;
-    IshonchDesktop.Crm.DidoxContracts.PasswordFile = Path.Combine(Path.GetTempPath(), "ish-didox-" + Guid.NewGuid().ToString("N") + ".dat");
+    // Didox sessiyalari: har firma (STIR) uchun alohida, DPAPI bilan saqlanadi, faylda ochiq matn yo'q; parol bilan kirish yo'q
+    var oldTf = IshonchDesktop.Crm.DidoxContracts.TokensFile;
+    IshonchDesktop.Crm.DidoxContracts.TokensFile = Path.Combine(Path.GetTempPath(), "ish-didox-" + Guid.NewGuid().ToString("N") + ".dat");
     try
     {
-        Check(IshonchDesktop.Crm.DidoxContracts.OwnPassword() == "", "Didox paroli: saqlanmagan — bo'sh");
-        IshonchDesktop.Crm.DidoxContracts.SaveOwnPassword("Sinov#parol-123");
-        var pwRaw = File.ReadAllBytes(IshonchDesktop.Crm.DidoxContracts.PasswordFile);
-        Check(IshonchDesktop.Crm.DidoxContracts.OwnPassword() == "Sinov#parol-123" && !System.Text.Encoding.UTF8.GetString(pwRaw).Contains("Sinov#parol"),
-            "Didox paroli: shifrlab saqlanadi va o'qiladi (faylda ochiq matn yo'q)");
-        IshonchDesktop.Crm.DidoxContracts.ForgetOwnPassword();
-        Check(IshonchDesktop.Crm.DidoxContracts.OwnPassword() == "", "Didox paroli: noto'g'ri bo'lsa o'chiriladi");
+        Check(IshonchDesktop.Crm.DidoxContracts.SavedSessions().Count == 0, "Didox sessiyasi: saqlanmagan — bo'sh");
+        IshonchDesktop.Crm.DidoxContracts.SaveSession("300000001", "Sinov-token-AAA", "KALIT01");
+        IshonchDesktop.Crm.DidoxContracts.SaveSession("300000002", "Sinov-token-BBB", null);
+        var ss = IshonchDesktop.Crm.DidoxContracts.SavedSessions();
+        var rawTok = System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(IshonchDesktop.Crm.DidoxContracts.TokensFile));
+        Check(ss.Count == 2 && ss["300000001"].Token == "Sinov-token-AAA" && ss["300000001"].Key == "KALIT01" && ss["300000002"].Token == "Sinov-token-BBB"
+            && ss["300000001"].At is not null && !rawTok.Contains("Sinov-token"),
+            "Didox sessiyasi: har firma alohida saqlanadi (ikkinchisi birinchisini o'chirmaydi), faylda ochiq matn yo'q");
+        // Shu firmaga qayta kirilganda (kalit ko'rsatilmasa) oldin tanlangan kalit eslab qolinadi; boshqa firma sessiyasi joyida
+        IshonchDesktop.Crm.DidoxContracts.SaveSession("300000001", "Sinov-token-CCC", null);
+        ss = IshonchDesktop.Crm.DidoxContracts.SavedSessions();
+        Check(ss["300000001"].Token == "Sinov-token-CCC" && ss["300000001"].Key == "KALIT01" && ss["300000002"].Token == "Sinov-token-BBB",
+            "Didox sessiyasi: yangilanganda tanlangan kalit saqlanadi, boshqa firmaniki o'zgarmaydi");
+        IshonchDesktop.Crm.DidoxContracts.ForgetSessions();
+        Check(IshonchDesktop.Crm.DidoxContracts.SavedSessions().Count == 0, "Didox sessiyasi: tozalash hammasini o'chiradi");
+        Check(typeof(IshonchDesktop.Crm.DidoxContracts).GetMembers(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance)
+            .All(m => !m.Name.Contains("Password", StringComparison.OrdinalIgnoreCase)), "Didox: parol bilan kirish kodi qolmagan");
     }
-    finally { try { File.Delete(IshonchDesktop.Crm.DidoxContracts.PasswordFile); } catch { } IshonchDesktop.Crm.DidoxContracts.PasswordFile = oldPf; }
+    finally { try { File.Delete(IshonchDesktop.Crm.DidoxContracts.TokensFile); } catch { } IshonchDesktop.Crm.DidoxContracts.TokensFile = oldTf; }
+
+    // ERI kalit (E-IMZO): alias satridan egasi, STIR, JShShIR va muddat
+    IshonchDesktop.Crm.EImzoCert Key(string org, string tin, string serial, string to, string pinfl = "30101900000017", string cn = "KARIMOV ALI VALI O‘G‘LI") =>
+        new("C:\\", "DSKEYS", serial + ".pfx", $"cn={cn},name=ali,surname=karimov,l=toshkent,st=toshkent,c=uz,o={org}"
+            + $",1.2.860.3.16.1.2={pinfl},t=direktor" + (tin.Length > 0 ? $",1.2.860.3.16.1.1={tin}" : "") + $",serialnumber={serial},validfrom=2025.01.01 10:00:00,validto={to} 10:00:00");
+    var kNow = new DateTime(2026, 12, 2);
+    var k1 = Key("\"ALFA, BETA\" MCHJ", "300000001", "77aa01", "2027.06.01");
+    Check(k1.OrgTin == "300000001" && k1.Pinfl == "30101900000017" && k1.Serial == "77AA01" && k1.Org == "\"ALFA, BETA\" MCHJ"
+        && k1.ValidTo == new DateTime(2027, 6, 1, 10, 0, 0) && !k1.IsExpired(kNow) && k1.Position == "direktor" && k1.PersonId == "30101900000017",
+        "ERI kalit: alias dan STIR, JShShIR, raqam, muddat (nom ichidagi vergul buzmaydi)");
+    Check(k1.PersonName == "Karimov Ali Vali o‘g‘li" && k1.Title == "\"ALFA, BETA\" MCHJ — Karimov Ali Vali o‘g‘li", "ERI kalit: egasi ismi oddiy yozuvda");
+    var kOld = Key("ALFA MCHJ", "300000001", "77AA00", "2026.01.01");
+    var kOther = Key("GAMMA MCHJ", "300000002", "77AA02", "2028.01.01");
+    var kPerson = Key("", "", "77AA03", "2028.01.01", "30101900000025", "VALIYEV VALI");
+    var keys = new[] { kOther, kOld, k1, kPerson };
+    Check(kOld.IsExpired(kNow) && kPerson.OrgTin == "" && kPerson.PersonId == "30101900000025", "ERI kalit: muddati o'tgan va jismoniy shaxs kaliti");
+    string? Pick(string tin, IEnumerable<IshonchDesktop.Crm.EImzoCert> ks, string? remembered = null) => IshonchDesktop.Crm.DidoxContracts.ChooseKey(tin, ks, kNow, remembered)?.Serial;
+    Check(Pick("300000001", keys) == "77AA01", "ERI kalit: firma STIRi bo'yicha o'zi tanlanadi (muddati o'tgani hisobga olinmaydi)");
+    Check(Pick("300000009", keys) is null, "ERI kalit: firma kaliti yo'q — o'zi tanlanmaydi (ro'yxat chiqadi)");
+    var k1b = Key("ALFA MCHJ", "300000001", "77AA09", "2028.06.01");
+    Check(Pick("300000001", keys.Append(k1b)) is null, "ERI kalit: firmada ikki amaldagi kalit — foydalanuvchi tanlaydi");
+    Check(Pick("300000001", keys.Append(k1b), "77AA09") == "77AA09" && Pick("300000009", keys, "77AA03") == "77AA03",
+        "ERI kalit: oldin tanlangan kalit eslab qolinadi (boshqa shaxs kaliti ham)");
+    Check(Pick("300000001", keys, "77AA00") == "77AA01", "ERI kalit: eslab qolingan kalit muddati o'tgan bo'lsa — firmaning amaldagi kaliti");
+    var ordered = IshonchDesktop.Crm.DidoxContracts.OrderForPicker("300000001", keys, kNow);
+    Check(ordered[0].Serial == "77AA01" && ordered[^1].Serial == "77AA00", "ERI kalit: ro'yxatda firma kaliti tepada, muddati o'tgani oxirida");
+    Check(IshonchDesktop.Crm.EImzoKeyForm.Filter(keys, "gamma").Single().Serial == "77AA02" && IshonchDesktop.Crm.EImzoKeyForm.Filter(keys, "300000001 alfa").Count() == 2
+        && IshonchDesktop.Crm.EImzoKeyForm.Filter(keys, "valiyev").Single().Serial == "77AA03" && IshonchDesktop.Crm.EImzoKeyForm.Filter(keys, "").Count() == 4,
+        "ERI kalit: ro'yxatda qidiruv (nom, STIR, F.I.Sh)");
+    Check(IshonchDesktop.Crm.DidoxContracts.LoginError(404, "\"User not registered\"", "ALFA (300000001)").Contains("ro'yxatdan o'tmagan")
+        && IshonchDesktop.Crm.DidoxContracts.LoginError(423, "", "X").Contains("423") && IshonchDesktop.Crm.DidoxContracts.LoginError(422, "{\"error\":\"Eimzo fail\"}", "ALFA").Contains("Eimzo fail"),
+        "Didox ERI kirish: xato matni tushunarli");
+    Check(!IshonchDesktop.Crm.DidoxContracts.LoginError(401, "{\"token\":\"" + new string('A', 60) + "\"}", "X").Contains("AAAAAAAAAA"), "Didox ERI kirish: xato matnida uzun satr (token) chiqmaydi");
+
+    // Didox PDF: javobning o'zi PDF bo'lsa bayti-baytiga o'sha; JSON ichidagi base64 ochiladi; PDF bo'lmagani — null
+    var pdfBytes = System.Text.Encoding.ASCII.GetBytes("%PDF-1.7\n" + new string('x', 400) + "\n%%EOF");
+    Check(ReferenceEquals(IshonchDesktop.Crm.DidoxContracts.ExtractPdf(pdfBytes), pdfBytes), "Didox PDF: PDF javob o'zgartirilmasdan qaytadi");
+    var wrapped = System.Text.Encoding.UTF8.GetBytes("{\"data\":{\"file\":\"" + Convert.ToBase64String(pdfBytes) + "\"}}");
+    Check(IshonchDesktop.Crm.DidoxContracts.ExtractPdf(wrapped) is { } unwrapped && unwrapped.SequenceEqual(pdfBytes), "Didox PDF: JSON ichidagi base64 PDF ochiladi (bayti-baytiga)");
+    Check(IshonchDesktop.Crm.DidoxContracts.ExtractPdf(System.Text.Encoding.UTF8.GetBytes("{\"error\":\"Unauthorized. Invalid user key\"}")) is null
+        && IshonchDesktop.Crm.DidoxContracts.ExtractPdf(System.Text.Encoding.UTF8.GetBytes("<html><body>502 Bad Gateway</body></html>")) is null
+        && IshonchDesktop.Crm.DidoxContracts.ExtractPdf(Array.Empty<byte>()) is null, "Didox PDF: xato javobi PDF deb olinmaydi");
+    Check(IshonchDesktop.Crm.DidoxContracts.IsPdf(new byte[] { 0xEF, 0xBB, 0xBF }.Concat(pdfBytes).ToArray()), "Didox PDF: boshida BOM bo'lsa ham PDF");
+
+    // Skaner (rasm) PDF: sahifa yo'nalishi — to'g'ri o'qilgan matn tanish so'zlarga boy, teskari o'qilgani bema'ni
+    var upright = "ДОГОВОР поставки № 15 Поставщик обязуется передать Покупателю товар. Оплата производится в сумах на счет в банке, МФО 00401";
+    var garbage = string.Join(" ", Enumerable.Repeat("ьнэгжоV дошюу ччпьмаdо хипнэqо", 30));
+    int Tok(string t) => System.Text.RegularExpressions.Regex.Matches(t, @"(?<![\p{L}\d])(?:\p{L}{3,}|\d{2,})(?![\p{L}\d])").Count;
+    Check(!IshonchDesktop.Crm.PdfOcr.Suspicious(Tok(upright), IshonchDesktop.Crm.PdfOcr.KnownWords(upright))
+        && IshonchDesktop.Crm.PdfOcr.Suspicious(Tok(garbage), IshonchDesktop.Crm.PdfOcr.KnownWords(garbage))
+        && IshonchDesktop.Crm.PdfOcr.Suspicious(0, 0) && IshonchDesktop.Crm.PdfOcr.Quality(upright) > IshonchDesktop.Crm.PdfOcr.Quality(garbage),
+        "skaner PDF: teskari/yonbosh o'qilgan sahifa aniqlanadi (burib qayta o'qish uchun)");
     // Firma nomi: CRM dagi nom bazalar ro'yxatidagi bilan (qavsdagi izoh, tutuq belgisi, MCHJ/МЧЖ farqi)
     string NN(string s) => IshonchDesktop.Crm.DidoxContracts.NormName(s);
     Check(NN("EVOLUTION NETWORKS") == NN("EVOLUTION NETWORKS (DONT WASTE TIME)") && NN("FARG'ONA ISHONCH SAVDO MCHJ") == NN("FARGONA ISHONCH SAVDO")
