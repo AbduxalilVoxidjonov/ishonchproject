@@ -1,7 +1,8 @@
-﻿using System.Net;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using IshonchDesktop.Cheklar;
 using IshonchDesktop.Elektr;
 using IshonchDesktop.Models;
 using IshonchDesktop.Update;
@@ -716,20 +717,116 @@ Console.WriteLine("CRM shartnoma PDF shabloni (OCR)");
     nowMap.Remove("b");
     Check(!IshonchDesktop.Crm.CrmWatcher.Still(chB, nowMap), "kuzatuv: Бухгалтерия'dan chiqsa xabar o'zi ketadi");
 
-    // Didox paroli va sessiyasi: DPAPI bilan saqlanadi, faylda ochiq matn yo'q
-    var oldPf = IshonchDesktop.Crm.DidoxContracts.PasswordFile;
-    IshonchDesktop.Crm.DidoxContracts.PasswordFile = Path.Combine(Path.GetTempPath(), "ish-didox-" + Guid.NewGuid().ToString("N") + ".dat");
+    // Didox sessiyalari: har firma (STIR) uchun alohida, DPAPI bilan saqlanadi, faylda ochiq matn yo'q; parol bilan kirish yo'q
+    var oldTf = IshonchDesktop.Crm.DidoxContracts.TokensFile;
+    IshonchDesktop.Crm.DidoxContracts.TokensFile = Path.Combine(Path.GetTempPath(), "ish-didox-" + Guid.NewGuid().ToString("N") + ".dat");
     try
     {
-        Check(IshonchDesktop.Crm.DidoxContracts.OwnPassword() == "", "Didox paroli: saqlanmagan — bo'sh");
-        IshonchDesktop.Crm.DidoxContracts.SaveOwnPassword("Sinov#parol-123");
-        var pwRaw = File.ReadAllBytes(IshonchDesktop.Crm.DidoxContracts.PasswordFile);
-        Check(IshonchDesktop.Crm.DidoxContracts.OwnPassword() == "Sinov#parol-123" && !System.Text.Encoding.UTF8.GetString(pwRaw).Contains("Sinov#parol"),
-            "Didox paroli: shifrlab saqlanadi va o'qiladi (faylda ochiq matn yo'q)");
-        IshonchDesktop.Crm.DidoxContracts.ForgetOwnPassword();
-        Check(IshonchDesktop.Crm.DidoxContracts.OwnPassword() == "", "Didox paroli: noto'g'ri bo'lsa o'chiriladi");
+        Check(IshonchDesktop.Crm.DidoxContracts.SavedSessions().Count == 0, "Didox sessiyasi: saqlanmagan — bo'sh");
+        IshonchDesktop.Crm.DidoxContracts.SaveSession("300000001", "Sinov-token-AAA", "KALIT01");
+        IshonchDesktop.Crm.DidoxContracts.SaveSession("300000002", "Sinov-token-BBB", null);
+        var ss = IshonchDesktop.Crm.DidoxContracts.SavedSessions();
+        var rawTok = System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(IshonchDesktop.Crm.DidoxContracts.TokensFile));
+        Check(ss.Count == 2 && ss["300000001"].Token == "Sinov-token-AAA" && ss["300000001"].Key == "KALIT01" && ss["300000002"].Token == "Sinov-token-BBB"
+            && ss["300000001"].At is not null && !rawTok.Contains("Sinov-token"),
+            "Didox sessiyasi: har firma alohida saqlanadi (ikkinchisi birinchisini o'chirmaydi), faylda ochiq matn yo'q");
+        // Shu firmaga qayta kirilganda (kalit ko'rsatilmasa) oldin tanlangan kalit eslab qolinadi; boshqa firma sessiyasi joyida
+        IshonchDesktop.Crm.DidoxContracts.SaveSession("300000001", "Sinov-token-CCC", null);
+        ss = IshonchDesktop.Crm.DidoxContracts.SavedSessions();
+        Check(ss["300000001"].Token == "Sinov-token-CCC" && ss["300000001"].Key == "KALIT01" && ss["300000002"].Token == "Sinov-token-BBB",
+            "Didox sessiyasi: yangilanganda tanlangan kalit saqlanadi, boshqa firmaniki o'zgarmaydi");
+        IshonchDesktop.Crm.DidoxContracts.ForgetSessions();
+        Check(IshonchDesktop.Crm.DidoxContracts.SavedSessions().Count == 0, "Didox sessiyasi: tozalash hammasini o'chiradi");
+        Check(typeof(IshonchDesktop.Crm.DidoxContracts).GetMembers(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance)
+            .All(m => !m.Name.Contains("Password", StringComparison.OrdinalIgnoreCase)), "Didox: parol bilan kirish kodi qolmagan");
     }
-    finally { try { File.Delete(IshonchDesktop.Crm.DidoxContracts.PasswordFile); } catch { } IshonchDesktop.Crm.DidoxContracts.PasswordFile = oldPf; }
+    finally { try { File.Delete(IshonchDesktop.Crm.DidoxContracts.TokensFile); } catch { } IshonchDesktop.Crm.DidoxContracts.TokensFile = oldTf; }
+
+    // ERI kalit (E-IMZO): alias satridan egasi, STIR, JShShIR va muddat
+    IshonchDesktop.Crm.EImzoCert Key(string org, string tin, string serial, string to, string pinfl = "30101900000017", string cn = "KARIMOV ALI VALI O‘G‘LI") =>
+        new("C:\\", "DSKEYS", serial + ".pfx", $"cn={cn},name=ali,surname=karimov,l=toshkent,st=toshkent,c=uz,o={org}"
+            + $",1.2.860.3.16.1.2={pinfl},t=direktor" + (tin.Length > 0 ? $",1.2.860.3.16.1.1={tin}" : "") + $",serialnumber={serial},validfrom=2025.01.01 10:00:00,validto={to} 10:00:00");
+    var kNow = new DateTime(2026, 12, 2);
+    var k1 = Key("\"ALFA, BETA\" MCHJ", "300000001", "77aa01", "2027.06.01");
+    Check(k1.OrgTin == "300000001" && k1.Pinfl == "30101900000017" && k1.Serial == "77AA01" && k1.Org == "\"ALFA, BETA\" MCHJ"
+        && k1.ValidTo == new DateTime(2027, 6, 1, 10, 0, 0) && !k1.IsExpired(kNow) && k1.Position == "direktor" && k1.PersonId == "30101900000017",
+        "ERI kalit: alias dan STIR, JShShIR, raqam, muddat (nom ichidagi vergul buzmaydi)");
+    Check(k1.PersonName == "Karimov Ali Vali o‘g‘li" && k1.Title == "\"ALFA, BETA\" MCHJ — Karimov Ali Vali o‘g‘li", "ERI kalit: egasi ismi oddiy yozuvda");
+    var kOld = Key("ALFA MCHJ", "300000001", "77AA00", "2026.01.01");
+    var kOther = Key("GAMMA MCHJ", "300000002", "77AA02", "2028.01.01");
+    var kPerson = Key("", "", "77AA03", "2028.01.01", "30101900000025", "VALIYEV VALI");
+    var keys = new[] { kOther, kOld, k1, kPerson };
+    Check(kOld.IsExpired(kNow) && kPerson.OrgTin == "" && kPerson.PersonId == "30101900000025", "ERI kalit: muddati o'tgan va jismoniy shaxs kaliti");
+    string? Pick(string tin, IEnumerable<IshonchDesktop.Crm.EImzoCert> ks, string? remembered = null) => IshonchDesktop.Crm.DidoxContracts.ChooseKey(tin, ks, kNow, remembered)?.Serial;
+    Check(Pick("300000001", keys) == "77AA01", "ERI kalit: firma STIRi bo'yicha o'zi tanlanadi (muddati o'tgani hisobga olinmaydi)");
+    Check(Pick("300000009", keys) is null, "ERI kalit: firma kaliti yo'q — o'zi tanlanmaydi (ro'yxat chiqadi)");
+    var k1b = Key("ALFA MCHJ", "300000001", "77AA09", "2028.06.01");
+    Check(Pick("300000001", keys.Append(k1b)) is null, "ERI kalit: firmada ikki amaldagi kalit — foydalanuvchi tanlaydi");
+    Check(Pick("300000001", keys.Append(k1b), "77AA09") == "77AA09" && Pick("300000009", keys, "77AA03") == "77AA03",
+        "ERI kalit: oldin tanlangan kalit eslab qolinadi (boshqa shaxs kaliti ham)");
+    Check(Pick("300000001", keys, "77AA00") == "77AA01", "ERI kalit: eslab qolingan kalit muddati o'tgan bo'lsa — firmaning amaldagi kaliti");
+    var ordered = IshonchDesktop.Crm.DidoxContracts.OrderForPicker("300000001", keys, kNow);
+    Check(ordered[0].Serial == "77AA01" && ordered[^1].Serial == "77AA00", "ERI kalit: ro'yxatda firma kaliti tepada, muddati o'tgani oxirida");
+    Check(IshonchDesktop.Crm.EImzoKeyForm.Filter(keys, "gamma").Single().Serial == "77AA02" && IshonchDesktop.Crm.EImzoKeyForm.Filter(keys, "300000001 alfa").Count() == 2
+        && IshonchDesktop.Crm.EImzoKeyForm.Filter(keys, "valiyev").Single().Serial == "77AA03" && IshonchDesktop.Crm.EImzoKeyForm.Filter(keys, "").Count() == 4,
+        "ERI kalit: ro'yxatda qidiruv (nom, STIR, F.I.Sh)");
+    Check(IshonchDesktop.Crm.DidoxContracts.LoginError(404, "\"User not registered\"", "ALFA (300000001)").Contains("ro'yxatdan o'tmagan")
+        && IshonchDesktop.Crm.DidoxContracts.LoginError(423, "", "X").Contains("423") && IshonchDesktop.Crm.DidoxContracts.LoginError(422, "{\"error\":\"Eimzo fail\"}", "ALFA").Contains("Eimzo fail"),
+        "Didox ERI kirish: xato matni tushunarli");
+    Check(!IshonchDesktop.Crm.DidoxContracts.LoginError(401, "{\"token\":\"" + new string('A', 60) + "\"}", "X").Contains("AAAAAAAAAA"), "Didox ERI kirish: xato matnida uzun satr (token) chiqmaydi");
+
+    // Didox PDF: javobning o'zi PDF bo'lsa bayti-baytiga o'sha; JSON ichidagi base64 ochiladi; PDF bo'lmagani — null
+    var pdfBytes = System.Text.Encoding.ASCII.GetBytes("%PDF-1.7\n" + new string('x', 400) + "\n%%EOF");
+    Check(ReferenceEquals(IshonchDesktop.Crm.DidoxContracts.ExtractPdf(pdfBytes), pdfBytes), "Didox PDF: PDF javob o'zgartirilmasdan qaytadi");
+    var wrapped = System.Text.Encoding.UTF8.GetBytes("{\"data\":{\"file\":\"" + Convert.ToBase64String(pdfBytes) + "\"}}");
+    Check(IshonchDesktop.Crm.DidoxContracts.ExtractPdf(wrapped) is { } unwrapped && unwrapped.SequenceEqual(pdfBytes), "Didox PDF: JSON ichidagi base64 PDF ochiladi (bayti-baytiga)");
+    Check(IshonchDesktop.Crm.DidoxContracts.ExtractPdf(System.Text.Encoding.UTF8.GetBytes("{\"error\":\"Unauthorized. Invalid user key\"}")) is null
+        && IshonchDesktop.Crm.DidoxContracts.ExtractPdf(System.Text.Encoding.UTF8.GetBytes("<html><body>502 Bad Gateway</body></html>")) is null
+        && IshonchDesktop.Crm.DidoxContracts.ExtractPdf(Array.Empty<byte>()) is null, "Didox PDF: xato javobi PDF deb olinmaydi");
+    Check(IshonchDesktop.Crm.DidoxContracts.IsPdf(new byte[] { 0xEF, 0xBB, 0xBF }.Concat(pdfBytes).ToArray()), "Didox PDF: boshida BOM bo'lsa ham PDF");
+
+    // Skaner (rasm) PDF: sahifa yo'nalishi — to'g'ri o'qilgan matn tanish so'zlarga boy, teskari o'qilgani bema'ni
+    var upright = "ДОГОВОР поставки № 15 Поставщик обязуется передать Покупателю товар. Оплата производится в сумах на счет в банке, МФО 00401";
+    var garbage = string.Join(" ", Enumerable.Repeat("ьнэгжоV дошюу ччпьмаdо хипнэqо", 30));
+    int Tok(string t) => System.Text.RegularExpressions.Regex.Matches(t, @"(?<![\p{L}\d])(?:\p{L}{3,}|\d{2,})(?![\p{L}\d])").Count;
+    Check(!IshonchDesktop.Crm.PdfOcr.Suspicious(Tok(upright), IshonchDesktop.Crm.PdfOcr.KnownWords(upright))
+        && IshonchDesktop.Crm.PdfOcr.Suspicious(Tok(garbage), IshonchDesktop.Crm.PdfOcr.KnownWords(garbage))
+        && IshonchDesktop.Crm.PdfOcr.Suspicious(0, 0) && IshonchDesktop.Crm.PdfOcr.Quality(upright) > IshonchDesktop.Crm.PdfOcr.Quality(garbage),
+        "skaner PDF: teskari/yonbosh o'qilgan sahifa aniqlanadi (burib qayta o'qish uchun)");
+    // Shartnoma rekvizitlari: ikki ustun («СОТУВЧИ  СОТИБ ОЛУВЧИ») — har tomon o'z ustunidan, hujjatdagidek
+    {
+        IshonchDesktop.Crm.OcrLine RLn(double y, params (string t, double x)[] ws) =>
+            new(string.Join(" ", ws.Select(w => w.t)), ws.Select(w => new IshonchDesktop.Crm.OcrWord(w.t, w.x, y, 0.012 * w.t.Length, 0.012)).ToList());
+        var two = new IshonchDesktop.Crm.OcrPage([], 1000, 1400, [
+            RLn(0.30, ("1.1.", 0.10), ("Сотувчи", 0.14), ("товарни", 0.25), ("Сотиб", 0.36), ("олувчига", 0.43), ("етказиб", 0.53), ("беради", 0.62), ("ва", 0.70), ("ҳужжатларни", 0.73)),
+            RLn(0.60, ("“СОТУВЧИ”", 0.10)  , ("“СОТИБ", 0.55), ("ОЛУВЧИ”", 0.63)),
+            RLn(0.63, ("KELAJAK", 0.06), ("TREND", 0.16), ("MCHJ", 0.23), ("ISHONCH", 0.50), ("KREDIT", 0.60), ("SAVDO", 0.69)),
+            RLn(0.66, ("Х/Р:", 0.06), ("20208000207163416001", 0.11), ("Х/Р:20208000200214991002,", 0.50), ("МФО:00401", 0.80)),
+            RLn(0.69, ("МФО:00973", 0.06)),
+            RLn(0.80, ("6.1.", 0.06), ("Томонлар", 0.10), ("енгиб", 0.22), ("бўлмайдиган", 0.30), ("кучлар", 0.45), ("ҳолатида", 0.55), ("жавобгар", 0.66), ("эмас", 0.77)),
+        ]);
+        var r2 = IshonchDesktop.Crm.ContractRequisites.Find([two]);
+        Check(r2 is { Count: 2 } && r2[0].Title == "СОТУВЧИ" && r2[1].Title == "СОТИБ ОЛУВЧИ"
+            && r2[0].Lines.SequenceEqual(["KELAJAK TREND MCHJ", "Х/Р: 20208000207163416001", "МФО:00973"])
+            && r2[1].Lines.SequenceEqual(["ISHONCH KREDIT SAVDO", "Х/Р:20208000200214991002, МФО:00401"]),
+            "rekvizitlar: ikki ustun ajraladi, keyingi band («6.1. …») qo'shilmaydi, gap ichidagi «Сотувчи» sarlavha emas");
+        // Ustma-ust: «СПОНСОР:» … «СПОНСИРУЕМЫЙ:» …; Didox'ning o'z varag'i shartnomaning rekvizitlari deb olinmaydi
+        var stacked = new IshonchDesktop.Crm.OcrPage([], 1000, 1400, [
+            RLn(0.50, ("СПОНСОР:", 0.14)), RLn(0.52, ("Наменование:", 0.14), ("ISHONCH", 0.30)), RLn(0.54, ("Х/Р:", 0.14), ("20208000000214991001", 0.20)),
+            RLn(0.56, ("СПОНСИРУЕМЫЙ:", 0.14)), RLn(0.58, ("ИНН:", 0.14), ("207191323", 0.20)),
+        ]);
+        var didoxPage = new IshonchDesktop.Crm.OcrPage([], 1000, 1400, [
+            RLn(0.10, ("ЕТКАЗИБ", 0.05), ("БЕРУВЧИ", 0.15), ("СОТИБ", 0.55), ("ОЛУВЧИ", 0.65)),
+            RLn(0.12, ("СТИР", 0.05), ("207191323", 0.10), ("СТИР", 0.55), ("302590974", 0.60)),
+            RLn(0.20, ("Ҳужжат", 0.05), ("ҳақида", 0.12), ("маълумот", 0.20)),
+        ]);
+        var rs = IshonchDesktop.Crm.ContractRequisites.Find([didoxPage, stacked]);
+        Check(rs is { Count: 2 } && rs[0].Title == "СПОНСОР" && rs[1].Title == "СПОНСИРУЕМЫЙ"
+            && rs[0].Lines.SequenceEqual(["Наменование: ISHONCH", "Х/Р: 20208000000214991001"]) && rs[1].Lines.SequenceEqual(["ИНН: 207191323"]),
+            "rekvizitlar: ustma-ust yozilgani ham, Didox varag'idan oldin shartnomaning o'zi");
+        Check(IshonchDesktop.Crm.ContractRequisites.Find([didoxPage]) is { Count: 2 } only && only[0].Title == "ЕТКАЗИБ БЕРУВЧИ",
+            "rekvizitlar: shartnomada blok bo'lmasa — Didox varag'idagi tomonlar");
+    }
     // Firma nomi: CRM dagi nom bazalar ro'yxatidagi bilan (qavsdagi izoh, tutuq belgisi, MCHJ/МЧЖ farqi)
     string NN(string s) => IshonchDesktop.Crm.DidoxContracts.NormName(s);
     Check(NN("EVOLUTION NETWORKS") == NN("EVOLUTION NETWORKS (DONT WASTE TIME)") && NN("FARG'ONA ISHONCH SAVDO MCHJ") == NN("FARGONA ISHONCH SAVDO")
@@ -952,6 +1049,143 @@ Console.WriteLine("Telegram bot (xatolar):");
         IshonchDesktop.Models.ProblemLog.FilePath = oldPath;
         try { Directory.Delete(dir, true); } catch { }
     }
+}
+
+Console.WriteLine("Soliqdan cheklar: IKPU bo'yicha sotuv va 1C kirimi bilan solishtirish");
+{
+    var dir = Path.Combine(tmp, "cheklar");
+    var fmDir = Path.Combine(dir, "FIRMA (300000001)", "VG1 (Faol)", "2026");
+    Directory.CreateDirectory(fmDir);
+    Directory.CreateDirectory(Path.Combine(dir, "_IKPU_hisobot"));
+    string[] head = ["Маҳсулот ИДси", "ФМ рақами", "Чек санаси", "Чек рақами", "Маҳсулот номи", "Миқдори", "Нархи", "Маҳсулот коди", "Чек тури"];
+    byte[] Book(params object?[][] rows)
+    {
+        var s = new IshonchCore.Office.XlsxSheet("Cheklar");
+        s.Add(true, head);
+        foreach (var r in rows) s.Add(false, r);
+        return IshonchCore.Office.XlsxWriter.Write([s]);
+    }
+    const string A = "08517001001000000", B = "09403001012000000";
+    File.WriteAllBytes(Path.Combine(fmDir, "01-Yanvar.xlsx"), Book(
+        ["1", "VG1", "05.01.2026 10:00:00", 11, "Telefon", 3, 1000, A, "Сотув"],
+        ["2", "VG1", "06.01.2026 11:00:00", 12, "Shkaf", 2, 500, B, "Сотув"],
+        ["3", "VG1", "07.01.2026 12:00:00", 13, "Telefon", 1, 1000, A, "Қайтариш"],
+        ["4", "VG1", "08.01.2026 12:00:00", 14, "Telefon", 9, 1000, A, "Аванс"]));
+    File.WriteAllBytes(Path.Combine(fmDir, "02-Fevral.xlsx"), Book(
+        ["5", "VG1", "03.02.2026 09:00:00", 21, "Telefon", 4, 1000, A, "Сотув"],
+        ["1", "VG1", "05.01.2026 10:00:00", 11, "Telefon", 3, 1000, A, "Сотув"]));   // takror qator — bir marta olinadi
+    File.WriteAllBytes(Path.Combine(dir, "_IKPU_hisobot", "IKPU_eski.xlsx"), Book(["9", "VG1", "03.02.2026 09:00:00", 99, "x", 100, 1, A, "Сотув"]));
+
+    var sales = IkpuLimit.LoadSales(dir);
+    Check(sales.Files == 2 && sales.Lines.Count == 4, "cheklar: 2 fayl, takror va hisobot papkasi o'tkazib yuborildi, avans hisobga olinmadi");
+    Check(sales.Ignored.GetValueOrDefault("Аванс") == 1, "hisobga olinmagan turlar sanaldi");
+    Check(sales.Lines.Any(l => l.Ikpu == A && l.Q == -1), "qaytarish manfiy");
+
+    var only = IkpuLimit.Compute(null, sales, "2026-01", "2026-03");
+    var ra = only.Rows.Single(r => r.Ikpu == A);
+    Check(!only.HasKirim && only.Months.Count == 3 && ra.S[0] == 2 && ra.S[1] == 4 && ra.S[2] == 0 && ra.PeriodS == 6 && ra.N[0] == 2,
+        "faqat sotuv: IKPU × oy (yanvar 3−1=2, fevral 4)");
+    Check(only.Summary.Sold == 2 && only.Rows.All(r => !r.Missing && r.OverMonths.Count == 0), "kirimsiz — oshgan/yo'q belgilanmaydi");
+
+    // 1C kirim: shablon ko'rinishi (oydagi kirim)
+    var k = new IshonchCore.Office.XlsxSheet("Kirim");
+    k.Add(true, "IKPU", "Tovar nomi", "Oy", "Kirim miqdori", "1C kodi");
+    k.Add(false, A, "Uyali telefonlar", new DateOnly(2026, 1, 1), 5, "00-1");
+    var kirimPath = Path.Combine(tmp, "kirim.xlsx");
+    File.WriteAllBytes(kirimPath, IshonchCore.Office.XlsxWriter.Write([k]));
+    var kirim = IkpuLimit.LoadKirim(kirimPath);
+    Check(kirim.Format == "shablon" && kirim.Items[A].K["2026-01"] == 5 && kirim.Items[A].Codes.Contains("00-1"), "1C kirim shabloni o'qildi");
+    var cmp = IkpuLimit.Compute(kirim, sales, "2026-01", "2026-02");
+    var ca = cmp.Rows.Single(r => r.Ikpu == A);
+    Check(ca.Q[0] == 3 && ca.Q[1] == -1 && ca.Lim[0] == -1 && ca.OverMonths.SequenceEqual(["2026-02"]) && ca.Over == 1,
+        "solishtirish: yanvar qoldiq 3, fevral −1 (oshgan), yanvar limiti keyingi oyni hisobga oladi");
+    Check(cmp.Rows.Single(r => r.Ikpu == B).Missing && cmp.Summary.Missing == 1 && cmp.Summary.Over == 1, "1C da yo'q IKPU ajratildi");
+
+    // Jamlanma ko'rinish: oylar ustunlari, qiymat — oy oxirigacha jami kirim
+    var w = new IshonchCore.Office.XlsxSheet("SWOD");
+    w.Add(true, "IKPU", "Наименование", new DateOnly(2026, 1, 31), new DateOnly(2026, 2, 28));
+    w.Add(false, B, "Shkaf", 10, 15);
+    var widePath = Path.Combine(tmp, "swod.xlsx");
+    File.WriteAllBytes(widePath, IshonchCore.Office.XlsxWriter.Write([w]));
+    var wide = IkpuLimit.LoadKirim(widePath);
+    Check(wide.Format == "jamlanma" && wide.Items[B].K["2026-01"] == 10 && wide.Items[B].K["2026-02"] == 5 && wide.Items[B].Name == "Shkaf",
+        "jamlanma: jami kirim oyma-oy kirimga aylantirildi");
+
+    var xlsx = IkpuLimit.Export(cmp, sales, "FIRMA");
+    Check(xlsx.Length > 0 && xlsx[0] == (byte)'P', "Excel hisobot yozildi");
+    var tplPath = Path.Combine(tmp, "shablon.xlsx");
+    File.WriteAllBytes(tplPath, IkpuLimit.Template());
+    Check(IkpuLimit.LoadKirim(tplPath).Items.Count == 2, "shablon o'zi 1C kirim fayli sifatida o'qiladi");
+    Check(CheklarHost.MonthRanges(new DateOnly(2026, 1, 15), new DateOnly(2026, 3, 10)).Select(x => $"{x.From:dd.MM}-{x.To:dd.MM}").SequenceEqual(["15.01-31.01", "01.02-28.02", "01.03-10.03"]),
+        "davr oylarga bo'linadi");
+
+    // Fiskal modul bo'yicha, markirovka kodi ustuni, qo'lda belgilangan tur
+    var dir2 = Path.Combine(tmp, "cheklar2", "F");
+    Directory.CreateDirectory(dir2);
+    string[] head2 = [.. head, "Маркировка коди"];
+    var sh2 = new IshonchCore.Office.XlsxSheet("Cheklar");
+    sh2.Add(true, head2);
+    sh2.Add(false, "1", "VG1", "05.01.2026 10:00:00", 11, "Shkaf", 2, 500, B, "Сотув", "");
+    sh2.Add(false, "2", "VG2", "06.01.2026 10:00:00", 12, "Shkaf", 3, 500, B, "Сотув", "");
+    sh2.Add(false, "3", "VG2", "07.01.2026 10:00:00", 13, "Telefon", 1, 1000, A, "Сотув", "0104780000000001215abcdefgh");
+    File.WriteAllBytes(Path.Combine(dir2, "01-Yanvar.xlsx"), IshonchCore.Office.XlsxWriter.Write([sh2]));
+    var sales2 = IkpuLimit.LoadSales(Path.Combine(tmp, "cheklar2"));
+    Check(sales2.Lines.Count(l => l.Mk) == 1 && sales2.Lines.Single(l => l.Mk).Ikpu == A, "markirovka kodi ustuni o'qildi");
+    Check(sales2.Lines.Single(l => l.Mk).Mc == "0104780000000001215abcdefgh" && sales2.Lines.Count(l => l.Mc == "") == 2, "markirovka kodining o'zi saqlandi");
+    var fmRes = IkpuLimit.Compute(null, sales2, "2026-01", "2026-01");
+    var rb = fmRes.Rows.Single(r => r.Ikpu == B);
+    Check(rb.ByFm!["VG1"][0] == 2 && rb.ByFm["VG2"][0] == 3 && rb.ByFmN!["VG2"][0] == 1 && rb.S[0] == 5, "FM bo'yicha oyma-oy sotuv");
+    Check(fmRes.Summary.AllFms!.SequenceEqual(["VG1", "VG2"]), "barcha FM ro'yxati");
+    var ra2 = fmRes.Rows.Single(r => r.Ikpu == A);
+    Check(ra2.Kind == "m" && rb.Kind == "u" && fmRes.Summary.Marked == 1, "tur faqat chekdan: kod bor — markirovkali, yo'q — markirovkasiz");
+    var eski = fmRes with { Rows = fmRes.Rows.Select(r => r with { Kind = "m" }).ToList() };
+    var marked = IkpuLimit.WithKinds(eski, sales2);
+    Check(marked.Rows.Single(r => r.Ikpu == B).Kind == "u" && marked.Summary.Marked == 1 && marked.At == fmRes.At, "saqlangan hisobda tur cheklardan qayta olinadi");
+    Check(IkpuLimit.LinesFor(sales2, B, "2026-01", "2026-01", "2026-01", "VG2").Count == 1, "cheklar FM bo'yicha");
+
+    // FM holati papka nomidan, kirilgan bo'lsa — my.soliq.uz ro'yxatidan
+    Directory.CreateDirectory(Path.Combine(dir, "FIRMA (300000001)", "VG2 (Nofaol)", "2026"));
+    var fst = CheklarHost.FmStatusOf(dir);
+    Check(fst["VG1"] && !fst["VG2"] && fst.Count == 2, "FM holati papka nomidan: Faol / Nofaol");
+    Check(!CheklarHost.FmStatusOf(dir, [new SoliqTerminal("VG1", false, "", "")])["VG1"], "my.soliq.uz ro'yxati papka nomidan ustun");
+
+    // Firma: papka nomi va cheklardagi STIR tanlangan firmaniki bo'lishi shart
+    var firmRoot = Path.Combine(tmp, "firmalar");
+    var f1 = Path.Combine(firmRoot, "BIRINCHI MCHJ (300000001)", "VG1 (Faol)", "2026");
+    var f2 = Path.Combine(firmRoot, "IKKINCHI MCHJ (300000002)", "VG9 (Faol)", "2026");
+    Directory.CreateDirectory(f1); Directory.CreateDirectory(f2);
+    string[] head3 = ["Маҳсулот ИДси", "СТИР/\nЖИШШР", "ФМ рақами", "Чек санаси", "Чек рақами", "Маҳсулот номи", "Миқдори", "Нархи", "Маҳсулот коди", "Воситачи СТИРи (ЖИШШРи)", "Чек тури"];
+    byte[] Book3(double stir)
+    {
+        var sh = new IshonchCore.Office.XlsxSheet("Cheklar");
+        sh.Add(true, head3);
+        sh.Add(false, "1", stir, "VG1", "05.01.2026 10:00:00", 11, "Telefon", 3, 1000, A, 999999999d, "Сотув");
+        return IshonchCore.Office.XlsxWriter.Write([sh]);
+    }
+    File.WriteAllBytes(Path.Combine(f1, "01-Yanvar.xlsx"), Book3(300000001));
+    File.WriteAllBytes(Path.Combine(f2, "01-Yanvar.xlsx"), Book3(300000002));
+    var fl = CheklarHost.FirmsIn(firmRoot);
+    Check(fl.Count == 2 && fl[0].Tin == "300000001" && fl[0].Name == "BIRINCHI MCHJ", "firmalar papkadan o'qildi");
+    Check(CheklarHost.FirmOfPath(f1)?.Tin == "300000001", "ichki papka qaysi firmaniki");
+    Check(IkpuLimit.LoadSales(Path.Combine(firmRoot, "BIRINCHI MCHJ (300000001)"), expectTin: "300000001").Lines.Count == 1, "o'z firmasining cheklari o'qildi (vositachi STIRi hisobga olinmaydi)");
+    await Throws<IkpuLimitException>(() => { IkpuLimit.LoadSales(Path.Combine(firmRoot, "BIRINCHI MCHJ (300000001)"), expectTin: "300000002"); return Task.CompletedTask; },
+        "cheklardagi STIR boshqa firmaniki — xatolik");
+    await Throws<InvalidOperationException>(() => { CheklarHost.CheckFolderForFirm(Path.Combine(firmRoot, "IKKINCHI MCHJ (300000002)"), "300000001", "BIRINCHI"); return Task.CompletedTask; },
+        "boshqa firmaning papkasi — xatolik");
+    await Throws<InvalidOperationException>(() => { CheklarHost.CheckFolderForFirm(firmRoot, "300000001", "BIRINCHI"); return Task.CompletedTask; },
+        "ichida bir nechta firma bor papka — xatolik");
+    CheklarHost.CheckFolderForFirm(Path.Combine(firmRoot, "BIRINCHI MCHJ (300000001)"), "300000001", "BIRINCHI");
+    Check(true, "o'z firmasining papkasi qabul qilinadi");
+
+    // Oxirgi hisob diskda saqlanadi va qayta o'qiladi
+    IkpuCache.Dir = tmp;
+    IkpuCache.Save("300000001", new IkpuCache.Data(cmp, sales, dir, kirimPath));
+    Check(IkpuCache.Load("300000002") is null, "boshqa firmaning hisobi yo'q");
+    var back2 = IkpuCache.Load("300000001")!;
+    var cb = back2.Res.Rows.Single(r => r.Ikpu == A);
+    Check(back2.Res.HasKirim && back2.Res.Months.SequenceEqual(cmp.Months) && cb.Q.SequenceEqual(ca.Q) && cb.OverMonths.SequenceEqual(ca.OverMonths)
+        && back2.Sales.Lines.Count == sales.Lines.Count && back2.Checks == dir && back2.Res.At == cmp.At && back2.Res.Summary.Over == cmp.Summary.Over,
+        "IKPU hisobi saqlandi va qayta o'qildi");
 }
 
 listener.Stop();

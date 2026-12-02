@@ -64,7 +64,7 @@ export function ChecksPage({ onNotify }: { onNotify: (text: string, tone: 'succe
   const total = info?.ready ?? 0;
 
   return (
-    <div className="mx-auto flex h-full max-w-6xl flex-col">
+    <div className="flex h-full flex-col">
       <PageHeader title="Hamma firmalar tekshiruvi"
         subtitle={info ? `${info.total} ta bazadan ${info.ready} tasida 1C login saqlangan — shular tekshiriladi` : 'Yuklanmoqda…'}>
         <Button icon={FileSpreadsheet} onClick={() => void exportExcel()} disabled={running || rows.length === 0}>Excel</Button>

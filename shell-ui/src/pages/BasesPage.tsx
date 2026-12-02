@@ -18,7 +18,7 @@ const columns: { key: FilterColumn; className: string }[] = [
 interface Menu { x: number; y: number; base: BaseInfo; column: FilterColumn; value: string }
 
 export function BasesPage({
-  bases, selected, query, setQuery, filter, setFilter, onSelect, onRun, onTogglePin, onReload, onOpenFile, onCopy,
+  bases, selected, query, setQuery, filter, setFilter, onSelect, onClearSelection, onRun, onTogglePin, onReload, onOpenFile, onCopy,
 }: {
   bases: BaseInfo[];
   selected: BaseInfo | null;
@@ -27,6 +27,8 @@ export function BasesPage({
   filter: ColumnFilter | null;
   setFilter: (f: ColumnFilter | null) => void;
   onSelect: (b: BaseInfo) => void;
+  /** Qatordan tashqariga (bo'sh joy, sarlavha, pastki qator) bosilganda — tanlov bekor qilinadi. */
+  onClearSelection: () => void;
   onRun: (a: ActionDef, base?: BaseInfo) => void;
   onTogglePin: (b: BaseInfo) => void;
   onReload: () => void;
@@ -100,6 +102,23 @@ export function BasesPage({
     onSelect(b);
     setMenu({ x: Math.min(e.clientX, window.innerWidth - 270), y: Math.min(e.clientY, window.innerHeight - 260), base: b, column, value: columnValue(b, column) });
   };
+
+  /*
+   * Oynaning istalgan joyiga (menyu, tepa panel, jadval sarlavhasi, bo'sh joylar…) bosilsa — tanlov yo'qoladi. Faqat biror
+   * vazifa bajaradigan joylar (baza qatori, tugma, maydon, havola, menyu, dialog) tanlovni saqlaydi.
+   */
+  const clearRef = useRef(onClearSelection);
+  clearRef.current = onClearSelection;
+  useEffect(() => {
+    const onDocClick = (e: globalThis.MouseEvent) => {
+      const t = e.target as Element | null;
+      if (!t || !t.isConnected) return;
+      if (t.closest('tr[data-id], button, input, select, textarea, a, label, [role="menu"], [role="dialog"], [data-keep-selection]')) return;
+      clearRef.current();
+    };
+    document.addEventListener('click', onDocClick);
+    return () => document.removeEventListener('click', onDocClick);
+  }, []);
 
   return (
     <div className="flex h-full min-h-0 gap-5">

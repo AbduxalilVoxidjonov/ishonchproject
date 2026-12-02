@@ -91,6 +91,7 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
     public BaseEntry? FindBase(int id) => store.Bases.FirstOrDefault(b => b.Id == id);
 
     public virtual void SelectBase(BaseEntry b) => selectedId = b.Id;
+    public virtual void ClearSelection() => selectedId = null;
 
     public void SetPinned(BaseEntry b, bool pinned)
     {
@@ -584,13 +585,6 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
     {
         Marking.UnsellableStore.Remove(keys.Select(k => new Marking.UnsellableCode { Inn = k.Inn, Db = k.Db, Code = k.Code }));
         Log.Write($"Sotib bo'lmaydigan kodlardan o'chirildi: {keys.Count} ta");
-    }
-
-    public ReportTable PreviewReceipts(byte[] file, string fileName, string ourInn)
-    {
-        var receipts = SoliqReceiptsParser.Parse(file, fileName);
-        Log.Write($"Soliq cheklari (ko'rish): {receipts.Count} chek, {fileName}");
-        return Remember(null, SoliqReceiptsParser.DailySummary(receipts, ourInn));
     }
 
     public async Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, string? account, CancellationToken ct)
