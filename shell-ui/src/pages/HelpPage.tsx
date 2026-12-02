@@ -191,7 +191,46 @@ function OneCBasesSection({ bases, selected, mac }: { bases: BaseInfo[]; selecte
   );
 }
 
-export function HelpPage({ app, update, bases, selected, onHelp, onCheckUpdate, onInstallUpdate }: {
+/** Yangilash paroli: bir marta kiritiladi, kompyuterda shifrlab saqlanadi; keyin yangilanishlar shu orqali olinadi. */
+function UpdatePassword({ saved, busy, onSave }: { saved: boolean; busy: boolean; onSave: (token: string) => void }) {
+  const [value, setValue] = useState('');
+  const submit = () => {
+    if (!value.trim()) return;
+    onSave(value.trim());
+    setValue('');
+  };
+  return (
+    <div className="mt-4 border-t border-slate-200 pt-4 dark:border-slate-700">
+      <label htmlFor="update-password" className="text-sm font-medium text-slate-700 dark:text-slate-200">Yangilash paroli</label>
+      <div className="mt-1.5 flex gap-2">
+        <input
+          id="update-password"
+          type="password"
+          autoComplete="off"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
+          placeholder={saved ? 'Saqlangan — almashtirish uchun yangisini kiriting' : 'Parolni kiriting'}
+          className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-brand-500 dark:border-slate-600 dark:bg-slate-800 dark:text-white"
+        />
+        <Button variant="primary" onClick={submit} disabled={busy || !value.trim()}>Saqlash</Button>
+      </div>
+      <p className={`mt-1.5 text-xs ${saved ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500'}`}>
+        {saved
+          ? '✓ Parol saqlangan — yangilanishlar shu orqali olinadi.'
+          : 'Bir marta kiritiladi: shu kompyuterda shifrlab saqlanadi va yangilanishlar shu orqali olinadi.'}
+      </p>
+      {saved && (
+        <button onClick={() => onSave('')} className="mt-1 text-xs text-slate-500 underline-offset-2 hover:text-red-600 hover:underline">
+          Saqlangan parolni o'chirish
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function HelpPage({ app, update, bases, selected, onHelp, onCheckUpdate, onInstallUpdate, onSaveUpdateToken }: {
+  onSaveUpdateToken: (token: string) => void;
   app: AppInfo;
   update: UpdateStatus;
   bases: BaseInfo[];
@@ -202,7 +241,7 @@ export function HelpPage({ app, update, bases, selected, onHelp, onCheckUpdate, 
 }) {
   return (
     <div className="mx-auto max-w-4xl pb-6">
-      <PageHeader title="Sozlamalar" subtitle={`${app.name} · versiya ${app.version}`} />
+      <PageHeader title={app.full === false ? 'Yangilanish' : 'Sozlamalar'} subtitle={`${app.name} · versiya ${app.version}`} />
 
       {app.full !== false && (
         <>
@@ -231,6 +270,7 @@ export function HelpPage({ app, update, bases, selected, onHelp, onCheckUpdate, 
                   </Button>}
               <Button icon={Settings2} onClick={() => onHelp('updateSettings')}>Sozlamalar</Button>
             </div>
+            <UpdatePassword saved={!!update.hasToken} busy={update.checking} onSave={onSaveUpdateToken} />
           </Card>
 
           <Card className="p-5">

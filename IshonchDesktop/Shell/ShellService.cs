@@ -48,7 +48,11 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
     protected abstract void Reveal(string path);
 
     public int? SelectedId => selectedId;
-    public UpdateDto Update { get => update; set => update = value; }
+    public UpdateDto Update
+    {
+        get => update with { HasToken = !string.IsNullOrEmpty(settings.UpdateTokenProtected) };
+        set => update = value;
+    }
 
     /// <summary>Fon ishlari: daqiqalik taymer, MCP server, bilimlar bazasini oldindan yuklash.</summary>
     public void Start()
@@ -81,7 +85,7 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
             new AppDto(AppInfo.DisplayName, AppInfo.Text, AppInfo.SupportPhone, AppInfo.SupportTelegram, Paths.AppData, OperatingSystem.IsWindows() ? "windows" : "mac", FullUi),
             store.Bases.Select(b => ShellProtocol.ToDto(b, pins)).ToList(),
             selectedId is int id && store.Bases.Any(b => b.Id == id) ? id : null,
-            update);
+            Update);
     }
 
     public BaseEntry? FindBase(int id) => store.Bases.FirstOrDefault(b => b.Id == id);
@@ -107,6 +111,7 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
     public abstract void OpenBasesFile();
     public abstract void CheckUpdates();
     public abstract void InstallUpdate();
+    public virtual void SetUpdateToken(string token) { }
     public abstract void Help(string action);
     public abstract void Copy(string text);
 

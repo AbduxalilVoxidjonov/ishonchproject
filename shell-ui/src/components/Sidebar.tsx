@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { Ban, BarChart3, CalendarCheck, ChevronDown, LayoutGrid, Receipt, History, ListChecks, Moon, Settings, Sparkles, Sun, Users, type LucideIcon } from 'lucide-react';
+import { Ban, BarChart3, CalendarCheck, ChevronDown, LayoutGrid, Receipt, History, ListChecks, Moon, RefreshCw, Settings, Sparkles, Sun, Users, type LucideIcon } from 'lucide-react';
 import { actions, type ActionDef, type SectionId } from '../lib/actions';
 import { cx } from './ui';
 
 /**
- * Chap menyu: to'q yashil fon, ikki guruh — «Asosiy» (faqat bazalar) va «Yo'nalishlar» (hisobotlar, tekshiruvlar, E-POS,
- * AI, tarix, kundalik nazorat, sozlamalar). «Yo'nalishlar» yopilib-ochiladi: boshida yopiq, ochilsa — foydalanuvchi o'zi
+ * Chap menyu: to'q yashil fon, ikki guruh — «Asosiy» (bazalar, tezkor amallar, yangilanish/sozlamalar) va «Yo'nalishlar» (hisobotlar,
+ * tekshiruvlar, E-POS, AI, tarix, kundalik nazorat). «Yo'nalishlar» yopilib-ochiladi: boshida yopiq, ochilsa — foydalanuvchi o'zi
  * yopmaguncha ochiq qoladi (keyingi ishga tushishda ham). Baza amallari (markirovka, dovernis…) faqat o'ng paneldagi
  * baza kartasida — bu yerda takrorlanmaydi. Tor oynada faqat belgilar qoladi.
  */
@@ -87,6 +87,8 @@ export function Sidebar({
         {tool('soliq', 'my.soliq.uz')}
         {tool('crm', 'Main Ishonch')}
         {tool('elektr', 'Elektr (HET)')}
+        {/* Yangilanish (va sozlamalar) doim ko'rinib tursin — «Yo'nalishlar» ichida yashirinmaydi */}
+        {page('help', full ? 'Sozlamalar' : 'Yangilanish', full ? Settings : RefreshCw, updateAvailable)}
 
         <div className="my-2 border-t border-side-border lg:hidden" />
         <button
@@ -96,12 +98,11 @@ export function Sidebar({
           className={cx(
             'group relative mb-1 mt-5 flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider transition-colors hover:bg-side-hover hover:text-white max-lg:mt-0 max-lg:justify-center max-lg:px-0 max-lg:py-2',
             // Yopiq turganda ochiq sahifa shu guruh ichida bo'lsa — sarlavha belgilanadi (qayerdaligi ko'rinsin)
-            !open && section !== 'bases' ? 'bg-side-active text-white' : 'text-side-muted',
+            !open && section !== 'bases' && section !== 'help' ? 'bg-side-active text-white' : 'text-side-muted',
           )}
         >
           <LayoutGrid className="h-[17px] w-[17px] shrink-0 lg:hidden" aria-hidden />
           <span className="max-lg:hidden">Yo'nalishlar</span>
-          {!open && updateAvailable && <span className="h-2 w-2 rounded-full bg-emerald-400 max-lg:absolute max-lg:right-2 max-lg:top-2" />}
           <ChevronDown className={cx('ml-auto h-3.5 w-3.5 shrink-0 transition-transform max-lg:hidden', !open && '-rotate-90')} aria-hidden />
         </button>
         {open && (
@@ -113,7 +114,6 @@ export function Sidebar({
             {full && page('ai', 'AI yordamchi', Sparkles)}
             {full && page('journal', 'Tarix', History)}
             {full && page('today', 'Kundalik nazorat', CalendarCheck)}
-            {page('help', 'Sozlamalar', Settings, updateAvailable)}
           </>
         )}
       </nav>

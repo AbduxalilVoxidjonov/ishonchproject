@@ -100,7 +100,7 @@ Check(r.State == UpdateCheckState.UpToDate, "bir xil versiya — yangilanish yo'
 r = await checker.CheckAsync("o/r", null, new Version(0, 8, 0));
 Check(r.State == UpdateCheckState.UpToDate, "mahalliy versiya yangiroq — yangilanish yo'q");
 r = await checker.CheckAsync("o/none", null, v06);
-Check(r.State == UpdateCheckState.Failed && r.Message.Contains("private"), "404 — tushunarli xabar");
+Check(r.State == UpdateCheckState.Failed && r.Message.Contains("parol"), "404 — tushunarli xabar");
 // API limiti tugaganda yangilanish github.com sahifasi orqali topiladi (API siz)
 var webChecker = new UpdateChecker(base_, null, base_);
 r = await webChecker.CheckAsync("o/limit", null, v06);
@@ -748,6 +748,22 @@ Console.WriteLine("CRM shartnoma PDF shabloni (OCR)");
         Check(IshonchDesktop.Crm.DidoxContracts.FindFirm("X TRADE (NAMANGAN) MCHJ", twin).Select(f => f.Tin).SequenceEqual(new[] { "300000002" }),
             "firma: qavsdagi izoh bilan aniq mos kelsa faqat o'sha STIR");
         Check(IshonchDesktop.Crm.DidoxContracts.FindFirm("X TRADE MCHJ", twin).Count == 2, "firma: izohsiz nomga ikkala STIR nomzod (ogohlantirish bilan)");
+        // CRM'da nom boshqacha yozilgan: ortiqcha harf, bo'sh joysiz, qavsdagi eski nom
+        var real = new List<IshonchDesktop.Models.BaseEntry>
+        {
+            new() { Firm = "MARKET BEAUTIFUL TRADE", Inn = "308060102", Server = "s", Db = "a" },
+            new() { Firm = "TECHNOLOGY TRADE MARKET", Inn = "308082296", Server = "s", Db = "b" },
+            new() { Firm = "WE ARE OPENED (Next level trade)", Inn = "308060925", Server = "s", Db = "c" },
+            new() { Firm = "EXCELLENT SERVICE TRADE", Inn = "308059584", Server = "s", Db = "d" },
+            new() { Firm = "EXCELLENT SERVICE AND TRADE", Inn = "308061060", Server = "s", Db = "e" },
+            new() { Firm = "MIRACLESALE MARKET", Inn = "312647864", Server = "s", Db = "f" },
+            new() { Firm = "MIRACLESALE BIZNES", Inn = "312660573", Server = "s", Db = "g" },
+        };
+        string Tins(string n) => string.Join(",", IshonchDesktop.Crm.DidoxContracts.FindFirm(n, real).Select(f => f.Tin));
+        Check(Tins("MARKET BEAUTIFULL TRADE MCHJ") == "308060102" && Tins("TECHNOLOGIY TRADE MARKET MCHJ") == "308082296"
+            && Tins("NEXTLEVEL TRADE MCHJ") == "308060925", "firma: CRM'dagi xato yozilgan nom ham topiladi");
+        Check(Tins("EXCELLENT SERVICE TRADE MCHJ") == "308059584" && Tins("MIRACLESALE SAVDO MCHJ") == "" && Tins("BOSHQA FIRMA MCHJ") == "",
+            "firma: o'xshash nomlar aralashmaydi, notanish nom topilmaydi");
     }
     finally { Environment.SetEnvironmentVariable("ISHONCH_NO_SOLISHTIRUV", oldNo); }
 

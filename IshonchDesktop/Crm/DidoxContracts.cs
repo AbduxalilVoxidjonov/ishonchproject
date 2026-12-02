@@ -122,10 +122,53 @@ public sealed class DidoxContracts
         var strict = NormName(crmName, true);
         var hits = all.Where(f => NormName(f.Name, true) == strict).ToList();
         if (hits.Count == 0) hits = all.Where(f => NormName(f.Name) == key).ToList();
+        if (hits.Count == 0) hits = FuzzyFirms(key, all);
         // Bir xil STIR bir nechta manbadan kelishi mumkin: Solishtiruv yozuvi (token bori) birinchi
         return hits.GroupBy(f => f.Tin).Select(g => g.OrderByDescending(f => f.Slug.Length > 0).First()).ToList();
     }
 
+
+    /// <summary>
+    /// Aniq nom topilmaganda: CRM'da nom boshqacha yozilgan bo'lishi mumkin («MARKET BEAUTIFULL TRADE», «TECHNOLOGIY TRADE MARKET»,
+    /// «NEXTLEVEL TRADE» — ro'yxatda «WE ARE OPENED (Next level trade)»). Bo'sh joysiz taqqoslanadi, qavsdagi izoh ham nom
+    /// hisoblanadi; shunda ham topilmasa — 1-2 harf farqi, lekin faqat bitta STIRga mos kelsa (ikkilansa — topilmadi).
+    /// </summary>
+    static List<Firm> FuzzyFirms(string key, List<Firm> all)
+    {
+        static string Compact(string s) => s.Replace(" ", "");
+        var want = Compact(key);
+        if (want.Length < 6) return new();
+        var cands = new List<(Firm f, string name)>();
+        foreach (var f in all)
+        {
+            cands.Add((f, Compact(NormName(f.Name))));
+            foreach (Match m in Regex.Matches(f.Name, @"\(([^)]*)\)"))
+                if (Compact(NormName(m.Groups[1].Value)) is { Length: >= 6 } alias) cands.Add((f, alias));
+        }
+        var best = cands.Select(c => (c.f, d: Distance(want, c.name))).Where(x => x.d <= 2).ToList();
+        if (best.Count == 0) return new();
+        var min = best.Min(x => x.d);
+        var hits = best.Where(x => x.d == min).Select(x => x.f).ToList();
+        if (min > 0 && hits.Select(f => f.Tin).Distinct().Count() > 1) return new();
+        Log.Write($"Didox firma: «{key}» taxminiy mos keldi -> {hits[0].Name} ({hits[0].Tin}), farq {min} harf");
+        return hits;
+    }
+
+    /// <summary>Ikki satr orasidagi farq (Levenshtein): nechta harf qo'shish/o'chirish/almashtirish kerak.</summary>
+    static int Distance(string a, string b)
+    {
+        if (Math.Abs(a.Length - b.Length) > 2) return 99;
+        var prev = Enumerable.Range(0, b.Length + 1).ToArray();
+        for (var i = 1; i <= a.Length; i++)
+        {
+            var cur = new int[b.Length + 1];
+            cur[0] = i;
+            for (var j = 1; j <= b.Length; j++)
+                cur[j] = Math.Min(Math.Min(cur[j - 1], prev[j]) + 1, prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+            prev = cur;
+        }
+        return prev[b.Length];
+    }
 
     /// <summary>Solishtiruv'ning shartnoma keshidan (shartnoma_kesh/*.json) shu hamkor bilan shartnomasi bor firmalar (eng yangisi birinchi).</summary>
     public static List<(string FirmTin, string Firm, string Number, string Date)> CachedContractsWith(string partnerTin)

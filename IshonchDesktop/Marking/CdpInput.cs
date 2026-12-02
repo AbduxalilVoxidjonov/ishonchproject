@@ -79,9 +79,67 @@ public static class CdpInput
     public static async Task<bool> ClickAsync(CoreWebView2 core, double x, double y, int count, Func<Task<bool>>? stillThere)
     {
         var s = await ScaleAsync(core);
-        if (stillThere is not null && !await stillThere()) return false;
-        await Click(core, Math.Round(x / s), Math.Round(y / s), Math.Max(1, count));
-        return true;
+        if (stillThere is null)
+        {
+            await Click(core, Math.Round(x / s), Math.Round(y / s), Math.Max(1, count));
+            return true;
+        }
+        if (!await stillThere()) return false;
+        // Masshtab noto'g'ri o'lchangan bo'lsa (sahifa band, oyna o'lchami o'zgargan) bosish boshqa joyga — ochiq oyna
+        // tashqarisiga tushib, uni yopib yuboradi. Shuning uchun avval sichqoncha nuqtaga olib boriladi va sahifadan
+        // so'raladi: u haqiqatan o'sha nuqtaga keldimi. Kelmagan bo'lsa masshtab shu o'lchovdan tuzatiladi; baribir
+        // tasdiqlanmasa — BOSILMAYDI.
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            double cx = Math.Round(x / s), cy = Math.Round(y / s);
+            if (await MoveAndReadAsync(core, cx, cy) is not { } seen) return false;
+            if (Math.Abs(seen.X - x) <= 3 && Math.Abs(seen.Y - y) <= 3)
+            {
+                if (!await stillThere()) return false;
+                await Press(core, cx, cy, Math.Max(1, count));
+                return true;
+            }
+            if (cx < 20 || seen.X <= 0) return false;
+            s = seen.X / cx;
+            Scales.GetOrCreateValue(core).Value = (Scales.GetOrCreateValue(core).Value.Sig, s);
+        }
+        return false;
+    }
+
+    /// <summary>Sichqonchani nuqtaga olib boradi va sahifa ko'rgan joyni (CSS piksel) qaytaradi; sahifa hodisani ko'rmasa — null.</summary>
+    static async Task<(double X, double Y)?> MoveAndReadAsync(CoreWebView2 core, double cx, double cy)
+    {
+        try
+        {
+            await core.ExecuteScriptAsync("if(!window.__ishMvPL){window.__ishMvPL=1;addEventListener('mousemove',e=>{if(e.isTrusted)window.__ishMvP=[e.clientX,e.clientY]},true)}");
+            // Avval yonidagi nuqta: sichqoncha allaqachon shu joyda tursa brauzer «harakat» hodisasini bermasligi mumkin
+            await Send(core, "Input.dispatchMouseEvent", new() { ["type"] = "mouseMoved", ["x"] = cx + 9, ["y"] = cy });
+            await core.ExecuteScriptAsync("window.__ishMvP=null");
+            await Send(core, "Input.dispatchMouseEvent", new() { ["type"] = "mouseMoved", ["x"] = cx, ["y"] = cy });
+            for (var i = 0; i < 25; i++)
+            {
+                var raw = await core.ExecuteScriptAsync("window.__ishMvP");
+                if (raw.StartsWith('['))
+                {
+                    var p = JsonSerializer.Deserialize<double[]>(raw);
+                    if (p is { Length: 2 }) return (p[0], p[1]);
+                }
+                await Task.Delay(30);
+            }
+        }
+        catch { /* sahifa yopilgan */ }
+        return null;
+    }
+
+    static async Task Press(CoreWebView2 core, double x, double y, int count)
+    {
+        for (var i = 1; i <= count; i++)
+        {
+            await Send(core, "Input.dispatchMouseEvent", new()
+                { ["type"] = "mousePressed", ["x"] = x, ["y"] = y, ["button"] = "left", ["clickCount"] = i });
+            await Send(core, "Input.dispatchMouseEvent", new()
+                { ["type"] = "mouseReleased", ["x"] = x, ["y"] = y, ["button"] = "left", ["clickCount"] = i });
+        }
     }
 
     static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CoreWebView2, System.Runtime.CompilerServices.StrongBox<(string Sig, double Scale)>> Scales = new();

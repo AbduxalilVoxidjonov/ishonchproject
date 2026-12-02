@@ -18,6 +18,8 @@ export interface UpdateStatus {
   checking: boolean;
   /** Yangi versiya haqida matn (null — yangilanish yo'q). */
   banner: string | null;
+  /** Yangilash paroli saqlangan (parolning o'zi sahifaga kelmaydi). */
+  hasToken?: boolean;
 }
 
 export interface AppInfo {
