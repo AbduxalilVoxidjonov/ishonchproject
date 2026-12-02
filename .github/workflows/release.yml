@@ -5,6 +5,8 @@ name: Release
 on:
   push:
     tags: ['v*']
+  # Teg push hodisasi kelmay qolsa — qo'lda: gh workflow run Release --ref v1.2.3
+  workflow_dispatch:
 
 permissions:
   contents: write
