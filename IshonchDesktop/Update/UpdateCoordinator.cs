@@ -33,6 +33,14 @@ public sealed class UpdateCoordinator
         checker = new UpdateChecker(local ? dev! : UpdateChecker.DefaultApiBase);
         home.CheckUpdatesClicked += async () => await CheckAsync(manual: true);
         home.InstallUpdateClicked += async () => { if (available is not null) await OfferAsync(available, fromBanner: true); };
+        // Sozlamalar sahifasidagi «Yangilash paroli»: bir marta kiritiladi, shifrlab saqlanadi, darhol tekshiriladi
+        home.UpdateTokenEntered += async value =>
+        {
+            Token = value;
+            settings.Save();
+            home.RefreshUpdateStatus();
+            if (value.Length > 0) await CheckAsync(manual: true);
+        };
     }
 
     // ---- token (DPAPI) -----------------------------------------------------------------------
@@ -220,6 +228,7 @@ public sealed class UpdateCoordinator
         if (clear.Checked) Token = null;
         else if (token.Text.Trim().Length > 0) Token = token.Text;
         settings.Save();
+        home.RefreshUpdateStatus();
     }
 }
 

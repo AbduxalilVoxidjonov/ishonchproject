@@ -324,6 +324,11 @@ export function createMock(): Bridge {
       setTimeout(() => emit('update.status', { checking: false, banner: 'Yangi versiya 0.15.1 mavjud — yangilash uchun bosing' }), 900);
       return null;
     },
+    'update.setToken': (a) => {
+      emit('update.status', { checking: false, banner: null, hasToken: !!a.token });
+      notice(a.token ? 'Sinov rejimi: yangilash paroli saqlandi' : 'Sinov rejimi: yangilash paroli o\'chirildi');
+      return null;
+    },
     'update.install': () => { notice('Sinov rejimi: yangilanish o\'rnatiladi'); return null; },
     'help.run': (a) => { notice(`Sinov rejimi: yordam — ${a.action}`); return null; },
     'clipboard.copy': () => null,

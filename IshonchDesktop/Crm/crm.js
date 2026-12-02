@@ -150,10 +150,15 @@
     return null;
   }
 
+  let stage = '';
   async function fill(c, pdf, pdfName) {
+    try { return await fillCore(c, pdf, pdfName); } finally { stage = ''; }
+  }
+  async function fillCore(c, pdf, pdfName) {
     const dlg = dialog();
     if (!dlg) return ['oyna yopilgan'];
     const errs = [];
+    stage = 'matn maydonlari';
     const set = (re, v, what) => {
       if (v === undefined || v === null || v === '') return;
       const el = field(dlg, re);
@@ -172,10 +177,14 @@
     if (pdf) { e = putFile(dlg, pdf, pdfName); if (e) errs.push('Fayl: ' + e); }
     else errs.push('Fayl: Didox PDF olinmadi, qo\'lda yuklang');
     const t0 = Date.now();
+    stage = 'boshlanish sanasi';
     e = await pickDate(dlg, /бошланиш|boshlanish/i, c.date); if (e) errs.push('Boshlanish sanasi: ' + e);
+    stage = 'amal qilish muddati';
     e = await pickDate(dlg, /амал қилиш|amal qilish/i, c.expireDate); if (e) errs.push('Amal qilish muddati: ' + e);
     const t1 = Date.now();
-    if (c.partnerMfo) { e = await pickMfo(dlg, c.partnerMfo); if (e) errs.push('MFO: ' + e); }
+    stage = 'bank MFO';
+    // Oyna yopilgan bo'lsa bank ro'yxatiga tegilmaydi (bosish sahifaning boshqa joyiga tushmasin)
+    if (c.partnerMfo && dialog() === dlg) { e = await pickMfo(dlg, c.partnerMfo); if (e) errs.push('MFO: ' + e); }
     diag('to\'ldirish: sanalar ' + (t1 - t0) + ' ms, MFO ' + (Date.now() - t1) + ' ms');
     return errs;
   }
@@ -201,6 +210,8 @@
   function ensureBar() {
     const dlg = dialog();
     if (!dlg) {
+      // To'ldirish paytida oyna yopilib qolsa — qaysi bosqichda ekani jurnalga yoziladi
+      if (busy && stage) { diag('to\'ldirish paytida oyna yopildi, bosqich: ' + stage); stage = ''; }
       if (seenAt && Date.now() - seenAt < 3000) diag('«Шартнома яратиш» oynasi ochilib ' + (Date.now() - seenAt) + ' ms da yopildi');
       seenAt = 0;
       const other = [...document.querySelectorAll('[role=dialog]')].filter(vis).find((d) => /шартнома|shartnoma/i.test(d.textContent));

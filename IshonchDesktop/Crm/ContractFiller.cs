@@ -67,7 +67,7 @@ public static class ContractFiller
                 {
                     var ask = FormattableString.Invariant($"!!(window.__ishCrmClickOk && window.__ishCrmClickOk({req.Id}, {req.X}, {req.Y}))");
                     ok = await Marking.CdpInput.ClickAsync(core, req.X, req.Y, 1, async () => await core.ExecuteScriptAsync(ask) == "true");
-                    if (!ok) Log.Write("CRM bosish bekor qilindi: nuqtadagi element o'zgargan (oyna ochilgan yoki ro'yxat siljigan)");
+                    if (!ok) Log.Write("CRM bosish bekor qilindi: nuqta tasdiqlanmadi (element o'zgargan, ro'yxat siljigan yoki masshtab mos kelmadi)");
                 }
                 catch (Exception ex) { Log.Error("CRM bosish", ex); }
                 Post(core, new { kind = "crmClicked", id = req.Id, ok });

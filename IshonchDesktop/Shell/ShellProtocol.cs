@@ -22,7 +22,8 @@ public sealed record BaseDto(int Id, int? No, string Firm, string Inn, string Ac
 /// <param name="Platform">"windows" yoki "mac" — macOS da Windows ga xos bo'limlar (1C oynasi, markirovka panellari) ko'rsatilmaydi.</param>
 public sealed record AppDto(string Name, string Version, string SupportPhone, string SupportTelegram, string DataFolder, string Platform = "windows", bool Full = true);
 
-public sealed record UpdateDto(bool Checking, string? Banner);
+/// <param name="HasToken">Yangilash paroli (yopiq repozitoriy tokeni) saqlangan. Parolning o'zi sahifaga yuborilmaydi.</param>
+public sealed record UpdateDto(bool Checking, string? Banner, bool HasToken = false);
 
 public sealed record ShellStateDto(AppDto App, IReadOnlyList<BaseDto> Bases, int? SelectedId, UpdateDto Update);
 
@@ -79,6 +80,8 @@ public interface IShellActions
     void OpenBasesFile();
     void CheckUpdates();
     void InstallUpdate();
+    /// <summary>Yangilash parolini saqlash (bo'sh — o'chirish) va yangilanishni tekshirish.</summary>
+    void SetUpdateToken(string token) { }
     /// <summary>action — <see cref="ShellProtocol.HelpActions"/> dan biri (tekshirilgan).</summary>
     void Help(string action);
     void Copy(string text);
@@ -279,6 +282,9 @@ public static class ShellProtocol
                 return null;
             case "update.install":
                 a.InstallUpdate();
+                return null;
+            case "update.setToken":
+                a.SetUpdateToken(Str(args, "token").Trim());
                 return null;
             case "help.run":
                 a.Help(OneOf(args, "action", HelpActions));

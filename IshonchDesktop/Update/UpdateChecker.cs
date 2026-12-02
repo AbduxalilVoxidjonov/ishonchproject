@@ -52,9 +52,11 @@ public sealed class UpdateChecker
             switch (resp.StatusCode)
             {
                 case HttpStatusCode.NotFound:
-                    return Fail("Release topilmadi. Repozitoriy yopiq (private) bo'lsa yangilanish tokeni kerak, yoki hali birorta release chiqarilmagan.");
+                    return Fail(string.IsNullOrWhiteSpace(token)
+                        ? "Yangilanish topilmadi: yangilash paroli kiritilmagan. Sozlamalar → Yangilanish bo'limida parolni kiriting."
+                        : "Yangilanish topilmadi: yangilash paroli bu dasturga ruxsat bermaydi yoki hali birorta release chiqarilmagan.");
                 case HttpStatusCode.Unauthorized:
-                    return Fail("GitHub tokenni qabul qilmadi (noto'g'ri yoki muddati tugagan).");
+                    return Fail("Yangilash paroli noto'g'ri yoki muddati tugagan — Sozlamalar → Yangilanish bo'limida yangisini kiriting.");
                 case HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests:
                     // Limit tugagan: ochiq repozitoriyda API siz (github.com sahifasi orqali) tekshiriladi
                     if (string.IsNullOrWhiteSpace(token) && await CheckWebAsync(repo, current, ct) is { } viaWeb) return viaWeb;

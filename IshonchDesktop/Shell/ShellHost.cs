@@ -63,6 +63,7 @@ public sealed class ShellHost : UserControl, IUpdateView
     public event Action<string>? HelpAction;
     public event Action? CheckUpdatesClicked;
     public event Action? InstallUpdateClicked;
+    public event Action<string>? UpdateTokenEntered;
     public event Action<BaseEntry>? SelectionChanged;
     public event Action<double>? ZoomChanged;
 
@@ -273,6 +274,8 @@ public sealed class ShellHost : UserControl, IUpdateView
         Post("update.status", service.Update);
     }
 
+    public void RefreshUpdateStatus() => Post("update.status", service.Update);
+
     public void SetCheckingUpdates(bool busy)
     {
         service.Update = service.Update with { Checking = busy };
@@ -434,6 +437,7 @@ public sealed class ShellHost : UserControl, IUpdateView
 
         public override void CheckUpdates() => host.CheckUpdatesClicked?.Invoke();
         public override void InstallUpdate() => host.InstallUpdateClicked?.Invoke();
+        public override void SetUpdateToken(string token) => host.UpdateTokenEntered?.Invoke(token);
         public override void Help(string action) => host.HelpAction?.Invoke(action);
         public override void Copy(string text) => Clipboard.SetText(text);
     }

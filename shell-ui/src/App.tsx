@@ -207,6 +207,7 @@ export default function App() {
               onHelp={(a) => void help(a)}
               onCheckUpdate={() => void call('update.check')}
               onInstallUpdate={() => void call('update.install')}
+              onSaveUpdateToken={(token) => void call('update.setToken', { token })}
             />
           )}
         </main>
