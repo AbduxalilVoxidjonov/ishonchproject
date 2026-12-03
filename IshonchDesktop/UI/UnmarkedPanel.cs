@@ -13,7 +13,12 @@ namespace IshonchDesktop.UI;
 /// </summary>
 public sealed class UnmarkedPanel : UserControl
 {
-    readonly WebTab tab;
+    /// <summary>1C veb-tabi; null — faqat COM orqali (1C oynasi ochilmaydi, panel alohida tabda turadi).</summary>
+    readonly WebTab? tab;
+    /// <summary>Faqat COM rejimida: «✕» bosilganda panel tabini yopish.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Action? CloseRequested { get; set; }
+    bool ComOnly => tab is null;
     readonly BaseEntry? baseEntry;
     readonly Func<Task<WebTab>>? getSoliqTab;
     /// <summary>«E-POS orqali sotish» — avtomatik bosilmaydi: faqat foydalanuvchi bosganda provesti qilingan chekni sotadi.</summary>
@@ -60,16 +65,19 @@ public sealed class UnmarkedPanel : UserControl
     public string BaseTitle { get; }
     public bool Running { get; private set; }
 
-    public UnmarkedPanel(WebTab tab, Settings settings, string baseKey, string baseTitle, BaseEntry? baseEntry = null, Func<Task<WebTab>>? getSoliqTab = null)
+    public UnmarkedPanel(WebTab? tab, Settings settings, string baseKey, string baseTitle, BaseEntry? baseEntry = null, Func<Task<WebTab>>? getSoliqTab = null)
     {
         this.tab = tab;
         this.baseEntry = baseEntry;
         this.getSoliqTab = getSoliqTab;
         this.settings = settings;
         BaseTitle = baseTitle;
+        // COM rejimida 1C oynasi yo'q — ochiq 1C hujjatini sotish tugmasi kerak emas
+        if (tab is null) sellDoc.Visible = false;
         prefs = settings.GetUnmarked(baseKey);
         posted = new PostedReceiptStore(baseKey);
         HandleCreated += (_, _) => UpdateEposButton(); // oldingi ishga tushirishdan qolgan sotilmagan cheklar
+        if (ComOnly && Unmarked.UnmarkedComRunner.Supported(baseEntry)) HandleCreated += (_, _) => _ = WarmUpComAsync();
 
         var ru = CultureInfo.GetCultureInfo("ru-RU");
         target.Text = prefs.Target.ToString("0.##", CultureInfo.InvariantCulture);
@@ -92,6 +100,17 @@ public sealed class UnmarkedPanel : UserControl
         var baseLabel = new Label { Text = baseTitle, Dock = DockStyle.Top, Height = 18, ForeColor = PanelStyle.Muted, AutoEllipsis = true };
         header.Controls.Add(baseLabel);
         header.Controls.Add(title);
+        if (ComOnly)
+        {
+            // COM rejimi: kengroq sarlavha va 1C ulanish holati (o'ng tomonda yorliq)
+            header.Height = 58;
+            header.Padding = new Padding(4, 6, 0, 6);
+            title.Text = "Markirovkasiz sotish — COM orqali";
+            title.Height = 28;
+            title.Font = new Font("Segoe UI Semibold", 13f);
+            header.Controls.Add(connPill);
+            SetConn(Conn.Waiting);
+        }
         header.Controls.Add(close);
 
         // Ikki karta: ① Sozlamalar (kam o'zgaradi) va ② Cheklar (har ishga tushirishda). Maydon nomi tepada, o'zi pastda;
@@ -223,7 +242,7 @@ public sealed class UnmarkedPanel : UserControl
         {
             if (Running && MessageBox.Show(FindForm(), "Jarayon ketmoqda. To'xtatilsinmi?", AppInfo.DisplayName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             Stop();
-            tab.HideSidePanel();
+            if (tab is null) CloseRequested?.Invoke(); else tab.HideSidePanel();
         };
         start.Click += async (_, _) =>
         {
@@ -290,7 +309,7 @@ public sealed class UnmarkedPanel : UserControl
     /// </summary>
     async Task SellOpenDocumentAsync()
     {
-        if (Running || tab.Core is null) return;
+        if (Running || tab?.Core is null) return;
         sellDoc.Enabled = false;
         try
         {
@@ -343,7 +362,7 @@ public sealed class UnmarkedPanel : UserControl
         logBox.ScrollToCaret();
         UpdateProgress(text);
         // Yig'ilgan suzuvchi panel: xato yoki ogohlantirish bo'lsa ko'rinsin
-        if (level is "err" or "warn") tab.PanelAttention();
+        if (level is "err" or "warn") tab?.PanelAttention();
     }
 
     static decimal? Parse(string s) =>
@@ -354,7 +373,8 @@ public sealed class UnmarkedPanel : UserControl
     {
         if (Parse(target.Text) is not (> 0)) return "Chek summasini to'g'ri kiriting.";
         if (Parse(percent.Text) is not (>= 0 and <= 500)) return "Foizni to'g'ri kiriting (0–500).";
-        if (tab.Core is null) return "1C tabi hali tayyor emas.";
+        if (ComOnly && (!UnmarkedComRunner.Supported(baseEntry) || warehouse.Text.Trim().Length == 0)) return "COM orqali sotish uchun sklad nomini kiriting (faqat TestDB11).";
+        if (!ComOnly && tab!.Core is null) return "1C tabi hali tayyor emas.";
         return null;
     }
 
@@ -419,7 +439,23 @@ public sealed class UnmarkedPanel : UserControl
         {
             if (prefs.RefreshInventory && prefs.Warehouse.Length == 0)
                 Log("Inventarizatsiyani yangilash uchun sklad nomini kiriting (hozir yangilanmaydi).", "warn");
-            runner = resume ? resumable! : new UnmarkedRunner(tab.Core!, options, Log, cts.Token)
+            // Sinov bazasida — 1C oynasini bosmasdan, COM orqali (fon vazifasida yoziladi)
+            if (ComOnly || (!resume && UnmarkedComRunner.Supported(baseEntry) && prefs.Warehouse.Length > 0))
+            {
+                Log("COM orqali (sinov: faqat TestDB11) — 1C oynasi ishlatilmaydi.", "info");
+                var com = new UnmarkedComRunner(baseEntry!, settings, options, (t, l) => Log(t, l))
+                {
+                    IsMarked = name => GoodsKind.IsMarked(baseEntry!, name),
+                };
+                if (ComOnly && !UnmarkedComRunner.IsConnected(baseEntry!)) SetConn(Conn.Connecting);
+                var cr = await com.RunAsync(cts.Token);
+                if (ComOnly) SetConn(UnmarkedComRunner.IsConnected(baseEntry!) ? Conn.Ready : Conn.Failed);
+                if (com.InventoryNumber is { } cinv && cinv != prefs.InventoryNumber) { prefs.InventoryNumber = cinv; settings.Save(); }
+                if (cr.Error is { } cerr) Log(cerr, "warn");
+                Log($"Natija: {cr.Created} / {cr.Requested} ta chek, jami ≈ {cr.Sum:N0}", cr.Error is null && !cr.Stopped ? "ok" : "warn", null, report: false);
+                return;
+            }
+            runner = resume ? resumable! : new UnmarkedRunner(tab!.Core!, options, Log, cts.Token)
             {
                 // Bitta chekda faqat markirovkasiz tovar: markirovkali (o'rganilgan yoki IKPU/nom bo'yicha) tovar olinmaydi
                 IsMarked = baseEntry is { } be ? name => GoodsKind.IsMarked(be, name) : name => GoodsKind.LooksMarked(name),
@@ -494,13 +530,50 @@ public sealed class UnmarkedPanel : UserControl
         progressBar.Maximum = progressTotal;
         progressBar.Value = Math.Clamp(progressDone, 0, progressTotal);
         var state = Running ? $"{progressNow}/{progressTotal}-chek ishlanmoqda" : $"{progressDone}/{progressTotal} ta chek tayyor";
-        tab.SetPanelStatus((Running ? $"{progressNow}/{progressTotal}-chek" : $"{progressDone}/{progressTotal} tayyor")
+        tab?.SetPanelStatus((Running ? $"{progressNow}/{progressTotal}-chek" : $"{progressDone}/{progressTotal} tayyor")
             + (progressSum > 0 ? $" · ≈{progressSum.ToString("N0", CultureInfo.GetCultureInfo("ru-RU"))} so'm" : ""));
         progressText.Text = state + $"  ·  tayyor: {progressDone}" + (progressSum > 0 ? $"  ·  ≈{progressSum.ToString("N0", CultureInfo.GetCultureInfo("ru-RU"))} so'm" : "");
     }
 
+    readonly CancellationTokenSource warmCts = new();
+
+    enum Conn { Waiting, Connecting, Ready, Failed }
+    /// <summary>COM rejimida sarlavhadagi 1C ulanish holati.</summary>
+    readonly Label connPill = new()
+    {
+        Dock = DockStyle.Right, AutoSize = false, Width = 170, TextAlign = ContentAlignment.MiddleCenter, Font = PanelStyle.Bold,
+        Margin = new Padding(0), Padding = new Padding(0),
+    };
+
+    void SetConn(Conn c)
+    {
+        if (IsDisposed) return;
+        (connPill.Text, connPill.BackColor, connPill.ForeColor) = c switch
+        {
+            Conn.Connecting => ("●  1C ga ulanmoqda…", Color.FromArgb(255, 247, 237), Color.FromArgb(194, 65, 12)),
+            Conn.Ready => ("●  1C ulangan", Color.FromArgb(236, 253, 245), Color.FromArgb(4, 120, 87)),
+            Conn.Failed => ("●  1C ulanmadi", Color.FromArgb(254, 242, 242), PanelStyle.Danger),
+            _ => ("●  1C kutilmoqda", PanelStyle.AccentSoft, PanelStyle.Accent),
+        };
+        tips.SetToolTip(connPill, c == Conn.Ready ? "Ulanish saqlangan — cheklar darhol yaratiladi" : "1C ga COM orqali birinchi ulanish 2–3 daqiqa oladi");
+    }
+
+    /// <summary>COM ulanishini oyna ochilishi bilan fonda tayyorlab qo'yadi (bir marta; keyin saqlanadi).</summary>
+    async Task WarmUpComAsync()
+    {
+        SetConn(Conn.Connecting);
+        try { await Unmarked.UnmarkedComRunner.WarmUpAsync(baseEntry!, settings, (t, l) => Log(t, l), warmCts.Token); SetConn(Conn.Ready); }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { SetConn(Conn.Failed); Log("1C ga oldindan ulanib bo'lmadi: " + e.Message + " («Yaratish» bosilganda qayta urinadi).", "warn"); }
+    }
+
     protected override void Dispose(bool disposing)
     {
+        if (disposing)
+        {
+            warmCts.Cancel();
+            if (ComOnly && baseEntry is not null) Unmarked.UnmarkedComRunner.Release(baseEntry);
+        }
         if (disposing) cts?.Cancel();
         base.Dispose(disposing);
     }

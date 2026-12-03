@@ -118,7 +118,7 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
 
     // ---- 1C (OData) va hisobotlar ----------------------------------------------------------------
 
-    static readonly byte[] Entropy = "Ishonch.OneC.v1"u8.ToArray();
+    internal static readonly byte[] Entropy = "Ishonch.OneC.v1"u8.ToArray();
 
     /// <summary>«Eslab qolinmagan» parollar — faqat dastur yopilguncha xotirada.</summary>
     readonly Dictionary<string, string> sessionPasswords = new();
@@ -265,7 +265,7 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
         return n;
     }
 
-    protected static ComCandidate? Remembered(OneCPrefs? p) =>
+    internal static ComCandidate? Remembered(OneCPrefs? p) =>
         p is null || (p.ComProgId is not { Length: > 0 } && p.ComDll is not { Length: > 0 }) ? null
             : new ComCandidate("oldin ishlagan", p.ComIs64, p.ComProgId ?? "", p.ComDll ?? "", Version.TryParse(p.ComVersion, out var v) ? v : null);
 

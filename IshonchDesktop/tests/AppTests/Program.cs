@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -838,9 +838,6 @@ Console.WriteLine("CRM shartnoma PDF shabloni (OCR)");
         new() { Firm = "X TRADE (ANDIJON)", Inn = "300000001", Server = "s", Db = "a" },
         new() { Firm = "X TRADE (NAMANGAN)", Inn = "300000002", Server = "s", Db = "b" },
     };
-    var oldNo = Environment.GetEnvironmentVariable("ISHONCH_NO_SOLISHTIRUV");
-    Environment.SetEnvironmentVariable("ISHONCH_NO_SOLISHTIRUV", "1");
-    try
     {
         Check(IshonchDesktop.Crm.DidoxContracts.FindFirm("X TRADE (NAMANGAN) MCHJ", twin).Select(f => f.Tin).SequenceEqual(new[] { "300000002" }),
             "firma: qavsdagi izoh bilan aniq mos kelsa faqat o'sha STIR");
@@ -862,7 +859,6 @@ Console.WriteLine("CRM shartnoma PDF shabloni (OCR)");
         Check(Tins("EXCELLENT SERVICE TRADE MCHJ") == "308059584" && Tins("MIRACLESALE SAVDO MCHJ") == "" && Tins("BOSHQA FIRMA MCHJ") == "",
             "firma: o'xshash nomlar aralashmaydi, notanish nom topilmaydi");
     }
-    finally { Environment.SetEnvironmentVariable("ISHONCH_NO_SOLISHTIRUV", oldNo); }
 
     // Kesh: shartnoma va PDF qayta so'ralmaydi, ro'yxat 1 kun saqlanadi
     var oldDir = IshonchDesktop.Crm.CrmCache.Dir;
@@ -973,6 +969,25 @@ Console.WriteLine("Markirovka tekshirish bo'limi");
     Check(tasnif.Status == "Bor" && tasnif.Mxik == "08415001001120001, 08415001001120002" && tasnif.Name.Contains("Boshqa"), "tasnif javobi: MXIK lar ro'yxati");
     Check(IshonchDesktop.Marking.MarkingCodeList.ParseTasnif(JsonSerializer.SerializeToElement(new { data = new { content = Array.Empty<object>() } })).Status == "Topilmadi", "tasnifda yo'q");
     Check((ok with { TasnifMxik = tasnif.Mxik }).MxikMatch == "✓ Mos" && (ok with { TasnifMxik = "0000" }).MxikMatch == "✗ Mos emas" && ok.MxikMatch == "", "MXIK mosligi");
+
+    // Kimdan kelgan: oxirgi egasiga (oluvchi) kodni sotgan firma, importyor emas
+    var hist = new List<Dictionary<string, string>>
+    {
+        new() { ["company"] = "IMPORTYOR", ["companyTin"] = "100", ["buyerTin"] = "200", ["date"] = "01.09.2025 10:00:00" },
+        new() { ["company"] = "FORWARD", ["companyTin"] = "200", ["buyerTin"] = "300", ["date"] = "16.09.2025 14:50:36" },
+        new() { ["company"] = "TRUST VALLEY", ["companyTin"] = "300", ["buyerTin"] = "400", ["date"] = "29.09.2025 09:18:52" },
+    };
+    var prev = IshonchDesktop.Marking.SoliqBridge.PreviousOwner(hist, "400");
+    Check(prev.From?["company"] == "TRUST VALLEY" && prev.From["stir"] == "300", "kimdan kelgan — oxirgi egasiga sotgan firma (importyor emas)");
+    hist.Add(new() { ["company"] = "TECH MAGNET", ["companyTin"] = "400", ["buyerTin"] = "", ["date"] = "05.10.2025 12:00:00" });
+    prev = IshonchDesktop.Marking.SoliqBridge.PreviousOwner(hist, "400");
+    Check(prev.From?["company"] == "TRUST VALLEY" && prev.OwnerName == "TECH MAGNET", "chakana sotilgandan keyin ham — oxirgi egasiga kim bergani va egasining nomi");
+    var withFrom = IshonchDesktop.Marking.MarkingCodeList.ToRow(c1, JsonSerializer.SerializeToElement(new
+    {
+        ok = true, verdict = "available", lastStir = "400",
+        history = new { last = new { company = "TECH MAGNET" }, from = new { company = "TRUST VALLEY", stir = "306 560", date = "29.09.2025" } },
+    }));
+    Check(withFrom.FromCompany == "TRUST VALLEY" && withFrom.FromStir == "306560" && withFrom.FromDate == "29.09.2025", "jadval qatorida kimdan kelgan");
 
     var sheet = IshonchDesktop.Marking.MarkingCodeList.ToSheet(new[] { ok, sold });
     Check(sheet.Count == 3 && (string?)sheet[0][2] == "Natija" && (string?)sheet[1][2] == "✓ Sotsa bo'ladi" && (string?)sheet[2][2] == "✗ Sotib bo'lmaydi" && (string?)sheet[1][1] == c1, "natija jadvali (.xlsx uchun)");

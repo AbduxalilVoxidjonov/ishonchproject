@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -48,57 +48,12 @@ public sealed class DidoxContracts
     }
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
 
-    // Didox holatlari (Solishtiruv bilan bir xil guruhlar)
+    // Didox holatlari
     static readonly HashSet<int> Signed = new() { 3, 33, 180, 1170 };
     static readonly HashSet<int> Rejected = new() { 4, 130, 150, 170, 190, 1130, 1110, 1160, 1180, 1190, 1200, 1210 };
     static readonly HashSet<int> Deleted = new() { 5, 120, 555 };
 
-    public sealed record Firm(string Tin, string Name, string Slug, string DataDir);
-
-    // ---- Solishtiruv ma'lumotlari --------------------------------------------------------------
-
-    /// <summary>Solishtiruv'ning didox_data papkalari (firms.json bori), eng yangisi birinchi.</summary>
-    public static List<string> DataDirs()
-    {
-        // Sinov: Solishtiruv o'rnatilmagan kompyuterni taqlid qilish
-        if (Environment.GetEnvironmentVariable("ISHONCH_NO_SOLISHTIRUV") == "1") return new();
-        var desk = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var cands = new[]
-        {
-            Environment.GetEnvironmentVariable("SOLISHTIRUV_APPDATA") ?? "",
-            Path.Combine(Paths.AppData, "solishtiruv"),
-            Path.Combine(desk, "Solishtiruv"),
-            Path.Combine(local, "Programs", "Solishtiruv"),
-        };
-        return cands.Where(c => c.Length > 0).Select(c => Path.Combine(c, "didox_data"))
-            .Where(d => File.Exists(Path.Combine(d, "firms.json")))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(d => File.GetLastWriteTimeUtc(Path.Combine(d, "tokens.json")))
-            .ToList();
-    }
-
-    public static List<Firm> Firms()
-    {
-        var res = new List<Firm>();
-        foreach (var dd in DataDirs())
-        {
-            try
-            {
-                var root = JsonNode.Parse(File.ReadAllText(Path.Combine(dd, "firms.json"))) as JsonObject;
-                if (root is null) continue;
-                foreach (var (slug, f) in root)
-                {
-                    var tin = (Str(f?["tin"]) is { Length: > 0 } t ? t : Str(f?["eimzo"]?["tin"])).Trim();
-                    if (tin.Length == 0) continue;
-                    foreach (var name in new[] { Str(f?["eimzo"]?["org"]), Str(f?["label"]), slug.Replace('_', ' ') })
-                        if (name.Trim().Length > 0) res.Add(new Firm(tin, name.Trim(), slug, dd));
-                }
-            }
-            catch (Exception e) { Log.Error("Didox firms.json " + dd, e); }
-        }
-        return res;
-    }
+    public sealed record Firm(string Tin, string Name);
 
     /// <summary>Firma nomini taqqoslash uchun: katta harf, lotin, qo'shtirnoq va MCHJ/ООО kabi qo'shimchalarsiz.</summary>
     /// <param name="keepParens">true — qavs ichidagi izoh ham nomning bir qismi (aniq taqqoslash).</param>
@@ -128,21 +83,19 @@ public sealed class DidoxContracts
         return sb.ToString();
     }
 
-    /// <summary>CRM'dagi firma nomi bo'yicha STIR: Solishtiruv firmalari va Ishonch bazalari ro'yxatidan (aniq mos nom).</summary>
+    /// <summary>CRM'dagi firma nomi bo'yicha STIR: Ishonch bazalari ro'yxatidan (aniq mos nom).</summary>
     public static List<Firm> FindFirm(string crmName, IEnumerable<BaseEntry> bases)
     {
         var key = NormName(crmName);
-        var all = Firms();
-        foreach (var b in bases)
-            if (b.Inn.Trim().Length > 0) all.Add(new Firm(b.Inn.Trim(), b.Firm, "", ""));
+        var all = bases.Where(b => b.Inn.Trim().Length > 0).Select(b => new Firm(b.Inn.Trim(), b.Firm)).ToList();
         // Avval aniq nom (qavsdagi izoh bilan); topilmasa — izohsiz. Shunda «X (ANDIJON)» va «X (NAMANGAN)» aralashmaydi,
         // agar CRM nomi ulardan biriga aniq mos kelsa
         var strict = NormName(crmName, true);
         var hits = all.Where(f => NormName(f.Name, true) == strict).ToList();
         if (hits.Count == 0) hits = all.Where(f => NormName(f.Name) == key).ToList();
         if (hits.Count == 0) hits = FuzzyFirms(key, all);
-        // Bir xil STIR bir nechta manbadan kelishi mumkin: Solishtiruv yozuvi (token bori) birinchi
-        return hits.GroupBy(f => f.Tin).Select(g => g.OrderByDescending(f => f.Slug.Length > 0).First()).ToList();
+        // Bir xil STIR bir nechta bazada bo'lishi mumkin
+        return hits.GroupBy(f => f.Tin).Select(g => g.First()).ToList();
     }
 
 
@@ -188,45 +141,7 @@ public sealed class DidoxContracts
         return prev[b.Length];
     }
 
-    /// <summary>Solishtiruv'ning shartnoma keshidan (shartnoma_kesh/*.json) shu hamkor bilan shartnomasi bor firmalar (eng yangisi birinchi).</summary>
-    public static List<(string FirmTin, string Firm, string Number, string Date)> CachedContractsWith(string partnerTin)
-    {
-        var res = new List<(string, string, string, string)>();
-        foreach (var dd in DataDirs())
-        {
-            var dir = Path.Combine(dd, "shartnoma_kesh");
-            if (!Directory.Exists(dir)) continue;
-            foreach (var f in Directory.GetFiles(dir, "*.json"))
-            {
-                try
-                {
-                    var j = JsonNode.Parse(File.ReadAllText(f));
-                    var firmTin = Str(j?["tin"]);
-                    var name = Path.GetFileNameWithoutExtension(f).Replace('_', ' ');
-                    foreach (var r in (j?["rows"] as JsonArray ?? new()))
-                        if (Str(r?["partner_tin"]) == partnerTin && !Rejected.Contains(Int(r?["status"])) && !Deleted.Contains(Int(r?["status"])))
-                            res.Add((firmTin, name, Str(r?["no"]), Str(r?["sana"])));
-                }
-                catch { /* buzilgan kesh fayli */ }
-            }
-        }
-        return res.Distinct().OrderByDescending(x => x.Item4).ToList();
-    }
     // ---- kirish -----------------------------------------------------------------------------
-
-    static string Unprotect(string base64) =>
-        Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(base64.Trim()), null, DataProtectionScope.CurrentUser));
-
-    static Dictionary<string, string> SolishtiruvTokens(string dd)
-    {
-        try
-        {
-            var s = File.ReadAllText(Path.Combine(dd, "tokens.json")).Trim();
-            if (s.StartsWith("dpapi:")) s = Unprotect(s[6..]);
-            return JsonSerializer.Deserialize<Dictionary<string, string>>(s.Length > 0 ? s : "{}") ?? new();
-        }
-        catch { return new(); }
-    }
 
     async Task<bool> ValidAsync(string token)
     {
@@ -366,7 +281,7 @@ public sealed class DidoxContracts
     }
 
     /// <summary>
-    /// Firma uchun yaroqli token: shu firmaning saqlangan sessiyasi (xotiradagi, Ishonch saqlagani, Solishtiruv'niki);
+    /// Firma uchun yaroqli token: shu firmaning saqlangan sessiyasi (xotiradagi yoki Ishonch saqlagani);
     /// hech biri ishlamasa — ERI kalit bilan kirish (E-IMZO parol oynasi chiqadi).
     /// </summary>
     public async Task<string> TokenAsync(Firm firm, Action<string> status)
@@ -377,16 +292,6 @@ public sealed class DidoxContracts
         {
             // Navbat kutilayotganda boshqa so'rov shu firmaga kirib bo'lgan bo'lishi mumkin
             if (await CachedAsync(firm.Tin) is { } again) return again;
-            foreach (var dd in DataDirs())
-            {
-                var toks = SolishtiruvTokens(dd);
-                foreach (var slug in Firms().Where(f => f.Tin == firm.Tin && f.DataDir == dd).Select(f => f.Slug).Distinct())
-                    if (toks.TryGetValue(slug, out var tok) && tok.Length > 0 && await ValidAsync(tok))
-                    {
-                        Session[firm.Tin] = new Live(tok, DateTime.UtcNow);
-                        return tok;
-                    }
-            }
             var (token, serial) = await EImzoLoginAsync(firm, status);
             SaveSession(firm.Tin, token, serial);
             Session[firm.Tin] = new Live(token, DateTime.UtcNow);
@@ -431,10 +336,19 @@ public sealed class DidoxContracts
         var auto = cert is not null;
         if (cert is null)
         {
-            // Firma STIRi yozilgan kalit yo'q (yoki bir nechta): foydalanuvchi ro'yxatdan tanlaydi, tanlovi shu firma uchun eslab qolinadi
+            // Faqat shu firmaning kalitlari (va oldin shu firma uchun tanlangani) — boshqa firmalarning kalitlari taklif qilinmaydi
+            var mine = certs.Where(c => !c.IsExpired(DateTime.Now) && (c.OrgTin == firm.Tin || (remembered is { Length: > 0 } && c.Serial == remembered))).ToList();
+            if (mine.Count == 0)
+            {
+                Log.Write($"Didox ERI: {firm.Tin} uchun kalit yo'q (jami {certs.Count} ta kalit, birortasi bu firmaniki emas)");
+                var expired = certs.Any(c => c.OrgTin == firm.Tin);
+                throw new InvalidOperationException(expired
+                    ? $@"{firm.Name} ({firm.Tin}) ning ERI kaliti muddati o'tgan — yangi kalitni C:\DSKEYS papkasiga qo'ying."
+                    : $@"{firm.Name} ({firm.Tin}) ning ERI kaliti yo'q — kalitni (.pfx) C:\DSKEYS papkasiga qo'ying yoki fleshkani ulang.");
+            }
             status($"{firm.Name} ({firm.Tin}) uchun ERI kalitni tanlang…");
-            Log.Write($"Didox ERI: {firm.Tin} uchun kalit o'zi tanlanmadi ({certs.Count(c => c.OrgTin == firm.Tin && !c.IsExpired(DateTime.Now))} ta mos, jami {certs.Count}) — ro'yxat ko'rsatildi");
-            cert = KeyPicker is null ? null : await KeyPicker(firm, OrderForPicker(firm.Tin, certs, DateTime.Now));
+            Log.Write($"Didox ERI: {firm.Tin} uchun {mine.Count} ta kalit — ro'yxat ko'rsatildi");
+            cert = KeyPicker is null ? null : await KeyPicker(firm, OrderForPicker(firm.Tin, mine, DateTime.Now));
             if (cert is null) throw new DidoxLoginCancelledException("ERI kalit tanlanmadi.");
         }
         // Firmaning o'z kaliti — firma STIRi bilan kiriladi; boshqa kalit (rahbar/buxgalterning shaxsiy kaliti) — avval

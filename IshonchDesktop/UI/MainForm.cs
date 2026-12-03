@@ -52,6 +52,7 @@ public sealed class MainForm : Form
         home.OpenSoliq += b => OpenSoliqTab(b);
         home.OpenMarking += async b => await OpenMarkingAsync(b);
         home.OpenUnmarked += b => OpenUnmarked(b);
+        home.OpenUnmarkedCom += b => OpenUnmarkedCom(b);
         home.OpenDoverennost += b => OpenDoverennost(b);
         home.OpenDebtor += b => OpenDebtor(b);
         home.OpenMaterial += b => OpenMaterial(b);
@@ -90,6 +91,7 @@ public sealed class MainForm : Form
         // Yangilanishdan keyin yangi nusxa ishga tushadi (ma'lumotlar saqlangandan so'ng)
         FormClosed += (_, _) =>
         {
+            Unmarked.UnmarkedComRunner.CloseAll(); // COM worker'lar (1C ulanishlari) dastur bilan birga yopilsin
             problems.Dispose();
             telegram.Dispose();
             share.Dispose();
@@ -233,6 +235,29 @@ public sealed class MainForm : Form
         var tab = OpenBase(b);
         if (tab.HasSidePanel("doverennost")) { tab.ShowSidePanel(640, "doverennost"); return; }
         tab.AttachSidePanel(new DoverennostPanel(tab), 640, "doverennost");
+    }
+
+    /// <summary>COM orqali markirovkasiz sotish: 1C veb-oynasi ochilmaydi, panel o'z tabida turadi.</summary>
+    void OpenUnmarkedCom(BaseEntry b)
+    {
+        var key = "unmarked-com#" + b.ProfileKey; // «#» — tab keyingi ishga tushishda tiklanmaydi
+        if (FindTab(key) is { } existing) { tabs.SelectedTab = existing; return; }
+        var page = new TabPage("COM markirovkasiz") { Tag = key, Padding = new Padding(0), ToolTipText = "COM orqali markirovkasiz — " + b.Db };
+        var panel = new UnmarkedPanel(null, settings, b.ProfileKey, b.Db + " — " + b.Firm, b) { Padding = new Padding(16, 8, 16, 12) };
+        panel.CloseRequested = () => { tabs.TabPages.Remove(page); page.Dispose(); };
+        // Keng ekranda maydonlar cho'zilib ketmasin: panel o'rtada, eni ko'pi bilan 920 px
+        var host = new Panel { Dock = DockStyle.Fill, BackColor = PanelStyle.Back };
+        void Center()
+        {
+            var w = Math.Min(920, Math.Max(480, host.ClientSize.Width - 32));
+            panel.SetBounds(Math.Max(0, (host.ClientSize.Width - w) / 2), 0, w, Math.Max(300, host.ClientSize.Height));
+        }
+        host.Resize += (_, _) => Center();
+        host.Controls.Add(panel);
+        Center();
+        page.Controls.Add(host);
+        tabs.TabPages.Add(page);
+        tabs.SelectedTab = page;
     }
 
     void OpenUnmarked(BaseEntry b)

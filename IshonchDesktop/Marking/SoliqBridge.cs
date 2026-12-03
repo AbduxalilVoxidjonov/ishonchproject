@@ -312,6 +312,7 @@ public static class SoliqBridge
                         ["stir"] = Digits(S(s, "buyerTin")) is { Length: > 0 } bt ? bt : Digits(S(s, "companyTin")),
                         ["companyTin"] = Digits(S(s, "companyTin")),
                         ["buyerTin"] = Digits(S(s, "buyerTin")),
+                        ["buyerName"] = S(s, "buyerName") is { Length: > 0 } bn ? bn : S(s, "buyerCompanyName"),
                         ["date"] = S(s, "operationDate"),
                         ["address"] = S(s, "address"),
                     });
@@ -329,8 +330,15 @@ public static class SoliqBridge
             }
             last ??= steps[^1];
 
+            // Oxirgi egasi va unga kodni kim bergani (kimdan kelgan): ulgurji o'tkazmada «1» — sotuvchi (companyName/companyTin),
+            // «2» — oluvchi (buyerTin). Sotilmagan tovarni qaytarish uchun oxirgi egasiga sotgan firma kerak (importyor emas).
+            var ownerTin = Digits(S(data, "ownerTin")) is { Length: > 0 } ot ? ot : last["stir"];
+            var (from, ownerName) = PreviousOwner(steps, ownerTin);
+            if (last["buyerTin"].Length > 0 && last["buyerTin"] != last["companyTin"]) last["company"] = ownerName;
+
             var history = new Dictionary<string, object?>
             {
+                ["from"] = from,
                 ["product"] = S(data, "name"), ["size"] = S(data, "volume"), ["code"] = S(data, "cis") is { Length: > 0 } c ? c : code,
                 ["importer"] = S(data, "manufacturerName"), ["stir"] = S(data, "manufacturerTin"), ["mxik"] = S(data, "mxik"),
                 ["barcode"] = S(data, "barCode"), ["steps"] = steps, ["last"] = last,
@@ -373,6 +381,25 @@ public static class SoliqBridge
         {
             gate.Release();
         }
+    }
+
+    /// <summary>
+    /// Oxirgi egasiga kodni kim sotgani (kimdan kelgan) va oxirgi egasining nomi. Ulgurji o'tkazmada «1» — sotuvchi
+    /// (company/companyTin), «2» — oluvchi (buyerTin/buyerName). Oluvchisi oxirgi egasi bo'lgan eng so'nggi o'tkazma olinadi
+    /// (bo'lmasa — eng so'nggi o'tkazma). Sotilmagan tovarni qaytarish uchun kerak (importyor emas).
+    /// </summary>
+    public static (Dictionary<string, string>? From, string OwnerName) PreviousOwner(IReadOnlyList<Dictionary<string, string>> steps, string ownerTin)
+    {
+        static string F(Dictionary<string, string> st, string k) => st.TryGetValue(k, out var v) ? v ?? "" : "";
+        static DateTime When(Dictionary<string, string> st) =>
+            DateTime.TryParse(F(st, "date"), System.Globalization.CultureInfo.GetCultureInfo("ru-RU"), System.Globalization.DateTimeStyles.None, out var dt)
+            || DateTime.TryParse(F(st, "date"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out dt) ? dt : DateTime.MinValue;
+        var transfers = steps.Where(st => F(st, "buyerTin").Length > 0 && F(st, "companyTin") != F(st, "buyerTin")).ToList();
+        var into = transfers.Where(st => F(st, "buyerTin") == ownerTin).OrderBy(When).LastOrDefault() ?? transfers.OrderBy(When).LastOrDefault();
+        var from = into is null ? null : new Dictionary<string, string> { ["company"] = F(into, "company"), ["stir"] = F(into, "companyTin"), ["date"] = F(into, "date") };
+        var name = into is { } io && F(io, "buyerTin") == ownerTin && F(io, "buyerName").Length > 0 ? F(io, "buyerName")
+            : steps.Where(st => F(st, "companyTin") == ownerTin).Select(st => F(st, "company")).LastOrDefault(n => n.Length > 0) ?? "";
+        return (from, name);
     }
 
     /// <param name="defaultStir">Panelda STIR bo'sh bo'lsa, tanlangan bazaning STIR (INN) i ishlatiladi.</param>

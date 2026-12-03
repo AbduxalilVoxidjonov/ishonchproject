@@ -50,6 +50,8 @@ public sealed class ShellHost : UserControl, IUpdateView
     public event Action<BaseEntry?>? OpenSoliq;
     public event Action<BaseEntry>? OpenMarking;
     public event Action<BaseEntry>? OpenUnmarked;
+    /// <summary>COM orqali markirovkasiz sotish (1C oynasisiz, alohida tab).</summary>
+    public event Action<BaseEntry>? OpenUnmarkedCom;
     public event Action<BaseEntry>? Open4790;
     public event Action? OpenBatchDebtor;
     public event Action<BaseEntry>? OpenDebtor;
@@ -438,6 +440,13 @@ public sealed class ShellHost : UserControl, IUpdateView
                 case "crm": host.OpenCrm?.Invoke(); break;
                 case "didox": host.OpenDidox?.Invoke(); break;
                 case "cheklar": host.OpenCheklar?.Invoke(); break;
+                case "unmarkedCom":
+                    // COM orqali markirovkasiz sotish hozircha faqat sinov bazasida (Unmarked.UnmarkedComRunner.Supported)
+                    var test = store.Bases.FirstOrDefault(Unmarked.UnmarkedComRunner.Supported)
+                        ?? throw new ShellException("TestDB11 (sinov bazasi) ro'yxatda yo'q.");
+                    selectedId = test.Id;
+                    host.OpenUnmarkedCom?.Invoke(test);
+                    break;
             }
         }
 

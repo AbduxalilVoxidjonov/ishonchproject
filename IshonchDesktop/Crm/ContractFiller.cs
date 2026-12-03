@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.Json.Nodes;
 using IshonchDesktop.Models;
 using IshonchDesktop.UI;
@@ -114,7 +114,7 @@ public static class ContractFiller
             var firms = DidoxContracts.FindFirm(req.Firm, bases);
             if (firms.Count == 0)
             {
-                Status(core, $"«{req.Firm}» firmasining STIRi topilmadi (Solishtiruv firmalari va bazalar ro'yxatida yo'q).", "err", true);
+                Status(core, $"«{req.Firm}» firmasining STIRi topilmadi (bazalar ro'yxatida yo'q).", "err", true);
                 return;
             }
             var didox = new DidoxContracts();
@@ -147,7 +147,7 @@ public static class ContractFiller
                         list = await didox.CandidatesAsync(token, req.Inn);
                         if (list.Count > 0) CrmCache.PutList(firm.Tin, req.Inn, list);
                     }
-                    if (list.Count == 0) { last = new InvalidOperationException(NotFoundText(firm, req.Inn)); continue; }
+                    if (list.Count == 0) { last = new InvalidOperationException(NotFoundText(firm, req.Inn, bases)); continue; }
                     if (firms.Count > 1) Log.Write($"CRM shartnoma: «{req.Firm}» nomiga {firms.Count} ta STIR mos keldi ({string.Join(", ", firms.Select(f => f.Tin))}) — hozir {firm.Tin}");
                     if (list.Count == 1) { await FillAsync(core, didox, firm, token, list[0], 1, req, firms.Count > 1); return; }
                     // Bir nechta shartnoma: sahifada ro'yxat chiqadi, foydalanuvchi birini tanlaydi
@@ -184,14 +184,16 @@ public static class ContractFiller
 
 
     /// <summary>Shartnoma topilmaganda tushunarli izoh: STIR firmaning o'ziniki bo'lsa yoki shartnoma boshqa firmalarda bo'lsa.</summary>
-    static string NotFoundText(DidoxContracts.Firm firm, string partnerInn)
+    static string NotFoundText(DidoxContracts.Firm firm, string partnerInn, IEnumerable<BaseEntry> bases)
     {
         if (firm.Tin == partnerInn)
             return $"Hamkor STIRi ({partnerInn}) firmaning o'z STIRi bilan bir xil — CRM'dagi hamkor STIRini tekshiring.";
         var text = $"{firm.Name} Didox'ida {partnerInn} bilan shartnoma topilmadi.";
-        var other = DidoxContracts.CachedContractsWith(partnerInn).Where(x => x.FirmTin != firm.Tin).Take(4).ToList();
+        // Ishonch keshidan (shu hamkor bo'yicha boshqa firmalarda avval topilgan shartnomalar)
+        string Name(string tin) => bases.FirstOrDefault(b => b.Inn.Trim() == tin)?.Firm ?? tin;
+        var other = CrmCache.ContractsWith(partnerInn).Where(x => x.FirmTin != firm.Tin).Take(4).ToList();
         if (other.Count > 0)
-            text += " Bu hamkorning shartnomasi boshqa firmalarda bor: " + string.Join(", ", other.Select(o => $"{o.Firm} (№{o.Number}, {o.Date})")) + ".";
+            text += " Bu hamkorning shartnomasi boshqa firmalarda bor: " + string.Join(", ", other.Select(o => $"{Name(o.FirmTin)} (№{o.Number}, {o.Date})")) + ".";
         return text;
     }
     static async Task FillAsync(CoreWebView2 core, DidoxContracts didox, DidoxContracts.Firm firm, string? token, JsonObject item, int total, Req req,
