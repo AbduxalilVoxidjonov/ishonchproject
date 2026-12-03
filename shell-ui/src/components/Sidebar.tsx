@@ -130,6 +130,7 @@ export function Sidebar({
             {/* To'liq nusxada E-POS va sotilmaydigan kodlar «Asosiy» da (relizda — o'z guruhida, pastda) */}
             {full && page('epos', 'E-POS cheklari', Receipt)}
             {full && page('unsellable', 'Sotilmaydigan kodlar', Ban)}
+            {tool('unmarkedCom', 'COM orqali markirovkasiz')}
             {tool('elektr', 'Elektr (HET)')}
           </>
         )}

@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.Json.Nodes;
 using IshonchDesktop.Models;
 
@@ -41,6 +41,32 @@ public static class CrmCache
             return (JsonNode.Parse(File.ReadAllText(p)) as JsonArray)?.OfType<JsonObject>().Select(x => (JsonObject)x.DeepClone()).ToList();
         }
         catch { return null; }
+    }
+
+    /// <summary>Keshdagi ro'yxatlardan: shu hamkor bilan shartnomasi topilgan boshqa firmalar (STIR, shartnoma raqami, sanasi), eng yangisi birinchi.</summary>
+    public static List<(string FirmTin, string Number, string Date)> ContractsWith(string partnerTin)
+    {
+        var res = new List<(string, string, string)>();
+        try
+        {
+            var dir = Path.Combine(Dir, "royxat");
+            if (!Directory.Exists(dir)) return res;
+            foreach (var f in Directory.GetFiles(dir, "*_" + Safe(partnerTin) + ".json"))
+            {
+                var firmTin = Path.GetFileNameWithoutExtension(f)[..^(Safe(partnerTin).Length + 1)];
+                try
+                {
+                    foreach (var x in (JsonNode.Parse(File.ReadAllText(f)) as JsonArray ?? new()).OfType<JsonObject>())
+                    {
+                        var d = DidoxContracts.Describe(x);
+                        res.Add((firmTin, d.number, d.date));
+                    }
+                }
+                catch { /* buzilgan kesh fayli */ }
+            }
+        }
+        catch { /* kesh papkasi o'qilmadi */ }
+        return res.Distinct().OrderByDescending(x => x.Item3).ToList();
     }
 
     public static void PutList(string firmTin, string partnerTin, List<JsonObject> items)

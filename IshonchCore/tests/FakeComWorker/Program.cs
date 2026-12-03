@@ -38,6 +38,7 @@ sealed class FakeBackend(string mode) : IWorkerBackend
     }
 
     public string[] AccountingRegisters() => ["Хозрасчетный"];
+    public string[] Background(string method, string code, string args) => ["bg:" + method + ":" + args, "STATE: Задание выполнено"];
 
     public void Query(string text, WorkerParam[] parameters, out string[] columns, out List<string[]> rows)
     {

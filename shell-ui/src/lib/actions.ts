@@ -98,6 +98,11 @@ const allActions: ActionDef[] = [
     description: 'my.soliq.uz: fiskal modullar cheklarini oyma-oy Excelga yuklash, IKPU bo\'yicha sotuv va 1C kirimi bilan solishtirish.',
     icon: FileSpreadsheet, run: { kind: 'app', target: 'cheklar' },
   },
+  {
+    key: 'unmarkedCom', title: 'COM orqali markirovkasiz',
+    description: 'Markirovkasiz sotish 1C oynasisiz — COM orqali (sinov: faqat TestDB11 bazasi).',
+    icon: PackageOpen, run: { kind: 'app', target: 'unmarkedCom' }, writes: true,
+  },
 ];
 
 export const groups: { id: GroupId; title: string }[] = [

@@ -15,6 +15,10 @@ public sealed record MarkingCheckRow(string Code, string Verdict, string Operati
     public string Barcode { get; init; } = "";
     public string Company { get; init; } = "";
     public string Date { get; init; } = "";
+    /// <summary>Kimdan kelgan: oxirgi egasiga kodni sotgan firma (sotilmagan tovarni qaytarish uchun) va sanasi.</summary>
+    public string FromCompany { get; init; } = "";
+    public string FromStir { get; init; } = "";
+    public string FromDate { get; init; } = "";
     /// <summary>tasnif.soliq.uz: shu shtrix-kod (GTIN) bo'yicha MXIK lar va ularning nomi; bo'sh — so'ralmagan.</summary>
     public string TasnifStatus { get; init; } = "";
     public string TasnifMxik { get; init; } = "";
@@ -109,6 +113,7 @@ public static class MarkingCodeList
         var verdict = S(r, "verdict") is { Length: > 0 } v0 ? v0 : "unknown";
         var history = r.ValueKind == JsonValueKind.Object && r.TryGetProperty("history", out var h) ? h : default;
         var last = history.ValueKind == JsonValueKind.Object && history.TryGetProperty("last", out var l) ? l : default;
+        var from = history.ValueKind == JsonValueKind.Object && history.TryGetProperty("from", out var fr) ? fr : default;
         var notLoggedIn = r.ValueKind == JsonValueKind.Object && r.TryGetProperty("notLoggedIn", out var nl) && nl.ValueKind == JsonValueKind.True;
         var note = S(r, "reason");
         if (note.Length == 0) note = S(r, "error");
@@ -118,6 +123,7 @@ public static class MarkingCodeList
         {
             Size = S(history, "size"), Importer = S(history, "importer"), Barcode = D(S(history, "barcode")),
             Company = S(last, "company"), Date = S(last, "date"),
+            FromCompany = S(from, "company"), FromStir = D(S(from, "stir")), FromDate = S(from, "date"),
         };
     }
 
@@ -146,12 +152,12 @@ public static class MarkingCodeList
         var sheet = new List<object?[]>
         {
             new object?[] { "№", "Markirovka kodi", "Natija", "Izoh", "Mahsulot nomi", "Hajmi", "Importyor nomi", "MXIK", "Shtrix kodi", "Oxirgi operatsiya",
-                "Sana", "Oxirgi egasi STIR", "Oxirgi egasi", "Tasnifda", "Tasnif: MXIK", "Tasnif: MXIK nomi", "MXIK mosligi" },
+                "Sana", "Oxirgi egasi STIR", "Oxirgi egasi", "Kimdan kelgan STIR", "Kimdan kelgan", "Kelgan sanasi", "Tasnifda", "Tasnif: MXIK", "Tasnif: MXIK nomi", "MXIK mosligi" },
         };
         var n = 0;
         foreach (var r in rows)
             sheet.Add(new object?[] { ++n, r.Code, (r.Verdict == "available" ? "✓ " : r.Verdict == "sold" ? "✗ " : "") + r.VerdictText, r.Note, r.Product, r.Size,
-                r.Importer, r.Mxik, r.Barcode, r.Operation, r.Date, r.LastStir, r.Company, r.TasnifStatus, r.TasnifMxik, r.TasnifName, r.MxikMatch });
+                r.Importer, r.Mxik, r.Barcode, r.Operation, r.Date, r.LastStir, r.Company, r.FromStir, r.FromCompany, r.FromDate, r.TasnifStatus, r.TasnifMxik, r.TasnifName, r.MxikMatch });
         return sheet;
     }
 }

@@ -91,6 +91,40 @@ namespace Ishonch.ComWorker
             }
         }
 
+        static int Count(object coll) => Convert.ToInt32(Call(coll, "Count"));
+        string Str(object v) => Convert.ToString(Call(Conn, "String", v));
+
+        /// <summary>
+        /// 1C kodini server fon vazifasida bajaradi: `method` (masalan «ОбщегоНазначения.ВыполнитьВБезопасномРежиме») kodni va
+        /// parametrlar satrini oladi. Hujjat yozish shu yo'l bilan: tashqi ulanishda kompilyatsiya qilinmaydigan umumiy modullar
+        /// (obuna ishlovchilari) fon vazifasida — server sessiyasida — bor. Javob — fon vazifasining xabarlari (Сообщить),
+        /// oxirida «STATE: …» va xato bo'lsa «ERROR: …».
+        /// </summary>
+        public string[] Background(string method, string code, string parameters)
+        {
+            var args = Call(Conn, "NewObject", "Массив");
+            Call(args, "Добавить", code);
+            Call(args, "Добавить", parameters);
+            var job = Call(Get(Conn, "ФоновыеЗадания"), "Выполнить", method, args, "", "Ishonch");
+            try { Call(job, "ОжидатьЗавершенияВыполнения", 3600); } catch { }
+            var refreshed = Call(Get(Conn, "ФоновыеЗадания"), "НайтиПоУникальномуИдентификатору", Get(job, "УникальныйИдентификатор"));
+            var list = new List<string>();
+            try
+            {
+                var msgs = Call(refreshed, "ПолучитьСообщенияПользователю", true);
+                for (var i = 0; i < Count(msgs); i++) list.Add(Convert.ToString(Get(Call(msgs, "Get", i), "Текст")));
+            }
+            catch { }
+            list.Add("STATE: " + Str(Get(refreshed, "Состояние")));
+            try
+            {
+                var err = Get(refreshed, "ИнформацияОбОшибке");
+                if (err != null) list.Add("ERROR: " + Str(Call(Conn, "ПодробноеПредставлениеОшибки", err)));
+            }
+            catch { }
+            return list.ToArray();
+        }
+
         static object Call(object target, string method, params object[] args) =>
             target.GetType().InvokeMember(method, BindingFlags.InvokeMethod, null, target, args);
 

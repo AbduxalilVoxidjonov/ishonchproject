@@ -643,40 +643,10 @@
   // ---- Бухгалтерия kuzatuvi: holati o'zgargan arizalar (Ishonch har daqiqada tekshiradi) ----
   let changes = [];
   let banner = null;
+  // Tepada banner chiqarilmaydi: o'zgargan arizalar jadvalda qizil ramka bilan, soni — tab nomida «Main Ishonch (N)»
   function renderChanges() {
     if (!document.body) return;
-    if (!changes.length) { if (banner) { banner.remove(); banner = null; } markRows(); return; }
-    if (!banner || !document.body.contains(banner)) {
-      banner = document.createElement('div');
-      banner.style.cssText = 'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483000;max-width:760px;width:calc(100% - 40px);'
-        + 'background:#fff7ed;border:2px solid #f97316;border-radius:10px;box-shadow:0 6px 24px #0003;font:13px Inter,Segoe UI,sans-serif;color:#7c2d12';
-      document.body.append(banner);
-    }
-    banner.innerHTML = '';
-    const head = document.createElement('div');
-    head.style.cssText = 'display:flex;align-items:center;gap:8px;padding:8px 12px;font-weight:700;cursor:pointer';
-    const title = document.createElement('span');
-    title.textContent = "🔔 Main'da o'zgarish: " + changes.length + " ta ariza (Бухгалтерия) — qarang, shartnomani ko'ring (holati o'zgarsa o'zi ketadi)";
-    const toggle = document.createElement('span');
-    toggle.style.cssText = 'margin-left:auto;font-weight:400;color:#9a3412';
-    toggle.textContent = banner.dataset.open === '1' ? 'yopish ▲' : "ko'rish ▼";
-    // «Ko'rdim» yo'q: ariza holati yana o'zgarsa yoki Бухгалтерия'dan chiqsa, ro'yxatdan o'zi ketadi
-    head.append(title, toggle);
-    head.onclick = () => { banner.dataset.open = banner.dataset.open === '1' ? '0' : '1'; renderChanges(); };
-    banner.append(head);
-    if (banner.dataset.open === '1') {
-      const listEl = document.createElement('div');
-      listEl.style.cssText = 'max-height:300px;overflow:auto;border-top:1px solid #fed7aa;padding:6px 12px';
-      for (const c of changes) {
-        const row = document.createElement('div');
-        row.style.cssText = 'padding:4px 0;border-bottom:1px dashed #fed7aa';
-        const when = (c.when || '').replace('T', ' ').slice(0, 16);
-        row.textContent = (c.isNew ? '🆕 ' : '🔄 ') + 'T.ID ' + c.partnerId + ' — ' + c.partner + ' (' + c.firm + '): '
-          + (c.isNew ? '' : c.oldStatus + ' → ') + c.newStatus + (when ? '  [' + when + ' UTC]' : '');
-        listEl.append(row);
-      }
-      banner.append(listEl);
-    }
+    if (banner) { banner.remove(); banner = null; }
     markRows();
   }
   // Jadvalda o'zgargan qatorlar to'q sariq chiziq bilan belgilanadi (T.ID bo'yicha)

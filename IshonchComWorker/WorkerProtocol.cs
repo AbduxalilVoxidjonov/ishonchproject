@@ -10,7 +10,7 @@ using System.Text;
 // Bu fayl worker (net48) va testdagi soxta worker (net10) da bir xil — protokol bir joyda.
 // Ishonch tomoni: IshonchCore/OneC/Com/ComWorkerRunner.cs.
 //
-// So'rovlar: {"op":"connect","progId":"","dll":"C:\\…\\comcntr.dll","connection":"Srvr=…"} (dll bo'lsa — ro'yxatdan o'tmasdan) · {"op":"registers"} ·
+// So'rovlar: {"op":"connect","progId":"","dll":"C:\\…\\comcntr.dll","connection":"Srvr=…"} (dll bo'lsa — ro'yxatdan o'tmasdan) · {"op":"registers"} · {"op":"background","method":"Modul.Metod","text":"1C kodi","args":"{…}"} ·
 //            {"op":"query","text":"ВЫБРАТЬ…","params":[{"name":"Начало","type":"date","value":"2026-10-01T00:00:00"}]} · {"op":"quit"}
 // Javob:     {"ok":true,"error":null,"info":"V83.COMConnector","items":[…],"columns":[…],"rows":[["s:…","n:12.5","d:…","b:1","z:"]]}
 
@@ -33,6 +33,10 @@ namespace Ishonch.ComWorker
         [DataMember(Name = "connection")] public string Connection { get; set; }
         [DataMember(Name = "text")] public string Text { get; set; }
         [DataMember(Name = "params")] public WorkerParam[] Params { get; set; }
+        /// <summary>«background»: fon vazifasi metodi (Modul.Metod).</summary>
+        [DataMember(Name = "method")] public string Method { get; set; }
+        /// <summary>«background»: kodga beriladigan parametrlar satri (odatda JSON).</summary>
+        [DataMember(Name = "args")] public string Args { get; set; }
     }
 
     [DataContract]
@@ -53,6 +57,8 @@ namespace Ishonch.ComWorker
         string Connect(string progId, string dll, string connection);
         string[] AccountingRegisters();
         void Query(string text, WorkerParam[] parameters, out string[] columns, out List<string[]> rows);
+        /// <summary>1C kodini server fon vazifasida bajaradi; javob — vazifa xabarlari (oxirida «STATE: …», xato bo'lsa «ERROR: …»).</summary>
+        string[] Background(string method, string code, string args);
     }
 
     public static class WorkerLoop
@@ -84,6 +90,9 @@ namespace Ishonch.ComWorker
                         case "query":
                             backend.Query(req.Text ?? "", req.Params ?? new WorkerParam[0], out var cols, out var rows);
                             res = new WorkerResponse { Ok = true, Columns = cols, Rows = rows };
+                            break;
+                        case "background":
+                            res = new WorkerResponse { Ok = true, Items = backend.Background(req.Method ?? "", req.Text ?? "", req.Args ?? "") };
                             break;
                         case "ping":
                             res = new WorkerResponse { Ok = true, Info = (IntPtr.Size * 8).ToString(CultureInfo.InvariantCulture) + "-bit" };

@@ -169,6 +169,9 @@ public sealed class MarkingCheckTab : UserControl
         grid.Columns.Add("date", "Sana");
         grid.Columns.Add("stir", "Oxirgi egasi STIR");
         grid.Columns.Add("company", "Oxirgi egasi");
+        // Oxirgi egasiga kodni sotgan firma — sotilmagan tovarni qaytarish uchun (importyor emas)
+        grid.Columns.Add("fromStir", "Kimdan kelgan STIR");
+        grid.Columns.Add("from", "Kimdan kelgan");
         grid.Columns.Add("mxik", "MXIK");
         grid.Columns.Add("match", "Tasnif");
         grid.Columns["n"]!.FillWeight = 22;
@@ -181,6 +184,7 @@ public sealed class MarkingCheckTab : UserControl
         grid.Columns["product"]!.FillWeight = 140;
         grid.Columns["date"]!.FillWeight = 60;
         grid.Columns["stir"]!.FillWeight = 60;
+        grid.Columns["fromStir"]!.FillWeight = 60;
         grid.Columns["match"]!.FillWeight = 55;
 
         Controls.Add(resultCard);
@@ -354,7 +358,7 @@ public sealed class MarkingCheckTab : UserControl
     void AppendRow(int n, MarkingCheckRow r)
     {
         var i = grid.Rows.Add(n, r.Code, (r.Verdict == "available" ? "✓ " : r.Verdict == "sold" ? "✗ " : "? ") + r.VerdictText, r.Note, r.Product, r.Operation, r.Date,
-            r.LastStir, r.Company, r.Mxik, r.TasnifStatus.Length == 0 ? "" : r.MxikMatch.Length > 0 ? r.MxikMatch : r.TasnifStatus);
+            r.LastStir, r.Company, r.FromStir, r.FromCompany, r.Mxik, r.TasnifStatus.Length == 0 ? "" : r.MxikMatch.Length > 0 ? r.MxikMatch : r.TasnifStatus);
         // Faqat «Natija» katagi rangli (butun qator emas) — jadval tinch ko'rinadi
         var cell = grid.Rows[i].Cells["verdict"];
         var (back, fore) = KindOf(r) switch { "available" => (OkBack, OkFore), "sold" => (BadBack, BadFore), _ => (UnkBack, UnkFore) };

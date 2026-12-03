@@ -142,6 +142,18 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
         return new QueryTable(columns, rows);
     }
 
+    /// <summary>
+    /// 1C kodini server fon vazifasida bajaradi (hujjat yozish shu yo'l bilan — tashqi ulanishda ba'zi obuna modullari yo'q).
+    /// Javob — vazifaning Сообщить xabarlari; oxirida «STATE: …» va xato bo'lsa «ERROR: …». Uzoq ishlar uchun `wait`.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> BackgroundAsync(string method, string code, string args, TimeSpan wait, CancellationToken ct)
+    {
+        var r = await SendAsync(new { op = "background", method, text = code, args }, ct, wait);
+        return r.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array
+            ? items.EnumerateArray().Select(i => i.GetString() ?? "").ToList()
+            : [];
+    }
+
     /// <summary>s: matn · n: son · d: sana · b: mantiqiy · z: bo'sh.</summary>
     internal static object? Decode(string? v)
     {
@@ -164,7 +176,7 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
         public ComError Error { get; } = error;
     }
 
-    async Task<JsonElement> SendAsync(object request, CancellationToken ct)
+    async Task<JsonElement> SendAsync(object request, CancellationToken ct, TimeSpan? wait = null)
     {
         await gate.WaitAsync(ct);
         LastUsed = DateTime.Now;
@@ -184,7 +196,7 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
             }
             try
             {
-                return await ExchangeAsync(request, ct);
+                return await ExchangeAsync(request, ct, wait);
             }
             catch (WorkerError e)
             {
@@ -283,8 +295,9 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
         });
     }
 
-    async Task<JsonElement> ExchangeAsync(object request, CancellationToken ct)
+    async Task<JsonElement> ExchangeAsync(object request, CancellationToken ct, TimeSpan? wait = null)
     {
+        var limit = wait ?? timeout;
         var p = process!;
         try
         {
@@ -299,12 +312,12 @@ public sealed class ComWorkerRunner : IOneCQueryRunner
         string? line;
         try
         {
-            line = await p.StandardOutput.ReadLineAsync(ct).AsTask().WaitAsync(timeout, ct);
+            line = await p.StandardOutput.ReadLineAsync(ct).AsTask().WaitAsync(limit, ct);
         }
         catch (TimeoutException)
         {
             Kill();
-            throw new OneCException($"1C COM orqali javob bermadi ({timeout.TotalSeconds:0} s) — jarayon to'xtatildi. Davrni qisqartirib qayta urinib ko'ring.");
+            throw new OneCException($"1C COM orqali javob bermadi ({limit.TotalSeconds:0} s) — jarayon to'xtatildi. Davrni qisqartirib qayta urinib ko'ring.");
         }
         if (line is null) throw Crashed(p);
 
