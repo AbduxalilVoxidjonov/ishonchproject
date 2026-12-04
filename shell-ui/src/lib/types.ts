@@ -62,7 +62,8 @@ export type AppTarget =
   | 'crm'
   | 'didox'
   | 'cheklar'
-  | 'unmarkedCom';
+  | 'unmarkedCom'
+  | 'markedCom';
 
 /** Yordam amallari (C#: ShellProtocol.HelpActions). */
 export type HelpAction = 'copyPhone' | 'telegram' | 'problemLog' | 'dataFolder' | 'updateSettings' | 'about';

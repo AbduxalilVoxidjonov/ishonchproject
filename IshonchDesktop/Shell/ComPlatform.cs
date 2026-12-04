@@ -230,6 +230,34 @@ public static class ComPlatform
         return exe;
     }
 
+    static string KeepRoot => Path.Combine(Path.GetDirectoryName(Paths.Updates)!, "comkeep");
+
+    /// <summary>
+    /// Saqlanadigan (Ishonch yopilganda ham 1C ga ulangan qoladigan) worker: papka nomi — worker faylining xeshi, shuning uchun
+    /// worker o'zgarmagan pub'lar bitta ishlab turgan workerni ishlatadi; o'zgargani yonida yangi papkada. <see cref="CleanupWorkers"/> bularni o'chirmaydi.
+    /// </summary>
+    public static string KeepWorkerPath(bool is64)
+    {
+        var arch = is64 ? "x64" : "x86";
+        using var res = Assembly.GetExecutingAssembly().GetManifestResourceStream($"comworker/{arch}/IshonchComWorker.exe")
+            ?? throw new ShellException("COM yordamchisi dasturga joylanmagan (yig'ishda xato).");
+        var bytes = new byte[res.Length];
+        res.ReadExactly(bytes);
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))[..12];
+        var dir = Path.Combine(KeepRoot, hash, arch);
+        var exe = Path.Combine(dir, "IshonchComWorker.exe");
+        if (File.Exists(exe) && new FileInfo(exe).Length == bytes.Length) return exe;
+        Directory.CreateDirectory(dir);
+        var tmp = exe + ".tmp";
+        File.WriteAllBytes(tmp, bytes);
+        File.Move(tmp, exe, overwrite: true);
+        // Eski (endi ishlatilmaydigan) papkalar — ishlab turgan worker bo'lsa o'chmaydi, keyingi safar
+        foreach (var old in Directory.EnumerateDirectories(KeepRoot))
+            if (!string.Equals(Path.GetFileName(old), hash, StringComparison.OrdinalIgnoreCase))
+                try { Directory.Delete(old, recursive: true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return exe;
+    }
+
     /// <summary>
     /// Eng yangi comcntr.dll ni regsvr32 bilan ro'yxatdan o'tkazadi (Windows administrator ruxsatini so'raydi).
     /// 64-bit DLL — System32\regsvr32, 32-bit DLL — SysWOW64\regsvr32.

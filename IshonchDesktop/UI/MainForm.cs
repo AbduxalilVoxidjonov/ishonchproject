@@ -53,6 +53,7 @@ public sealed class MainForm : Form
         home.OpenMarking += async b => await OpenMarkingAsync(b);
         home.OpenUnmarked += b => OpenUnmarked(b);
         home.OpenUnmarkedCom += b => OpenUnmarkedCom(b);
+        home.OpenMarkedCom += b => OpenUnmarkedCom(b, marked: true);
         home.OpenDoverennost += b => OpenDoverennost(b);
         home.OpenDebtor += b => OpenDebtor(b);
         home.OpenMaterial += b => OpenMaterial(b);
@@ -238,22 +239,32 @@ public sealed class MainForm : Form
     }
 
     /// <summary>COM orqali markirovkasiz sotish: 1C veb-oynasi ochilmaydi, panel o'z tabida turadi.</summary>
-    void OpenUnmarkedCom(BaseEntry b)
+    void OpenUnmarkedCom(BaseEntry b, bool marked = false)
     {
-        var key = "unmarked-com#" + b.ProfileKey; // «#» — tab keyingi ishga tushishda tiklanmaydi
+        var key = (marked ? "marked-com#" : "unmarked-com#") + b.ProfileKey; // «#» — tab keyingi ishga tushishda tiklanmaydi
         if (FindTab(key) is { } existing) { tabs.SelectedTab = existing; return; }
-        var page = new TabPage("COM markirovkasiz") { Tag = key, Padding = new Padding(0), ToolTipText = "COM orqali markirovkasiz — " + b.Db };
-        var panel = new UnmarkedPanel(null, settings, b.ProfileKey, b.Db + " — " + b.Firm, b) { Padding = new Padding(16, 8, 16, 12) };
+        var kind = marked ? "markirovkali" : "markirovkasiz";
+        var page = new TabPage("COM " + kind) { Tag = key, Padding = new Padding(0), ToolTipText = $"COM orqali {kind} — " + b.Db };
+        // Soliq tabi (faqat markirovkali): kodlarni tekshirish va cheklarni E-POS orqali sotish
+        var panel = new UnmarkedPanel(null, settings, b.ProfileKey, b.Db + " — " + b.Firm, b, marked ? SoliqTabFor(b) : null, marked) { Padding = new Padding(16, 8, 16, 12) };
         panel.CloseRequested = () => { tabs.TabPages.Remove(page); page.Dispose(); };
-        // Keng ekranda maydonlar cho'zilib ketmasin: panel o'rtada, eni ko'pi bilan 920 px
+        // Keng ekranda maydonlar cho'zilib ketmasin: panel o'rtada, eni ko'pi bilan 920 px.
+        // Markirovkali: chap yonida (yonma-yon, bitta guruh bo'lib) yozilgan cheklar ro'yxati — har biri alohida sotiladi
         var host = new Panel { Dock = DockStyle.Fill, BackColor = PanelStyle.Back };
+        var receipts = marked ? new ComReceiptList(panel) : null;
+        const int ListW = 340, Gap = 12;
         void Center()
         {
-            var w = Math.Min(920, Math.Max(480, host.ClientSize.Width - 32));
-            panel.SetBounds(Math.Max(0, (host.ClientSize.Width - w) / 2), 0, w, Math.Max(300, host.ClientSize.Height));
+            var side = receipts is null ? 0 : ListW + Gap;
+            var w = Math.Min(920, Math.Max(480, host.ClientSize.Width - 32 - side));
+            var x = Math.Max(0, (host.ClientSize.Width - w - side) / 2);
+            var h = Math.Max(300, host.ClientSize.Height);
+            receipts?.SetBounds(x, 0, ListW, h);
+            panel.SetBounds(x + side, 0, w, h);
         }
         host.Resize += (_, _) => Center();
         host.Controls.Add(panel);
+        if (receipts is not null) host.Controls.Add(receipts);
         Center();
         page.Controls.Add(host);
         tabs.TabPages.Add(page);

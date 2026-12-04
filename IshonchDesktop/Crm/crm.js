@@ -22,6 +22,15 @@
     return null;
   };
   const field = (dlg, re, sel) => { const b = block(dlg, re); return b ? b.querySelector(sel || 'input,textarea') : null; };
+  // Hamkor raqami: CRM da label bilan katak orasida «ИНН / ЖШШИР» tanlovi (tugma yoki radio) turadi — shuning uchun
+  // labeldan KEYINGI birinchi matn katagi olinadi (o'zimizning «Didox ID» katagi hisobga olinmaydi)
+  const partnerInput = (dlg) => {
+    const lab = [...dlg.querySelectorAll('label')].find((l) => /СТИР|STIR|ИНН|ЖШШИР|JSHSHIR|ПИНФЛ/i.test(norm(l.textContent)));
+    if (!lab) return null;
+    return [...dlg.querySelectorAll('input')].find((i) => !/^(radio|checkbox|hidden|file|button|submit)$/i.test(i.type)
+      && !/Didox ID/i.test(i.placeholder) && !!(lab.compareDocumentPosition(i) & Node.DOCUMENT_POSITION_FOLLOWING)) || null;
+  };
+  const partnerNumber = (dlg) => norm((partnerInput(dlg) || {}).value).replace(/\D/g, '');
 
   const setValue = (el, v) => {
     const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -194,7 +203,7 @@
   // Oyna CRM tomonidan qayta ishlatiladi: o'zi to'ldirish «hamkor STIRi + firma hisobi» o'zgarganda qayta boshlanadi
   let autoKey = '';
   const dialogKey = (dlg) => {
-    const v = norm((field(dlg, /СТИР|STIR|ИНН/i) || {}).value).replace(/\D/g, '');
+    const v = partnerNumber(dlg);
     const a = (/\d{20}/.exec(dlg.textContent) || [''])[0];
     return /^\d{9}$|^\d{14}$/.test(v) && a ? v + '|' + a : '';
   };
@@ -284,8 +293,8 @@
     if (busy) return;
     const dlg = dialog();
     if (!dlg) return;
-    const inn = norm((field(dlg, /СТИР|STIR|ИНН/i) || {}).value).replace(/\D/g, '');
-    if (!/^\d{9}$|^\d{14}$/.test(inn)) { say('Hamkor STIR (9 raqam) bo\'sh yoki noto\'g\'ri', 'err'); return; }
+    const inn = partnerNumber(dlg);
+    if (!/^\d{9}$|^\d{14}$/.test(inn)) { say('Hamkor STIR (9 raqam) yoki JSHSHIR (14 raqam) bo\'sh yoki noto\'g\'ri', 'err'); return; }
     // «Фирма ҳисоб рақами: EXCELLENT SERVICE TRADE - 20208000905324182001 (ID: 45)»
     const txt = norm(dlg.innerText);
     const m = /(?:Фирма ҳисоб рақами|Firma hisob raqami):?\s*(.+?)\s*-\s*(\d{20})/i.exec(txt);

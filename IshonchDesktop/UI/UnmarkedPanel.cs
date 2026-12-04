@@ -19,6 +19,8 @@ public sealed class UnmarkedPanel : UserControl
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public Action? CloseRequested { get; set; }
     bool ComOnly => tab is null;
+    /// <summary>COM orqali MARKIROVKALI sotish (kodlar 1C dagi qoldiqdan, my.soliq.uz da tekshirilib).</summary>
+    readonly bool marked;
     readonly BaseEntry? baseEntry;
     readonly Func<Task<WebTab>>? getSoliqTab;
     /// <summary>«E-POS orqali sotish» — avtomatik bosilmaydi: faqat foydalanuvchi bosganda provesti qilingan chekni sotadi.</summary>
@@ -65,9 +67,11 @@ public sealed class UnmarkedPanel : UserControl
     public string BaseTitle { get; }
     public bool Running { get; private set; }
 
-    public UnmarkedPanel(WebTab? tab, Settings settings, string baseKey, string baseTitle, BaseEntry? baseEntry = null, Func<Task<WebTab>>? getSoliqTab = null)
+    public UnmarkedPanel(WebTab? tab, Settings settings, string baseKey, string baseTitle, BaseEntry? baseEntry = null, Func<Task<WebTab>>? getSoliqTab = null, bool marked = false)
     {
         this.tab = tab;
+        this.marked = marked && tab is null;
+        if (this.marked) baseKey += "#marked-com";
         this.baseEntry = baseEntry;
         this.getSoliqTab = getSoliqTab;
         this.settings = settings;
@@ -77,7 +81,11 @@ public sealed class UnmarkedPanel : UserControl
         prefs = settings.GetUnmarked(baseKey);
         posted = new PostedReceiptStore(baseKey);
         HandleCreated += (_, _) => UpdateEposButton(); // oldingi ishga tushirishdan qolgan sotilmagan cheklar
-        if (ComOnly && Unmarked.UnmarkedComRunner.Supported(baseEntry)) HandleCreated += (_, _) => _ = WarmUpComAsync();
+        if (ComOnly && Unmarked.UnmarkedComRunner.Supported(baseEntry, settings))
+        {
+            Unmarked.UnmarkedComRunner.Acquire(baseEntry!);
+            HandleCreated += (_, _) => _ = WarmUpComAsync();
+        }
 
         var ru = CultureInfo.GetCultureInfo("ru-RU");
         target.Text = prefs.Target.ToString("0.##", CultureInfo.InvariantCulture);
@@ -85,7 +93,8 @@ public sealed class UnmarkedPanel : UserControl
         count.Value = Math.Clamp(prefs.Count, 1, 500);
         lines.Value = Math.Clamp(prefs.Lines, 1, 500);
         maxPerItem.Value = Math.Clamp(prefs.MaxPerItem, 0, 100000);
-        percent.Text = prefs.Percent.ToString("0.##", ru);
+        // Markirovkalida natsenka qo'yilmaydi — uni foydalanuvchining o'zi keyin qiladi (chek inventarizatsiya narxida yoziladi)
+        percent.Text = this.marked ? "0" : prefs.Percent.ToString("0.##", ru);
         warehouse.Text = prefs.Warehouse;
         post.Checked = prefs.Post;
         refresh.Checked = prefs.RefreshInventory;
@@ -105,7 +114,7 @@ public sealed class UnmarkedPanel : UserControl
             // COM rejimi: kengroq sarlavha va 1C ulanish holati (o'ng tomonda yorliq)
             header.Height = 58;
             header.Padding = new Padding(4, 6, 0, 6);
-            title.Text = "Markirovkasiz sotish — COM orqali";
+            title.Text = marked ? "Markirovkali sotish — COM orqali" : "Markirovkasiz sotish — COM orqali";
             title.Height = 28;
             title.Font = new Font("Segoe UI Semibold", 13f);
             header.Controls.Add(connPill);
@@ -168,25 +177,28 @@ public sealed class UnmarkedPanel : UserControl
         }
 
         var setGrid = Grid(64);
-        setGrid.Controls.Add(Field("Sklad (1C dagi nomi)", warehouse), 0, 0);
-        setGrid.Controls.Add(Field("Narxga foiz, %", percent, "Inventarizatsiya narxiga qo'shiladigan foiz"), 1, 0);
+        var whField = Field("Sklad (1C dagi nomi)", warehouse);
+        setGrid.Controls.Add(whField, 0, 0);
+        if (this.marked) setGrid.SetColumnSpan(whField, 2);
+        else setGrid.Controls.Add(Field("Narxga foiz, %", percent, "Inventarizatsiya narxiga qo'shiladigan foiz"), 1, 0);
         var dateField = Field("Inventarizatsiya sanasi va vaqti", inventoryDate, "Qoldiq shu sana va vaqt holatida olinadi");
         setGrid.Controls.Add(dateField, 0, 1);
         setGrid.SetColumnSpan(dateField, 2);
         var (setCard, setOpen) = Section("①", "Sozlamalar", setGrid,
-            () => $"{(warehouse.Text.Trim() is { Length: > 0 } w ? w : "sklad?")} · {percent.Text}% · {inventoryDate.Value:dd.MM HH:mm}");
+            () => $"{(warehouse.Text.Trim() is { Length: > 0 } w ? w : "sklad?")}" + (this.marked ? "" : $" · {percent.Text}%") + $" · {inventoryDate.Value:dd.MM HH:mm}");
         openSettings = setOpen;
 
         var checkGrid = Grid(64);
         checkGrid.Controls.Add(Field("Umumiy summa (NDS bilan, so'm)", target, "Hamma cheklarning jami summasi — cheklarga har xil bo'linadi"), 0, 0);
         checkGrid.Controls.Add(Field("Nechta chek", count, "Umumiy summa shuncha chekka bo'linadi"), 1, 0);
-        checkGrid.Controls.Add(Field("Qatorlar soni (har chekda)", lines, "Har chekka inventarizatsiya tepasidan shuncha tovar qatori olinadi"), 0, 1);
-        checkGrid.Controls.Add(Field("Bir tovardan, dona", maxPerItem, "Bir tovardan ko'pi bilan shuncha dona; 0 — cheklov yo'q"), 1, 1);
+        // Markirovkalida qatorlar soni yo'q: chek summasi maqsadga yetguncha tovarlar ketma-ket olinadi
+        if (!this.marked) checkGrid.Controls.Add(Field("Qatorlar soni (har chekda)", lines, "Har chekka inventarizatsiya tepasidan shuncha tovar qatori olinadi"), 0, 1);
+        checkGrid.Controls.Add(Field("Bir tovardan, dona", maxPerItem, "Bir tovardan ko'pi bilan shuncha dona; 0 — cheklov yo'q"), this.marked ? 0 : 1, 1);
         var checks = new Panel { Dock = DockStyle.Top, Height = 48, Padding = new Padding(0, 2, 0, 0), BackColor = PanelStyle.Card };
         checks.Controls.Add(refresh);
         checks.Controls.Add(post);
         var (checkCard, checkOpen) = Section("②", "Cheklar", checkGrid,
-            () => $"{target.Text} so'm · {count.Value} ta chek · {lines.Value} qator", checks);
+            () => $"{target.Text} so'm · {count.Value} ta chek" + (this.marked ? "" : $" · {lines.Value} qator"), checks);
         openChecks = checkOpen;
 
         var buttons = new TableLayoutPanel { Dock = DockStyle.Top, Height = 48, ColumnCount = 3, Padding = new Padding(0, 8, 0, 4) };
@@ -225,7 +237,8 @@ public sealed class UnmarkedPanel : UserControl
         tips.SetToolTip(sellDoc, "1C da hozir ochiq turgan Реализация hujjatini E-POS orqali sotish");
         eposRow.Controls.Add(epos, 0, 0);
         eposRow.Controls.Add(sellDoc, 1, 0);
-        eposRow.Visible = baseEntry is not null && getSoliqTab is not null;
+        // COM tabida cheklar ro'yxati panelda emas, tabning o'zida (chap tomonda, ComReceiptList) turadi
+        eposRow.Visible = !ComOnly && baseEntry is not null && getSoliqTab is not null;
         epos.Click += (_, _) => ChooseReceiptToSell();
         sellDoc.Click += async (_, _) => await SellOpenDocumentAsync();
         Controls.Add(eposRow);
@@ -254,9 +267,19 @@ public sealed class UnmarkedPanel : UserControl
         stop.Click += (_, _) => Stop();
     }
 
+    /// <summary>Provesti qilingan (sotishga tayyor) cheklar — COM tabidagi ro'yxat shundan o'qiydi.</summary>
+    public PostedReceiptStore Posted => posted;
+
+    /// <summary>Cheklar ro'yxati o'zgardi (yangi chek qo'shildi yoki sotildi).</summary>
+    public event Action? ReceiptsChanged;
+
+    /// <summary>Tanlangan chekni E-POS orqali sotish oynasini ochadi (COM tabidagi ro'yxatdan).</summary>
+    public void SellReceipt(MarkingReceipt receipt) { if (!Running) Sell(receipt); }
+
     void UpdateEposButton()
     {
         if (IsDisposed) return;
+        ReceiptsChanged?.Invoke();
         var left = posted.Items.Count(p => !p.Sold);
         epos.Enabled = left > 0 && !Running;
         epos.Text = left > 0 ? $"🧾  E-POS sotish ({left} ta chek)" : "🧾  E-POS sotish";
@@ -352,7 +375,7 @@ public sealed class UnmarkedPanel : UserControl
     void Log(string text, string level, string? details, bool report = true)
     {
         if (report && level is "warn" or "err") ProblemLog.Report(Feature.Unmarked, level, text, baseEntry, details, BaseTitle);
-        IshonchDesktop.Models.Log.Write($"Markirovkasiz [{BaseTitle}]: {text}");
+        IshonchDesktop.Models.Log.Write($"{(marked ? "Markirovkali COM" : "Markirovkasiz")} [{BaseTitle}]: {text}");
         if (IsDisposed || logBox.IsDisposed) return;
         if (InvokeRequired) { try { BeginInvoke(() => Log(text, level, details, report: false)); } catch { /* panel yopilgan */ } return; }
         var color = level switch { "err" => Color.Firebrick, "warn" => Color.DarkOrange, "ok" => Color.SeaGreen, "head" => PanelStyle.Accent, _ => Color.Black };
@@ -373,13 +396,13 @@ public sealed class UnmarkedPanel : UserControl
     {
         if (Parse(target.Text) is not (> 0)) return "Chek summasini to'g'ri kiriting.";
         if (Parse(percent.Text) is not (>= 0 and <= 500)) return "Foizni to'g'ri kiriting (0–500).";
-        if (ComOnly && (!UnmarkedComRunner.Supported(baseEntry) || warehouse.Text.Trim().Length == 0)) return "COM orqali sotish uchun sklad nomini kiriting (faqat TestDB11).";
+        if (ComOnly && (!UnmarkedComRunner.Supported(baseEntry, settings) || warehouse.Text.Trim().Length == 0)) return "COM orqali sotish uchun sklad nomini kiriting (bazaning 1C ulanishi saqlangan bo'lishi kerak).";
         if (!ComOnly && tab!.Core is null) return "1C tabi hali tayyor emas.";
         return null;
     }
 
     public string Describe() =>
-        $"{BaseTitle}: jami {Parse(target.Text):N0} so'm = {count.Value} ta chek × ≈{Parse(target.Text) / count.Value:N0} so'm, {lines.Value} ta qatordan" + (maxPerItem.Value > 0 ? $", bir tovardan ≤{maxPerItem.Value} dona" : "") + $", +{percent.Text}%" +
+        $"{BaseTitle}: jami {Parse(target.Text):N0} so'm = {count.Value} ta chek × ≈{Parse(target.Text) / count.Value:N0} so'm" + (marked ? ", ketma-ket" : $", {lines.Value} ta qatordan") + (maxPerItem.Value > 0 ? $", bir tovardan ≤{maxPerItem.Value} dona" : "") + (marked ? ", natsenkasiz (o'zingiz qo'yasiz)" : $", +{percent.Text}%") +
         (post.Checked ? ", provesti" : ", provesti qilinmaydi") +
         (refresh.Checked ? $", inventarizatsiya {inventoryDate.Value:dd.MM.yyyy HH:mm:ss}" : "");
 
@@ -389,7 +412,7 @@ public sealed class UnmarkedPanel : UserControl
         var owner = FindForm();
         if (ValidateInput() is { } problem) { Log(problem, "err"); if (confirm) MessageBox.Show(owner, problem, AppInfo.DisplayName); return; }
         var sum = Parse(target.Text)!.Value;
-        var pct = Parse(percent.Text)!.Value;
+        var pct = marked ? 0 : Parse(percent.Text)!.Value;
         var options = new UnmarkedOptions(Math.Round(sum / (int)count.Value, 2), (int)count.Value, (int)lines.Value, pct, warehouse.Text.Trim(), post.Checked)
             { RefreshInventory = refresh.Checked, InventoryNumber = prefs.InventoryNumber, MaxPerItem = (int)maxPerItem.Value, InventoryDate = inventoryDate.Value };
 
@@ -440,15 +463,31 @@ public sealed class UnmarkedPanel : UserControl
             if (prefs.RefreshInventory && prefs.Warehouse.Length == 0)
                 Log("Inventarizatsiyani yangilash uchun sklad nomini kiriting (hozir yangilanmaydi).", "warn");
             // Sinov bazasida — 1C oynasini bosmasdan, COM orqali (fon vazifasida yoziladi)
-            if (ComOnly || (!resume && UnmarkedComRunner.Supported(baseEntry) && prefs.Warehouse.Length > 0))
+            if (ComOnly || (!resume && baseEntry?.Db.Equals("TestDB11", StringComparison.OrdinalIgnoreCase) == true && prefs.Warehouse.Length > 0))
             {
-                Log("COM orqali (sinov: faqat TestDB11) — 1C oynasi ishlatilmaydi.", "info");
+                Log($"COM orqali — baza: {baseEntry!.Db} ({baseEntry.Firm}); 1C oynasi ishlatilmaydi.", "info");
+                if (marked)
+                {
+                    if (getSoliqTab is null) { Log("my.soliq.uz tabi yo'q — markirovka kodlarini tekshirib bo'lmaydi.", "err"); return; }
+                    var mk = new MarkedComRunner(baseEntry!, settings, options, getSoliqTab, (t, l) => Log(t, l));
+                    if (!UnmarkedComRunner.IsConnected(baseEntry!)) SetConn(Conn.Connecting);
+                    var mr = await mk.RunAsync(cts.Token);
+                    foreach (var receipt in mk.Posted) posted.Add(receipt);
+                    UpdateEposButton();
+                    SetConn(UnmarkedComRunner.IsConnected(baseEntry!) ? Conn.Ready : Conn.Failed);
+                    if (mk.InventoryNumber is { } minv && minv != prefs.InventoryNumber) { prefs.InventoryNumber = minv; settings.Save(); }
+                    if (mr.Error is { } merr) Log(merr, "warn");
+                    Log($"Natija: {mr.Created} / {mr.Requested} ta markirovkali chek, jami ≈ {mr.Sum:N0}", mr.Error is null && !mr.Stopped ? "ok" : "warn", null, report: false);
+                    return;
+                }
                 var com = new UnmarkedComRunner(baseEntry!, settings, options, (t, l) => Log(t, l))
                 {
                     IsMarked = name => GoodsKind.IsMarked(baseEntry!, name),
                 };
                 if (ComOnly && !UnmarkedComRunner.IsConnected(baseEntry!)) SetConn(Conn.Connecting);
                 var cr = await com.RunAsync(cts.Token);
+                foreach (var receipt in com.Posted) posted.Add(receipt);
+                UpdateEposButton();
                 if (ComOnly) SetConn(UnmarkedComRunner.IsConnected(baseEntry!) ? Conn.Ready : Conn.Failed);
                 if (com.InventoryNumber is { } cinv && cinv != prefs.InventoryNumber) { prefs.InventoryNumber = cinv; settings.Save(); }
                 if (cr.Error is { } cerr) Log(cerr, "warn");
@@ -572,7 +611,7 @@ public sealed class UnmarkedPanel : UserControl
         if (disposing)
         {
             warmCts.Cancel();
-            if (ComOnly && baseEntry is not null) Unmarked.UnmarkedComRunner.Release(baseEntry);
+            if (ComOnly && Unmarked.UnmarkedComRunner.Supported(baseEntry, settings)) Unmarked.UnmarkedComRunner.Release(baseEntry!);
         }
         if (disposing) cts?.Cancel();
         base.Dispose(disposing);

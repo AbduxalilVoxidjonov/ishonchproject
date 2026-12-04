@@ -103,6 +103,11 @@ const allActions: ActionDef[] = [
     description: 'Markirovkasiz sotish 1C oynasisiz — COM orqali (sinov: faqat TestDB11 bazasi).',
     icon: PackageOpen, run: { kind: 'app', target: 'unmarkedCom' }, writes: true,
   },
+  {
+    key: 'markedCom', title: 'COM orqali markirovkali',
+    description: 'Markirovkali sotish 1C oynasisiz — COM orqali (sinov: faqat TestDB11 bazasi).',
+    icon: Tag, run: { kind: 'app', target: 'markedCom' }, writes: true,
+  },
 ];
 
 export const groups: { id: GroupId; title: string }[] = [

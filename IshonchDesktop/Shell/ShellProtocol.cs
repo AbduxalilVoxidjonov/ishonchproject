@@ -171,7 +171,7 @@ public static class ShellProtocol
 
     /// <summary>Bazaga bog'liq bo'lmagan bo'limlar ("soliq" va "markCheck" — umumiy, firmasiz).</summary>
     public static readonly IReadOnlySet<string> AppTargets = new HashSet<string>(StringComparer.Ordinal)
-        { "soliq", "markCheck", "batchDebtor", "elektr", "crm", "didox", "cheklar", "unmarkedCom" };
+        { "soliq", "markCheck", "batchDebtor", "elektr", "crm", "didox", "cheklar", "unmarkedCom", "markedCom" };
 
     public static readonly IReadOnlySet<string> HelpActions = new HashSet<string>(StringComparer.Ordinal)
         { "copyPhone", "telegram", "problemLog", "dataFolder", "updateSettings", "about" };
