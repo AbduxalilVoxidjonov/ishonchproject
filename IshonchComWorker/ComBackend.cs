@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -15,7 +15,26 @@ namespace Ishonch.ComWorker
         static readonly string[] ProgIds = { "V83.COMConnector", "V85.COMConnector", "V82.COMConnector" };
         object connection;
 
+        string connectedKey, connectedInfo;
+
         public string Connect(string progId, string dll, string connectionString)
+        {
+            // Saqlanadigan rejim: shu ulanish allaqachon ochiq — qayta ulanilmaydi (2–3 daqiqa tejaladi)
+            var key = Key(connectionString); // qaysi komponent (ProgID/DLL) bilan bo'lsa ham — shu bazaga ulangan bo'lsak yetarli
+            if (connection != null && key == connectedKey) return connectedInfo + " · saqlangan ulanish";
+            connection = null;
+            connectedInfo = ConnectNew(progId, dll, connectionString);
+            connectedKey = key;
+            return connectedInfo;
+        }
+
+        static string Key(string s)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                return Convert.ToBase64String(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(s)));
+        }
+
+        string ConnectNew(string progId, string dll, string connectionString)
         {
             var bits = " (" + (IntPtr.Size * 8) + "-bit)";
             // To'g'ridan-to'g'ri DLL: ro'yxatdan o'tish shart emas
@@ -124,6 +143,57 @@ namespace Ishonch.ComWorker
             catch { }
             return list.ToArray();
         }
+
+        readonly Dictionary<string, object> jobs = new Dictionary<string, object>();
+
+        public string BackgroundStart(string method, string code, string parameters)
+        {
+            var args = Call(Conn, "NewObject", "Массив");
+            Call(args, "Добавить", code);
+            Call(args, "Добавить", parameters);
+            var job = Call(Get(Conn, "ФоновыеЗадания"), "Выполнить", method, args, "", "Ishonch");
+            var id = Guid.NewGuid().ToString("N");
+            jobs[id] = Get(job, "УникальныйИдентификатор");
+            return id;
+        }
+
+        object Job(string id) =>
+            jobs.TryGetValue(id, out var uid) ? Call(Get(Conn, "ФоновыеЗадания"), "НайтиПоУникальномуИдентификатору", uid)
+                : throw new InvalidOperationException("Fon vazifasi topilmadi: " + id);
+
+        /// <summary>
+        /// Xabarlar holatdan KEYIN o'qiladi: vazifa tugagan deb ko'rilgan bo'lsa, uning hamma xabarlari shu javobda bo'ladi.
+        /// </summary>
+        public string[] BackgroundPoll(string id, out bool active)
+        {
+            try { Call(Job(id), "ОжидатьЗавершенияВыполнения", 1); } catch { /* vaqt tugadi yoki vazifa xato bilan tugadi — quyida */ }
+            var job = Job(id);
+            var state = Str(Get(job, "Состояние"));
+            // Taqdimot: «Задание выполняется» (ishlayapti) / «Задание выполнено», «… завершено аварийно», «… отменено»
+            active = state.IndexOf("выполняется", StringComparison.OrdinalIgnoreCase) >= 0 || state.IndexOf("ктив", StringComparison.OrdinalIgnoreCase) >= 0
+                || state.IndexOf("Active", StringComparison.OrdinalIgnoreCase) >= 0 || state.IndexOf("running", StringComparison.OrdinalIgnoreCase) >= 0;
+            var list = new List<string>();
+            try
+            {
+                var msgs = Call(job, "ПолучитьСообщенияПользователю", true);
+                for (var i = 0; i < Count(msgs); i++) list.Add(Convert.ToString(Get(Call(msgs, "Get", i), "Текст")));
+            }
+            catch { }
+            if (!active)
+            {
+                list.Add("STATE: " + state);
+                try
+                {
+                    var err = Get(job, "ИнформацияОбОшибке");
+                    if (err != null) list.Add("ERROR: " + Str(Call(Conn, "ПодробноеПредставлениеОшибки", err)));
+                }
+                catch { }
+                jobs.Remove(id);
+            }
+            return list.ToArray();
+        }
+
+        public void BackgroundCancel(string id) => Call(Job(id), "Отменить");
 
         static object Call(object target, string method, params object[] args) =>
             target.GetType().InvokeMember(method, BindingFlags.InvokeMethod, null, target, args);

@@ -19,17 +19,19 @@ namespace IshonchDesktop.Unmarked;
 /// </summary>
 public sealed class UnmarkedComRunner(BaseEntry baseEntry, Settings settings, UnmarkedOptions opt, Action<string, string> log)
 {
-    const string Method = "ОбщегоНазначения.ВыполнитьВБезопасномРежиме";
-    /// <summary>Bitta fon vazifasida nechta chek (jurnal va holat har partiyadan keyin yangilanadi).</summary>
-    const int Batch = 10;
+    internal const string Method = "ОбщегоНазначения.ВыполнитьВБезопасномРежиме";
 
-    /// <summary>COM bilan sotish hozircha faqat sinov bazasida.</summary>
-    public static bool Supported(BaseEntry? b) => b is not null && b.Db.Equals("TestDB11", StringComparison.OrdinalIgnoreCase);
+    /// <summary>COM bilan sotish — 1C ulanishi (login va saqlangan parol) bor bazalarda.</summary>
+    public static bool Supported(BaseEntry? b, Settings s) =>
+        b is not null && s.OneCByBase.GetValueOrDefault(b.ProfileKey) is { User.Length: > 0, PasswordProtected.Length: > 0 };
 
     /// <summary>Markirovkali tovar markirovkasiz chekka olinmaydi.</summary>
     public Func<string, bool>? IsMarked { get; init; }
 
     public string? InventoryNumber { get; private set; }
+
+    /// <summary>Yozilgan cheklar (E-POS orqali sotish uchun).</summary>
+    public List<IshonchDesktop.Epos.MarkingReceipt> Posted { get; } = new();
 
     static string Fmt(decimal v) => v.ToString("N2", CultureInfo.GetCultureInfo("ru-RU"));
 
@@ -42,16 +44,17 @@ public sealed class UnmarkedComRunner(BaseEntry baseEntry, Settings settings, Un
         try
         {
             log(com.IsOpen ? "1C COM ulanishi tayyor (saqlangan ulanish ishlatiladi)." : "1C ga COM orqali ulanilmoqda (birinchi ulanish 2–3 daqiqa, keyin saqlanadi)…", "info");
+            if (await WriteBlockedAsync(com, baseEntry, ct) is { } blocked) { log(blocked, "err"); return new RunSummary(0, opt.Count, 0, false, blocked); }
             var sw = Stopwatch.StartNew();
             var invDate = opt.InventoryDate ?? UnmarkedOptions.DefaultInventoryDate();
             var invOut = await Bg(com, InventoryCode, new
             {
-                warehouse = opt.Warehouse, date = invDate.ToString("yyyy-MM-ddTHH:mm:ss"), write = opt.RefreshInventory, post = true,
+                warehouse = opt.Warehouse, date = invDate.ToString("yyyy-MM-ddTHH:mm:ss"), write = true, post = true, // har safar cheklardan oldin: «Заполнить» — aks holda sklad minusga ketib cheklar provesti bo'lmaydi
             }, TimeSpan.FromMinutes(15), ct);
             if (invOut.FirstOrDefault(x => x.StartsWith("INV|")) is { } inv && inv.Length > 4)
             {
                 InventoryNumber = inv[4..];
-                log($"Inventarizatsiya № {InventoryNumber} ({invDate:dd.MM.yyyy HH:mm:ss}) sklad qoldig'i bo'yicha yozildi va provesti qilindi", "info");
+                log($"Inventarizatsiya № {InventoryNumber} ({invDate:dd.MM.yyyy HH:mm:ss}) sklad qoldig'i bo'yicha to'ldirildi (Заполнить) va provesti qilindi", "info");
             }
             var all = invOut.Where(x => x.StartsWith("ROW|")).Select(x => x.Split('|', 7))
                 .Select(a => new Item(a[1], a[2], D(a[3]), Math.Round(D(a[4]) * (1 + opt.Percent / 100m), 2), a[5], a[6])).ToList();
@@ -67,32 +70,46 @@ public sealed class UnmarkedComRunner(BaseEntry baseEntry, Settings settings, Un
             var created = 0;
             decimal sum = 0;
             var start = DateTime.Now;
-            for (var from = 0; from < plans.Count; from += Batch)
+            var checks = plans.Select((p, k) => new
             {
-                ct.ThrowIfCancellationRequested();
-                var part = plans.Skip(from).Take(Batch).Select((p, j) => new
+                no = k + 1,
+                date = start.AddSeconds(k).ToString("yyyy-MM-ddTHH:mm:ss"),
+                lines = p.Lines.Select(l => new { item = full[l.Index].Id, account = full[l.Index].Account, qty = l.Qty, price = full[l.Index].Price }).ToArray(),
+            }).ToArray();
+
+            // Hamma cheklar BITTA fon vazifasida yoziladi; har chek yozilishi bilan uning xabari o'qiladi — jurnalda 1, 2, 3… ketma-ket
+            var job = await com.BackgroundStartAsync(Method, SalesCode,
+                JsonSerializer.Serialize(new { warehouse = opt.Warehouse, vat = opt.VatRate, post = opt.Post, checks }), ct);
+            var stopped = false;
+            var lineMsgs = new List<string>();
+            while (true)
+            {
+                if (ct.IsCancellationRequested && !stopped)
                 {
-                    no = from + j + 1,
-                    date = start.AddSeconds(from + j).ToString("yyyy-MM-ddTHH:mm:ss"),
-                    lines = p.Lines.Select(l => new { item = full[l.Index].Id, account = full[l.Index].Account, qty = l.Qty, price = full[l.Index].Price }).ToArray(),
-                }).ToArray();
-                log($"— {from + 1}/{plans.Count}-chek —", "head");
-                var res = await Bg(com, SalesCode, new { warehouse = opt.Warehouse, vat = opt.VatRate, post = opt.Post, checks = part }, TimeSpan.FromMinutes(30), ct);
-                foreach (var line in res)
+                    stopped = true;
+                    log("To'xtatilmoqda: 1C dagi vazifa bekor qilinadi (yozilgan cheklar qoladi)…", "warn");
+                    try { await com.BackgroundCancelAsync(job, CancellationToken.None); } catch { /* tugab bo'lgan */ }
+                }
+                var (active, messages) = await com.BackgroundPollAsync(job, CancellationToken.None);
+                lineMsgs.AddRange(messages.Where(m => m.StartsWith("LN	")));
+                foreach (var line in messages)
                 {
                     var a = line.Split('|');
                     if (a[0] == "OK")
                     {
                         created++;
+                        if (ComReceipt.Build(a[2], a[1], lineMsgs, opt.VatRate) is { } receipt) Posted.Add(receipt);
                         sum += D(a[3]);
-                        log($"{a[1]}-chek {(opt.Post ? "provesti qilindi" : "yozildi")} ✓ № {a[2]} ({part[int.Parse(a[1]) - from - 1].lines.Length} ta tovar, ≈{Fmt(D(a[3]))} so'm, {D(a[4]) / 1000:0.00} s)", "ok");
+                        log($"— {a[1]}/{plans.Count}-chek —", "head");
+                        log($"{a[1]}-chek {(opt.Post ? "provesti qilindi" : "yozildi")} ✓ № {a[2]} ({checks[int.Parse(a[1]) - 1].lines.Length} ta tovar, ≈{Fmt(D(a[3]))} so'm, {D(a[4]) / 1000:0.00} s)", "ok");
                     }
                     else if (a[0] == "ERR") log($"{a[1]}-chek yozilmadi: {string.Join("|", a.Skip(3))}", "err");
-                    else if (line.StartsWith("ERROR:")) log(line, "err");
+                    else if (line.StartsWith("ERROR:") && !stopped) log(line, "err");
                 }
+                if (!active) break;
             }
             log($"COM orqali: {created} ta chek, {total.Elapsed.TotalSeconds:0} s", "info");
-            return new RunSummary(created, opt.Count, sum, false, created == plans.Count ? null : "Ba'zi cheklar yozilmadi (jurnalga qarang).");
+            return new RunSummary(created, opt.Count, sum, stopped, stopped || created == plans.Count ? null : "Ba'zi cheklar yozilmadi (jurnalga qarang).");
         }
         catch (OperationCanceledException)
         {
@@ -139,10 +156,12 @@ public sealed class UnmarkedComRunner(BaseEntry baseEntry, Settings settings, Un
 
     static readonly Dictionary<string, ComWorkerRunner> pool = new();
     static readonly TimeSpan Idle = TimeSpan.FromMinutes(30);
+    /// <summary>Ishonch yopilgandan keyin 1C ulanishi shuncha daqiqa saqlanadi (ishlatilmasa worker o'zi yopiladi, litsenziya bo'shaydi).</summary>
+    const int KeepAliveMinutes = 60;
     static System.Threading.Timer? idleTimer;
 
     /// <summary>Shu baza uchun saqlangan ulanish (yo'q bo'lsa yaratiladi; uzilgan bo'lsa keyingi so'rovda o'zi qayta ulanadi).</summary>
-    static ComWorkerRunner Shared(BaseEntry b, Settings s)
+    internal static ComWorkerRunner Shared(BaseEntry b, Settings s)
     {
         lock (pool)
         {
@@ -157,10 +176,12 @@ public sealed class UnmarkedComRunner(BaseEntry baseEntry, Settings settings, Un
     {
         var com = Shared(b, s);
         if (com.IsOpen) { log("1C COM ulanishi tayyor.", "ok"); return; }
-        log("1C ga COM orqali oldindan ulanilmoqda (2–3 daqiqa, bir marta)…", "info");
+        log("1C ga COM orqali ulanilmoqda (saqlangan ulanish bo'lsa — bir zumda, bo'lmasa 2–3 daqiqa)…", "info");
         var sw = Stopwatch.StartNew();
         await com.QueryAsync("ВЫБРАТЬ 1 КАК А", Array.Empty<QueryParam>(), ct);
-        log($"1C ga ulandi ({sw.Elapsed.TotalSeconds:0} s). Endi cheklar darhol yaratiladi.", "ok");
+        log(com.ConnectedWith?.Contains("saqlangan") == true
+            ? $"Saqlangan 1C ulanishiga ulandi ({sw.Elapsed.TotalSeconds:0.0} s). Cheklar darhol yaratiladi."
+            : $"1C ga ulandi ({sw.Elapsed.TotalSeconds:0} s). Ulanish saqlanadi: dastur qayta ochilganda kutilmaydi ({KeepAliveMinutes} daqiqa ishlatilmasa yopiladi).", "ok");
     }
 
     /// <summary>Dastur yopilganda: barcha saqlangan ulanishlar (band bo'lsa ham) yopiladi.</summary>
@@ -178,11 +199,23 @@ public sealed class UnmarkedComRunner(BaseEntry baseEntry, Settings settings, Un
         lock (pool) return pool.TryGetValue(b.ProfileKey, out var r) && r.IsOpen;
     }
 
-    /// <summary>Saqlangan ulanishni yopish (oyna yopilganda) — 1C litsenziyasi bo'shaydi.</summary>
+    /// <summary>Shu bazaning ulanishini ishlatayotgan oynalar (markirovkasiz va markirovkali COM tablari bitta ulanishni bo'lishadi).</summary>
+    static readonly Dictionary<string, int> users = new();
+
+    /// <summary>Oyna ochildi — ulanish uni yopilguncha saqlanadi.</summary>
+    public static void Acquire(BaseEntry b)
+    {
+        lock (pool) users[b.ProfileKey] = users.GetValueOrDefault(b.ProfileKey) + 1;
+    }
+
+    /// <summary>Saqlangan ulanishni yopish (oxirgi oyna yopilganda) — 1C litsenziyasi bo'shaydi.</summary>
     public static void Release(BaseEntry b)
     {
         lock (pool)
         {
+            var left = users.GetValueOrDefault(b.ProfileKey) - 1;
+            if (left > 0) { users[b.ProfileKey] = left; return; } // boshqa COM tabi hali ishlatyapti
+            users.Remove(b.ProfileKey);
             if (!pool.TryGetValue(b.ProfileKey, out var r) || r.IsBusy) return; // band bo'lsa — keyin idle-timer yopadi
             pool.Remove(b.ProfileKey);
             r.CloseIfIdle();
@@ -207,11 +240,28 @@ public sealed class UnmarkedComRunner(BaseEntry baseEntry, Settings settings, Un
         var server = p.ComServer is { Length: > 0 } cs ? cs : baseEntry.Server;
         var db = p.ComBase is { Length: > 0 } cb ? cb : baseEntry.Db;
         var candidates = ComPlatform.Candidates(ShellService.Remembered(p));
-        return new ComWorkerRunner(candidates, c => new ProcessStartInfo(ComPlatform.WorkerPath(c.Is64)),
-            ComWorkerRunner.ConnectionString(server, db, p.User, password), timeout: TimeSpan.FromMinutes(10));
+        // Saqlanadigan rejim: 1C ulanishi Ishonch yopilganda ham qoladi — keyingi ochilishda (yangi pub ham) 2–3 daqiqa kutilmaydi
+        return new ComWorkerRunner(candidates, c => new ProcessStartInfo(ComPlatform.KeepWorkerPath(c.Is64)),
+            ComWorkerRunner.ConnectionString(server, db, p.User, password), timeout: TimeSpan.FromMinutes(10), keepAliveMinutes: KeepAliveMinutes);
     }
 
-    static async Task<IReadOnlyList<string>> Bg(ComWorkerRunner com, string code, object args, TimeSpan wait, CancellationToken ct)
+    /// <summary>
+    /// Yangi konfiguratsiyalarda (masalan, БухгалтерияДляУзбекистана 3.0.64) «ВыполнитьВБезопасномРежиме» kodni tranzaksiya ichida
+    /// bajarib, oxirida bekor qiladi — hujjatlar «yozildi» deb javob berib, keyin yo'qoladi. Shunday bazada boshlamaymiz.
+    /// </summary>
+    internal static async Task<string?> WriteBlockedAsync(ComWorkerRunner com, BaseEntry b, CancellationToken ct)
+    {
+        var res = await Bg(com, """Сообщить("TXN|" + ?(ТранзакцияАктивна(), "1", "0") + "|" + Метаданные.Версия);""", new { }, TimeSpan.FromMinutes(2), ct);
+        var a = (res.FirstOrDefault(x => x.StartsWith("TXN|")) ?? "TXN|0|").Split('|');
+        var blocked = a[1] == "1";
+        ComWriteStatus.Set(b, a.Length > 2 ? a[2] : "", blocked);
+        return blocked
+            ? $"Bu bazada (1C konfiguratsiyasi {a[2]}) COM orqali yozib bo'lmaydi: 1C bu usulda bajarilgan kodning o'zgarishlarini oxirida bekor qiladi (hujjatlar saqlanmaydi). " +
+              "Hech narsa yozilmadi. Bu bazada 1C oynasi orqali ishlang (bazani ochib — «Markirovkasiz sotish»)."
+            : null;
+    }
+
+    internal static async Task<IReadOnlyList<string>> Bg(ComWorkerRunner com, string code, object args, TimeSpan wait, CancellationToken ct)
     {
         var res = await com.BackgroundAsync(Method, code, JsonSerializer.Serialize(args), wait, ct);
         if (res.FirstOrDefault(x => x.StartsWith("ERROR:")) is { } err) throw new InvalidOperationException("1C: " + err[6..].Trim());
@@ -219,15 +269,17 @@ public sealed class UnmarkedComRunner(BaseEntry baseEntry, Settings settings, Un
     }
 
     /// <summary>Sklad qoldig'i (Хозрасчетный, 29xx, Субконто3 = sklad) sana-vaqt bo'yicha; write — Инвентаризация товаров yoziladi.</summary>
-    const string InventoryCode = """
+    internal const string InventoryCode = """
         Чт = Новый ЧтениеJSON; Чт.УстановитьСтроку(Параметры); Д = ПрочитатьJSON(Чт); Чт.Закрыть();
         Склад = Справочники.Склады.НайтиПоНаименованию(Д.warehouse, Истина);
         Если Склад.Пустая() Тогда ВызватьИсключение "Sklad topilmadi: " + Д.warehouse; КонецЕсли;
         ДатаИнв = XMLЗначение(Тип("Дата"), Д.date);
-        З = Новый Запрос("ВЫБРАТЬ ПЕРВЫЕ 1 Р.Ссылка КАК Ссылка ИЗ Документ.РеализацияТоваровУслуг КАК Р ГДЕ Р.Проведен И НЕ Р.ЕстьМаркировка И НЕ Р.ПометкаУдаления И Р.Склад = &Склад УПОРЯДОЧИТЬ ПО Р.Дата УБЫВ");
+        Марк = Д.Свойство("marked") И Д.marked;
+        З = Новый Запрос("ВЫБРАТЬ ПЕРВЫЕ 1 Р.Ссылка КАК Ссылка ИЗ Документ.РеализацияТоваровУслуг КАК Р ГДЕ Р.Проведен И Р.ЕстьМаркировка = &Марк И НЕ Р.ПометкаУдаления И Р.Склад = &Склад УПОРЯДОЧИТЬ ПО Р.Дата УБЫВ");
         З.УстановитьПараметр("Склад", Склад);
+        З.УстановитьПараметр("Марк", Марк);
         В = З.Выполнить().Выбрать();
-        Если НЕ В.Следующий() Тогда ВызватьИсключение "Namuna uchun shu skladda markirovkasiz Реализация topilmadi"; КонецЕсли;
+        Если НЕ В.Следующий() Тогда ВызватьИсключение "Namuna uchun shu skladda " + ?(Марк, "markirovkali", "markirovkasiz") + " Реализация topilmadi"; КонецЕсли;
         Шаблон = В.Ссылка;
         З = Новый Запрос("ВЫБРАТЬ О.Субконто1 КАК Ном, О.Счет КАК Счет, СУММА(О.КоличествоОстаток) КАК Кол, СУММА(О.СуммаОстаток) КАК Сум
         |ИЗ РегистрБухгалтерии.Хозрасчетный.Остатки(&Граница, Счет.Код ПОДОБНО ""29%"", , Субконто3 = &Склад И Организация = &Орг) КАК О
@@ -300,6 +352,8 @@ public sealed class UnmarkedComRunner(BaseEntry baseEntry, Settings settings, Un
         		КонецЦикла;
         		Док.СуммаДокумента = Итог;
         		Док.Записать(Режим);
+        		КодыСтрок = Новый Соответствие; НомерЧека = Формат(Ч.no, "ЧГ=0");
+        """ + ComReceipt.LinesCode + """
         		Сообщить("OK|" + Формат(Ч.no, "ЧГ=0") + "|" + Док.Номер + "|" + XMLСтрока(Итог) + "|" + XMLСтрока(ТекущаяУниверсальнаяДатаВМиллисекундах() - Нач));
         	Исключение
         		Сообщить("ERR|" + Формат(Ч.no, "ЧГ=0") + "|" + XMLСтрока(ТекущаяУниверсальнаяДатаВМиллисекундах() - Нач) + "|" + КраткоеПредставлениеОшибки(ИнформацияОбОшибке()));

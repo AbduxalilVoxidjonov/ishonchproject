@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -11,6 +11,7 @@ using System.Text;
 // Ishonch tomoni: IshonchCore/OneC/Com/ComWorkerRunner.cs.
 //
 // So'rovlar: {"op":"connect","progId":"","dll":"C:\\…\\comcntr.dll","connection":"Srvr=…"} (dll bo'lsa — ro'yxatdan o'tmasdan) · {"op":"registers"} · {"op":"background","method":"Modul.Metod","text":"1C kodi","args":"{…}"} ·
+//            {"op":"bgstart",…background kabi} → info: vazifa id · {"op":"bgpoll","text":"id"} → info: "active"/"done", items: yangi xabarlar · {"op":"bgcancel","text":"id"} ·
 //            {"op":"query","text":"ВЫБРАТЬ…","params":[{"name":"Начало","type":"date","value":"2026-10-01T00:00:00"}]} · {"op":"quit"}
 // Javob:     {"ok":true,"error":null,"info":"V83.COMConnector","items":[…],"columns":[…],"rows":[["s:…","n:12.5","d:…","b:1","z:"]]}
 
@@ -59,12 +60,24 @@ namespace Ishonch.ComWorker
         void Query(string text, WorkerParam[] parameters, out string[] columns, out List<string[]> rows);
         /// <summary>1C kodini server fon vazifasida bajaradi; javob — vazifa xabarlari (oxirida «STATE: …», xato bo'lsa «ERROR: …»).</summary>
         string[] Background(string method, string code, string args);
+        /// <summary>Fon vazifasini boshlaydi (kutmaydi); vazifa id sini qaytaradi.</summary>
+        string BackgroundStart(string method, string code, string args);
+        /// <summary>~1 s kutadi; yangi xabarlar (tugagan bo'lsa xato «ERROR: …») va vazifa hali ishlayaptimi.</summary>
+        string[] BackgroundPoll(string id, out bool active);
+        void BackgroundCancel(string id);
     }
 
     public static class WorkerLoop
     {
         /// <summary>So'rovlarni o'qib, javob yozadi. «quit» yoki kirish tugaganda chiqadi.</summary>
         public static int Run(TextReader input, TextWriter output, IWorkerBackend backend)
+        {
+            RunSession(input, output, backend);
+            return 0;
+        }
+
+        /// <summary>Bitta mijoz bilan ish: «quit» bo'lsa true, kirish tugasa (mijoz uzildi) false.</summary>
+        public static bool RunSession(TextReader input, TextWriter output, IWorkerBackend backend)
         {
             var reqSer = new DataContractJsonSerializer(typeof(WorkerRequest));
             var resSer = new DataContractJsonSerializer(typeof(WorkerResponse));
@@ -94,6 +107,17 @@ namespace Ishonch.ComWorker
                         case "background":
                             res = new WorkerResponse { Ok = true, Items = backend.Background(req.Method ?? "", req.Text ?? "", req.Args ?? "") };
                             break;
+                        case "bgstart":
+                            res = new WorkerResponse { Ok = true, Info = backend.BackgroundStart(req.Method ?? "", req.Text ?? "", req.Args ?? "") };
+                            break;
+                        case "bgpoll":
+                            var msgs = backend.BackgroundPoll(req.Text ?? "", out var active);
+                            res = new WorkerResponse { Ok = true, Info = active ? "active" : "done", Items = msgs };
+                            break;
+                        case "bgcancel":
+                            backend.BackgroundCancel(req.Text ?? "");
+                            res = new WorkerResponse { Ok = true };
+                            break;
                         case "ping":
                             res = new WorkerResponse { Ok = true, Info = (IntPtr.Size * 8).ToString(CultureInfo.InvariantCulture) + "-bit" };
                             break;
@@ -113,12 +137,19 @@ namespace Ishonch.ComWorker
                 using (var ms = new MemoryStream())
                 {
                     resSer.WriteObject(ms, res);
-                    output.WriteLine(Encoding.UTF8.GetString(ms.ToArray()));
-                    output.Flush();
+                    try
+                    {
+                        output.WriteLine(Encoding.UTF8.GetString(ms.ToArray()));
+                        output.Flush();
+                    }
+                    catch (IOException)
+                    {
+                        return false; // mijoz uzildi (kanal yopildi)
+                    }
                 }
-                if (quit) return 0;
+                if (quit) return true;
             }
-            return 0;
+            return false;
         }
 
         /// <summary>Ichki (COM/reflection) xatoning asl matni — 1C xabari odatda InnerException da.</summary>

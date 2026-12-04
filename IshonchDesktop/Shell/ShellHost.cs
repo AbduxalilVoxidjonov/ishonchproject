@@ -52,6 +52,8 @@ public sealed class ShellHost : UserControl, IUpdateView
     public event Action<BaseEntry>? OpenUnmarked;
     /// <summary>COM orqali markirovkasiz sotish (1C oynasisiz, alohida tab).</summary>
     public event Action<BaseEntry>? OpenUnmarkedCom;
+    /// <summary>COM orqali markirovkali sotish (1C oynasisiz, alohida tab).</summary>
+    public event Action<BaseEntry>? OpenMarkedCom;
     public event Action<BaseEntry>? Open4790;
     public event Action? OpenBatchDebtor;
     public event Action<BaseEntry>? OpenDebtor;
@@ -441,13 +443,27 @@ public sealed class ShellHost : UserControl, IUpdateView
                 case "didox": host.OpenDidox?.Invoke(); break;
                 case "cheklar": host.OpenCheklar?.Invoke(); break;
                 case "unmarkedCom":
-                    // COM orqali markirovkasiz sotish hozircha faqat sinov bazasida (Unmarked.UnmarkedComRunner.Supported)
-                    var test = store.Bases.FirstOrDefault(Unmarked.UnmarkedComRunner.Supported)
-                        ?? throw new ShellException("TestDB11 (sinov bazasi) ro'yxatda yo'q.");
-                    selectedId = test.Id;
-                    host.OpenUnmarkedCom?.Invoke(test);
+                case "markedCom":
+                    PickComBase(target == "markedCom");
                     break;
             }
+        }
+
+        /// <summary>COM bo'limi: 1C ulanishi saqlangan bazalar ro'yxatidan tanlanadi (hozir tanlangani belgilangan).</summary>
+        void PickComBase(bool marked)
+        {
+            var connected = store.Bases.Where(x => Unmarked.UnmarkedComRunner.Supported(x, settings)).OrderBy(x => x.Firm).ToList();
+            if (connected.Count == 0)
+                throw new ShellException("1C ulanishi saqlangan baza yo'q — avval bazani tanlab, Sozlamalar → «1C ulanish» da login va parolni saqlang.");
+            var current = store.Bases.FirstOrDefault(x => x.Id == selectedId);
+            // WebView xabari ichida modal oyna ochilmasin — keyingi siklda
+            host.BeginInvoke(() =>
+            {
+                var b = UI.ComBasePicker.Pick(host.FindForm(), marked ? "COM orqali markirovkali" : "COM orqali markirovkasiz", connected, current);
+                if (b is null) return;
+                selectedId = b.Id;
+                if (marked) host.OpenMarkedCom?.Invoke(b); else host.OpenUnmarkedCom?.Invoke(b);
+            });
         }
 
         public override void OpenBasesFile() =>

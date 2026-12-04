@@ -131,6 +131,7 @@ export function Sidebar({
             {full && page('epos', 'E-POS cheklari', Receipt)}
             {full && page('unsellable', 'Sotilmaydigan kodlar', Ban)}
             {tool('unmarkedCom', 'COM orqali markirovkasiz')}
+            {tool('markedCom', 'COM orqali markirovkali')}
             {tool('elektr', 'Elektr (HET)')}
           </>
         )}
