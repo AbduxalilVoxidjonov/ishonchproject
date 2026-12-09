@@ -64,6 +64,8 @@ public sealed class MainForm : Form
         home.OpenCrm += () => OpenCrmTab();
         home.OpenDidox += () => OpenDidoxTab();
         home.OpenCheklar += () => OpenCheklarTab();
+        home.OpenSoliqCabinet += () => OpenSoliqCabinetTab();
+        home.OpenIjara += () => OpenIjaraTab();
         home.SelectionChanged += b => settings.LastBaseId = b?.Id;
 
         updater = new UpdateCoordinator(this, settings, home);
@@ -166,6 +168,8 @@ public sealed class MainForm : Form
                 if (FindTab(key) is not null) continue;
                 if (key == ElektrKey) OpenElektrTab(select: false);
                 else if (key == CheklarKey) OpenCheklarTab(select: false);
+                else if (key == SoliqCabinetKey) OpenSoliqCabinetTab(select: false);
+                else if (key == IjaraKey) OpenIjaraTab(select: false);
                 else if (key == UnsellableKey) OpenUnsellableTab(select: false);
                 else if (key == CrmKey) OpenCrmTab(select: false);
                 else if (key == DidoxKey) OpenDidoxTab(select: false);
@@ -308,6 +312,40 @@ public sealed class MainForm : Form
         }
         var page = new TabPage("Soliqdan cheklar") { Tag = CheklarKey, Padding = new Padding(0), ToolTipText = "Soliqdan cheklarni yuklash" };
         page.Controls.Add(new CheklarTab());
+        tabs.TabPages.Add(page);
+        if (select) tabs.SelectedTab = page;
+    }
+
+    // ---- Soliq kabineti (my.soliq.uz ma'lumotlari, faqat o'qish) ---------------------------------
+
+    const string SoliqCabinetKey = "soliqCabinet";
+
+    void OpenSoliqCabinetTab(bool select = true)
+    {
+        if (FindTab(SoliqCabinetKey) is { } existing)
+        {
+            if (select) tabs.SelectedTab = existing;
+            return;
+        }
+        var page = new TabPage("Soliq kabineti") { Tag = SoliqCabinetKey, Padding = new Padding(0), ToolTipText = "my.soliq.uz: qarz, to'lovlar, fakturalar, kassalar" };
+        page.Controls.Add(new SoliqCabinetTab());
+        tabs.TabPages.Add(page);
+        if (select) tabs.SelectedTab = page;
+    }
+
+    // ---- Ijara (ijara.soliq.uz shartnomalari va Guvohnomalar) -------------------------------------
+
+    const string IjaraKey = "ijara";
+
+    void OpenIjaraTab(bool select = true)
+    {
+        if (FindTab(IjaraKey) is { } existing)
+        {
+            if (select) tabs.SelectedTab = existing;
+            return;
+        }
+        var page = new TabPage("Ijara") { Tag = IjaraKey, Padding = new Padding(0), ToolTipText = "ijara.soliq.uz: ijara shartnomalari, Guvohnomalarni PDF yuklash" };
+        page.Controls.Add(new IjaraTab());
         tabs.TabPages.Add(page);
         if (select) tabs.SelectedTab = page;
     }

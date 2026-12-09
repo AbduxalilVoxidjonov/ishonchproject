@@ -7,15 +7,29 @@ using IshonchDesktop.Models;
 
 namespace IshonchDesktop.Cheklar;
 
-/// <summary>Bo'lim sozlamalari: saqlash papkasi va 1C kirim fayli (oxirgi tanlangani).</summary>
+/// <summary>Bo'lim sozlamalari: saqlash papkasi va kirim fayli — Didox reestri (oxirgi tanlangani).</summary>
 public sealed class CheklarSettings
 {
     public string? OutDir { get; set; }
     public string? Kirim { get; set; }
     /// <summary>IKPU bo'limida tanlangan firma (STIR).</summary>
     public string? IkFirm { get; set; }
-    /// <summary>Har firma uchun oxirgi 1C kirim fayli: STIR → yo'l.</summary>
+    /// <summary>Har firma uchun oxirgi kirim fayli (Didox reestri): STIR → yo'l.</summary>
     public Dictionary<string, string> KirimBy { get; set; } = [];
+    /// <summary>Har firma uchun oxirgi yuklangan Didox reestri davri: STIR → «yyyy-MM-dd|yyyy-MM-dd».</summary>
+    public Dictionary<string, string> DidoxBy { get; set; } = [];
+    /// <summary>Har firma uchun oxirgi chiquvchi fakturalar reestri (Didox, biz sotgan tovarlar): STIR → yo'l.</summary>
+    public Dictionary<string, string> ChiqimBy { get; set; } = [];
+    /// <summary>Yuklangan kiruvchi reestr bo'laklari (qayta so'ralmaydi, yig'ilib boradi): STIR → bo'laklar.</summary>
+    public Dictionary<string, List<ReestrPart>> KirimParts { get; set; } = [];
+    /// <summary>Yuklangan chiquvchi reestr bo'laklari: STIR → bo'laklar.</summary>
+    public Dictionary<string, List<ReestrPart>> ChiqimParts { get; set; } = [];
+    /// <summary>Har firma uchun Didox reestrida olinmaydigan ta'minotchilar (suv, kommunal to'lovlar…): STIR → ta'minotchi STIRlari (yoki nomlari).</summary>
+    public Dictionary<string, List<string>> ExcludeBy { get; set; } = [];
+    /// <summary>Cheklar bilan birga Didox kirim reestrini ham yuklash.</summary>
+    public bool WithDidox { get; set; } = true;
+    /// <summary>Chekni tahrirlashda yuklanadigan asoslovchi hujjat (zip) — oxirgi tanlangani.</summary>
+    public string? EditZip { get; set; }
 
     static string FilePath => Path.Combine(Paths.AppData, "cheklar.json");
 
@@ -88,7 +102,7 @@ public static class IkpuCache
 
 /// <summary>
 /// «Soliqdan cheklarni yuklash» bo'limining C# tomoni: E-IMZO kalitlari, my.soliq.uz ga kirish, fiskal modullar bo'yicha
-/// cheklarni oyma-oy Excelga yuklash va yuklangan cheklarni IKPU bo'yicha jamlash (1C kirimi bilan solishtirish).
+/// cheklarni oyma-oy Excelga yuklash va yuklangan cheklarni IKPU bo'yicha jamlash (Didox kirimi bilan solishtirish).
 /// Sahifa holatni <c>state</c> so'rovi bilan muntazam oladi; bir vaqtda faqat bitta jarayon ishlaydi.
 /// </summary>
 public sealed class CheklarHost : IDisposable
@@ -113,6 +127,8 @@ public sealed class CheklarHost : IDisposable
     int saved, empty, exist, errors;
     string? lastError;
     string outDir;
+    // cheklar bilan birga yuklangan Didox reestri natijasi (yakun oynasi uchun)
+    object? dlDidox;
     // IKPU jadvali
     IkpuResult? ikRes;
     SalesData? ikSales;
@@ -199,15 +215,23 @@ public sealed class CheklarHost : IDisposable
             try
             {
                 var c = IkpuCache.Load(tin);
-                lock (gate)
+                if (c is not null)
                 {
-                    if (ikFirm != tin || c is null) return;
-                    ikSales = c.Sales;
-                    ikRes = IkpuLimit.WithKinds(c.Res, c.Sales);
-                    if (c.Checks.Length > 0) ikChecks = c.Checks;
-                    if (c.Kirim.Length > 0 && !settings.KirimBy.ContainsKey(tin)) settings.KirimBy[tin] = c.Kirim;
-                    ikVer++;
+                    var oldKirim = c.Kirim.Split('|')[0];   // kalitdagi reestr yo'li
+                    lock (gate)
+                    {
+                        if (ikFirm != tin) return;
+                        ikSales = c.Sales;
+                        ikRes = IkpuLimit.WithKinds(c.Res, c.Sales);
+                        if (c.Checks.Length > 0) ikChecks = c.Checks;
+                        if (oldKirim.Length > 0 && !settings.KirimBy.ContainsKey(tin)) settings.KirimBy[tin] = oldKirim;
+                        ikLoading = false;
+                        ikVer++;
+                    }
                 }
+                // saqlangan hisob yo'q yoki eskirgan (boshqa reestr / ta'minotchilar tanlovi) — o'zi qayta hisoblanadi
+                if (c is null || c.Kirim != CacheKirimKey(tin))
+                    TryAutoCalc(tin, c?.Checks is { Length: > 0 } cc ? cc : firm?.Path ?? "");
             }
             catch (Exception e) { Log.Error("cheklar.cache", e); }
             finally { lock (gate) { if (ikFirm == tin) { ikLoading = false; ikVer++; } } }
@@ -215,10 +239,21 @@ public sealed class CheklarHost : IDisposable
         return Ok();
     }
 
+    /// <summary>Saqlangan hisob qaysi kirim bilan qilingani: reestr yo'li + olinmaydigan ta'minotchilar (o'zgarsa — qayta hisoblanadi).</summary>
+    string CacheKirimKey(string tin)
+    {
+        static string Sig(List<ReestrPart> ps) => string.Join(";", ps.Select(p => $"{p.Path}>{p.From}>{p.To}"));
+        var k = Sig(Parts(tin, false));
+        var ch = Sig(Parts(tin, true));
+        var ex = settings.ExcludeBy.GetValueOrDefault(tin);
+        // «|v5|chiqim» — davrsiz, 1C qoldig'i va chiquvchi fakturalar bilan, minus keyingi oyga o'tmaydi; undan oldingi saqlangan hisoblar bir marta qayta hisoblanadi
+        return k + "|v6|" + ch + (ex is { Count: > 0 } ? "|-" + string.Join(",", ex.Order(StringComparer.Ordinal)) : "");
+    }
+
     void SaveCache(string tin, string kirim)
     {
         if (ikRes is not { } res || ikSales is not { } sales || tin.Length == 0) return;
-        try { IkpuCache.Save(tin, new IkpuCache.Data(res, sales, ikChecks, kirim)); }
+        try { IkpuCache.Save(tin, new IkpuCache.Data(res, sales, ikChecks, CacheKirimKey(tin))); }
         catch (Exception e) { Log.Error("cheklar.cache", e); }
     }
 
@@ -268,7 +303,6 @@ public sealed class CheklarHost : IDisposable
                 case "stop": stop?.Cancel(); return Ok();
                 case "pickDir": return PickFolder(outDir, d => { outDir = d; settings.OutDir = d; settings.Save(); });
                 case "pickFolder": return PickFolder(S(msg, "start") is { Length: > 0 } st ? st : DefaultChecksDir(), null);
-                case "pickFile": return PickFile(S(msg, "start"));
                 case "openDir": return OpenDir(S(msg, "dir"));
                 case "openFile": return OpenFile(S(msg, "path"));
                 case "ikpu.calc": IkpuCalc(msg); return Ok();
@@ -284,11 +318,18 @@ public sealed class CheklarHost : IDisposable
                 case "ikpu.result": return ikRes is null ? Fail("Hali hisoblanmagan") : new { ok = true, ver = ikVer, res = ikRes, fmStatus = FmStatus(ikChecks) };
                 case "ikpu.lines": return IkpuLines(S(msg, "ikpu"), S(msg, "m"), msg.TryGetProperty("missing", out var mi) && mi.ValueKind == JsonValueKind.True, S(msg, "fm"));
                 case "ikpu.export": return new { ok = true, path = IkpuExport() };
-                case "ikpu.template": return new { ok = true, path = IkpuTemplate() };
+                case "ikpu.suppliers": return await Task.Run(() => Suppliers(S(msg, "tin") is { Length: > 0 } st2 ? st2 : ikFirm));
+                case "ikpu.exclude": return Exclude(S(msg, "tin") is { Length: > 0 } st3 ? st3 : ikFirm, msg);
+                case "edit.open": return await EditOpenAsync(S(msg, "fm"), S(msg, "no"), S(msg, "d"));
+                case "edit.captcha": return await EditCaptchaAsync();
+                case "edit.pickZip": return EditPickZip();
+                case "edit.mxik": return await EditMxikAsync(S(msg, "mxik"));
+                case "edit.send": return await EditSendAsync(msg);
                 default: return Fail("noma'lum so'rov");
             }
         }
-        catch (Exception e) when (e is InvalidOperationException or IkpuLimitException or SoliqChecksException or IOException or UnauthorizedAccessException or KeyNotFoundException)
+        catch (Exception e) when (e is InvalidOperationException or IkpuLimitException or SoliqChecksException or IOException or UnauthorizedAccessException or KeyNotFoundException
+            or EImzoException or HttpRequestException or TaskCanceledException)
         {
             return Fail(e.Message);
         }
@@ -312,9 +353,12 @@ public sealed class CheklarHost : IDisposable
                 progress = new { done = progress.Done, total = progress.Total },
                 stats = new { saved, empty, exist, err = errors },
                 logs = logs.Skip(Math.Clamp(since, 0, logs.Count)).ToList(), logCount = logs.Count,
-                outDir, error = lastError,
+                outDir, error = lastError, withDidox = settings.WithDidox, dlDidox,
                 subtypes = SubTypes.Select(x => new { code = x.Code, name = x.Name }),
                 ikpu = new { firm = ikFirm, loading = ikLoading, kirim = settings.KirimBy.GetValueOrDefault(ikFirm, ""), checks = ikChecks.Length > 0 ? ikChecks : DefaultChecksDir(),
+                    didox = settings.DidoxBy.GetValueOrDefault(ikFirm, ""),
+                    excluded = settings.ExcludeBy.GetValueOrDefault(ikFirm)?.Count ?? 0,
+                    checksFrom = ChecksFrom(ikChecks.Length > 0 ? ikChecks : DefaultChecksDir()),
                     ver = ikVer, ready = ikRes is not null, report = ikReport, at = ikRes?.At },
             };
         }
@@ -388,7 +432,11 @@ public sealed class CheklarHost : IDisposable
             if (index < 0 || index >= keys.Count) throw new InvalidOperationException("Avval kalitni tanlang");
             cert = keys[index];
         }
-        Run("login", async ct =>
+        Run("login", ct => LoginCoreAsync(cert, ct));
+    }
+
+    async Task LoginCoreAsync(EImzoCert cert, CancellationToken ct)
+    {
         {
             lock (gate) { login = "progress"; user = null; terms = []; }
             status = "E-IMZO oynasida kalit parolini kiriting...";
@@ -406,7 +454,7 @@ public sealed class CheklarHost : IDisposable
             var list = await api.TerminalsAsync(ct);
             lock (gate) terms = list;
             Write($"{list.Count} ta fiskal modul topildi.");
-        });
+        }
     }
 
     static string Safe(string s) => new string(s.Where(c => !"<>:\"/\\|?*".Contains(c) && c >= ' ').ToArray()).Trim();
@@ -442,6 +490,45 @@ public sealed class CheklarHost : IDisposable
         return name;
     }
 
+    /// <summary>FM papkasidagi «cheki yo'q» deb tekshirilgan tugagan oylar ro'yxati («yyyy-MM|tur» qatorlari).</summary>
+    public const string EmptyMarksFile = "_cheki_yoq.txt";
+
+    public static HashSet<string> LoadEmptyMarks(string file)
+    {
+        try { return File.Exists(file) ? File.ReadAllLines(file).Select(l => l.Trim()).Where(l => l.Length > 0).ToHashSet(StringComparer.Ordinal) : new(StringComparer.Ordinal); }
+        catch (IOException) { return new(StringComparer.Ordinal); }
+    }
+
+    static void SaveEmptyMarks(string file, HashSet<string> marks)
+    {
+        try { File.WriteAllLines(file, marks.Order(StringComparer.Ordinal)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* keyingi safar yana tekshiriladi */ }
+    }
+
+    /// <summary>So'ralgan oraliq butun oy (1-kunidan oxirgi kunigacha) va oy tugagan (joriy oydan oldin).</summary>
+    public static bool WholePastMonth(DateOnly a, DateOnly b, DateTime now)
+    {
+        var first = new DateOnly(a.Year, a.Month, 1);
+        return a == first && b == first.AddMonths(1).AddDays(-1) && first < new DateOnly(now.Year, now.Month, 1);
+    }
+
+    /// <summary>Oy fayli oy tugagandan keyin yozilganmi (oy ichida yuklangan bo'lsa — keyin tushgan cheklar yo'q, qayta yuklanadi).</summary>
+    public static bool MonthFileComplete(string file, DateOnly month) =>
+        File.GetLastWriteTime(file) >= new DateOnly(month.Year, month.Month, 1).AddMonths(1).ToDateTime(TimeOnly.MinValue);
+
+    static readonly System.Text.RegularExpressions.Regex PartNoRx = new(@"^_\d+\.xlsx$");
+
+    /// <summary>Shu oyning fayllari: «12-Dekabr.xlsx» va bo'laklari «12-Dekabr_1.xlsx», «_2» … (boshqa turdagi «_Sotuv» emas).</summary>
+    public static IEnumerable<string> MonthFiles(string folder, string fname)
+    {
+        if (!Directory.Exists(folder)) yield break;
+        foreach (var f in Directory.EnumerateFiles(folder, fname + "*.xlsx"))
+        {
+            var rest = Path.GetFileName(f)[fname.Length..];
+            if (rest == ".xlsx" || PartNoRx.IsMatch(rest)) yield return f;
+        }
+    }
+
     public static IEnumerable<(DateOnly From, DateOnly To)> MonthRanges(DateOnly d1, DateOnly d2)
     {
         for (var cur = new DateOnly(d1.Year, d1.Month, 1); cur <= d2; cur = cur.AddMonths(1))
@@ -471,8 +558,22 @@ public sealed class CheklarHost : IDisposable
         if (dir.Length > 0 && dir != outDir) { outDir = dir; settings.OutDir = dir; settings.Save(); }
         var skipExist = !p.TryGetProperty("skipExist", out var se) || se.ValueKind != JsonValueKind.False;
         var skipEmpty = !p.TryGetProperty("skipEmpty", out var sk) || sk.ValueKind != JsonValueKind.False;
-        lock (gate) { saved = empty = exist = errors = 0; }
-        Run("download", ct => DownloadAsync(chosen, d1, d2, subs, outDir, skipExist, skipEmpty, ct));
+        var withDidox = !p.TryGetProperty("didox", out var wd) || wd.ValueKind != JsonValueKind.False;
+        if (withDidox != settings.WithDidox) { settings.WithDidox = withDidox; settings.Save(); }
+        lock (gate) { saved = empty = exist = errors = 0; dlDidox = null; }
+        Run("download", async ct =>
+        {
+            // Didox reestri oldindan so'raladi: cheklar yuklanayotganda Didox uni tayyorlab turadi
+            var plan = withDidox ? await DidoxBeforeChecksAsync(d1, d2, ct) : null;
+            await DownloadAsync(chosen, d1, d2, subs, outDir, skipExist, skipEmpty, ct);
+            if (plan is not null) await DidoxAfterChecksAsync(plan, ct);
+            // IKPU jadvali o'zi hisoblanadi (shu firma, barcha yuklangan oylar)
+            if (user is { } u2 && Directory.Exists(Path.Combine(outDir, u2.Folder)))
+            {
+                try { CalcJob(u2.Tin, Path.Combine(outDir, u2.Folder), ct); }
+                catch (Exception e) when (e is IkpuLimitException or InvalidOperationException or IOException) { Write("  ! IKPU hisoblanmadi: " + e.Message); }
+            }
+        });
     }
 
     async Task DownloadAsync(List<SoliqTerminal> list, DateOnly d1, DateOnly d2, List<string> subs, string outRoot, bool skipExist, bool skipEmpty, CancellationToken ct)
@@ -490,6 +591,10 @@ public sealed class CheklarHost : IDisposable
             Directory.CreateDirectory(firmDir);
             var fmDir = FmFolder(firmDir, t.Id, t.Active);
             Write($"=== {fmDir} — {t.Name}");
+            // tekshirilgan, cheki yo'q (tugagan) oylar — qayta so'ralmaydi
+            var marksPath = Path.Combine(firmDir, fmDir, EmptyMarksFile);
+            var marks = LoadEmptyMarks(marksPath);
+            int skippedEmpty = 0, refetch = 0;
             foreach (var (a, b) in months)
                 foreach (var sub in subs)
                 {
@@ -501,27 +606,42 @@ public sealed class CheklarHost : IDisposable
                     var path = Path.Combine(folder, fname + ".xlsx");
                     try
                     {
-                        if (skipExist && (File.Exists(path) || File.Exists(Path.Combine(folder, fname + "_1.xlsx"))))
+                        var existing = File.Exists(path) ? path : Path.Combine(folder, fname + "_1.xlsx") is var p1 && File.Exists(p1) ? p1 : null;
+                        var key = $"{ym}|{sub}";
+                        // oy tugagandan keyin yuklangan fayl — tayyor; oy ichida yuklangani (keyingi cheklar tushmagan) — qayta yuklanadi
+                        if (skipExist && existing is not null && MonthFileComplete(existing, a))
                             Interlocked.Increment(ref exist);
+                        else if (skipExist && existing is null && marks.Contains(key))
+                        {
+                            Interlocked.Increment(ref empty);
+                            skippedEmpty++;
+                        }
                         else
                         {
+                            if (existing is not null && skipExist) { refetch++; Write($"  {ym} {names[sub]}: oy tugamasdan yuklangan edi — qayta yuklanmoqda", "dim"); }
                             var n = await api!.CountAsync(t.Id, sub, a, b, ct);
                             if (n == 0 && skipEmpty)
                             {
                                 Interlocked.Increment(ref empty);
                                 Write($"  {ym} {names[sub]}: chek yo'q");
+                                // butun oy so'ralgan va oy tugagan bo'lsa — eslab qolinadi, keyingi safar so'ralmaydi
+                                if (WholePastMonth(a, b, DateTime.Now))
+                                {
+                                    if (existing is null) { if (marks.Add(key)) SaveEmptyMarks(marksPath, marks); }
+                                    else File.SetLastWriteTime(existing, DateTime.Now);   // bo'sh fayl — endi tugagan oy deb olinadi
+                                }
                             }
                             else
                             {
                                 Directory.CreateDirectory(folder);
                                 var parts = n > 0 ? (int)Math.Max(1, (n + SoliqChecksApi.PageSize - 1) / SoliqChecksApi.PageSize) : 1;
+                                var targets = Enumerable.Range(0, parts).Select(pg => parts == 1 ? path : Path.Combine(folder, $"{fname}_{pg + 1}.xlsx")).ToList();
                                 for (var pg = 0; pg < parts; pg++)
-                                {
-                                    var data = await api.ExcelAsync(t.Id, sub, a, b, pg, ct);
-                                    var target = parts == 1 ? path : Path.Combine(folder, $"{fname}_{pg + 1}.xlsx");
-                                    await File.WriteAllBytesAsync(target + ".part", data, ct);
-                                    File.Move(target + ".part", target, overwrite: true);
-                                }
+                                    await File.WriteAllBytesAsync(targets[pg] + ".part", await api.ExcelAsync(t.Id, sub, a, b, pg, ct), ct);
+                                // shu oyning eski fayllari (boshqa sondagi bo'laklar) — ikki marta o'qilmasin
+                                foreach (var old in MonthFiles(folder, fname)) File.Delete(old);
+                                foreach (var target in targets) File.Move(target + ".part", target, overwrite: true);
+                                if (marks.Remove(key)) SaveEmptyMarks(marksPath, marks);
                                 Interlocked.Increment(ref saved);
                                 Write($"  {ym} {names[sub]}: {(n >= 0 ? n.ToString(CultureInfo.InvariantCulture) : "?")} ta chek -> {Path.GetRelativePath(outRoot, path)}");
                             }
@@ -540,6 +660,8 @@ public sealed class CheklarHost : IDisposable
                     }
                     progress = (++done, total);
                 }
+            if (skippedEmpty > 0) Write($"  avval tekshirilgan, cheki yo'q oylar: {skippedEmpty} — qayta so'ralmadi", "dim");
+            if (refetch > 0) Write($"  oy tugamasdan yuklangan va qayta yuklangan: {refetch}", "dim");
         }
         Write($"TUGADI. Saqlandi: {saved}, cheki yo'q oylar: {empty}, avval yuklangan: {exist}, xatolik: {errors}. Papka: {outRoot}");
     }
@@ -550,47 +672,90 @@ public sealed class CheklarHost : IDisposable
 
     static string? Month(JsonElement p, string name) => S(p, name) is { Length: 7 } m ? m : null;
 
+    /// <summary>Qo'lda so'ralgan hisob (sahifadagi cheklar papkasi bilan). Davr — barcha yuklangan oylar.</summary>
     void IkpuCalc(JsonElement p)
     {
-        var kirim = S(p, "kirim").Trim().Trim('"');
         var checks = S(p, "checks").Trim().Trim('"');
-        var (p1, p2) = (Month(p, "p1"), Month(p, "p2"));
         if (checks.Length == 0) throw new InvalidOperationException("Cheklar papkasini tanlang");
-        if (p1 is not null && p2 is not null && string.CompareOrdinal(p1, p2) > 0) throw new InvalidOperationException("Davr noto'g'ri: boshlanish oyi tugash oyidan katta");
         var tin = ikFirm;
         if (tin.Length == 0) throw new InvalidOperationException("Avval firmani tanlang");
-        var firm = Firms().FirstOrDefault(f => f.Tin == tin);
-        var firmTitle = firm is null ? tin : $"{firm.Name} ({firm.Tin})";
-        CheckFolderForFirm(checks, tin, firmTitle);
-        ikChecks = checks;
-        settings.KirimBy[tin] = kirim;
-        settings.Save();
-        Run("ikpu", ct =>
+        CheckFolderForFirm(checks, tin, FirmTitle(tin));
+        Run("ikpu", ct => { CalcJob(tin, checks, ct); return Task.CompletedTask; });
+    }
+
+    string FirmTitle(string tin) => Firms().FirstOrDefault(f => f.Tin == tin) is { } f ? $"{f.Name} ({f.Tin})" : tin;
+
+    /// <summary>
+    /// Avtomatik hisob (firma tanlanganda saqlangan hisob yo'q/eskirgan bo'lsa, ta'minotchilar o'zgarganda). Boshqa ish ketayotgan
+    /// bo'lsa yoki cheklar papkasi yo'q bo'lsa — hech narsa qilmaydi.
+    /// </summary>
+    void TryAutoCalc(string tin, string checks)
+    {
+        if (tin.Length == 0 || checks.Length == 0 || !Directory.Exists(checks)) return;
+        try { CheckFolderForFirm(checks, tin, FirmTitle(tin)); }
+        catch (InvalidOperationException) { return; }
+        lock (gate) if (busyKind.Length > 0) return;
+        try { Run("ikpu", ct => { CalcJob(tin, checks, ct); return Task.CompletedTask; }); }
+        catch (InvalidOperationException) { /* shu orada boshqa ish boshlandi */ }
+    }
+
+    /// <summary>
+    /// IKPU hisobi: cheklar (barcha yuklangan oylar) + kirim — firmaning Didox reestri (olinmaydigan ta'minotchilarsiz).
+    /// Fon ishi ichida chaqiriladi.
+    /// </summary>
+    void CalcJob(string tin, string checks, CancellationToken ct)
+    {
+        var firmTitle = FirmTitle(tin);
+        var kParts = Parts(tin, false).Where(p => File.Exists(p.Path)).ToList();
+        var kirim = kParts.Count > 0 ? kParts[^1].Path : "";
+        var exclude = settings.ExcludeBy.GetValueOrDefault(tin);
+        lock (gate) { if (ikFirm == tin) ikChecks = checks; }
+        Write($"=== IKPU bo'yicha jamlash — {firmTitle}");
+        KirimData? k = null;
+        if (kirim.Length > 0)
         {
-            Write($"=== IKPU bo'yicha jamlash — {firmTitle}");
-            KirimData? k = null;
-            if (kirim.Length > 0)
-            {
-                status = "1C kirim fayli o'qilmoqda...";
-                k = IkpuLimit.LoadKirim(kirim);
-                Write($"1C kirim: {k.Items.Count} ta IKPU ({k.Format}, varaq «{k.Sheet}»)");
-            }
-            status = "Cheklar o'qilmoqda...";
-            var s = IkpuLimit.LoadSales(checks, m => Write(m), ct, tin);
-            Write($"Cheklar: {s.Files} ta fayl, {s.Lines.Count} ta qator");
-            foreach (var b in s.BadFiles) Write("  ! o'qilmadi: " + b);
-            if (s.Ignored.Count > 0) Write("  hisobga olinmagan chek turlari: " + string.Join(", ", s.Ignored.Select(x => $"{x.Key} — {x.Value}")), "dim");
-            status = "Hisoblanmoqda...";
-            var res = IkpuLimit.Compute(k, s, p1, p2);
-            lock (gate) { ikRes = res; ikSales = s; ikReport = ""; ikVer++; }
-            status = "Saqlanmoqda...";
-            SaveCache(tin, kirim);
-            var sm = res.Summary;
-            Write(k is null
-                ? $"TUGADI. Sotilgan IKPU: {sm.Sold}, chek qatorlari (davrda): {sm.PeriodLines}"
-                : $"TUGADI. IKPU: {sm.Ikpu}, oshib ketgan: {sm.Over}, 1C da yo'q: {sm.Missing}", k is not null && (sm.Over > 0 || sm.Missing > 0) ? "err" : "ok");
-            return Task.CompletedTask;
-        });
+            status = "Kirim (Didox reestri) o'qilmoqda...";
+            k = IkpuLimit.LoadParts(kParts, exclude, false);
+            Write($"Didox reestr: {k.Items.Count} ta IKPU — {k.Note}");
+        }
+        KirimData? ch = null;
+        var cParts = Parts(tin, true).Where(p => File.Exists(p.Path)).ToList();
+        if (cParts.Count > 0)
+        {
+            status = "Chiquvchi fakturalar o'qilmoqda...";
+            try { ch = IkpuLimit.LoadParts(cParts, null, true); Write($"Chiquvchi fakturalar: {ch.Items.Count} ta IKPU — {ch.Note}"); }
+            catch (IkpuLimitException) { Write("Chiquvchi fakturalar: reestrda tovar qatori yo'q", "dim"); }
+        }
+        status = "Cheklar o'qilmoqda...";
+        var raw = IkpuLimit.LoadSales(checks, m => Write(m), ct, tin);
+        // 1C qoldiqlari (birinchi oy boshidagi va oyma-oy) — reestrdan oldin kirgan tovar kirimsiz bo'lib chiqmasligi uchun
+        StockData? stock = null;
+        if (IkpuLimit.Span(k, raw, ch) is { } span)
+        {
+            status = "1C qoldiqlari o'qilmoqda...";
+            try { stock = IkpuStock.LoadAsync(tin, span.From, span.To, m => Write(m), ct).GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception e) { Log.Error("cheklar.stock", e); Write("1C qoldig'i olinmadi: " + e.Message, "err"); }
+        }
+        var s = IkpuLimit.Annotate(raw, k, stock);
+        Write($"Cheklar: {s.Files} ta fayl, {s.Lines.Count} ta qator");
+        foreach (var b in s.BadFiles) Write("  ! o'qilmadi: " + b);
+        if (s.Ignored.Count > 0) Write("  hisobga olinmagan chek turlari: " + string.Join(", ", s.Ignored.Select(x => $"{x.Key} — {x.Value}")), "dim");
+        status = "Hisoblanmoqda...";
+        var res = IkpuLimit.Compute(k, s, stock: stock, chiqim: ch);
+        lock (gate)
+        {
+            if (ikFirm != tin) { ikFirm = tin; settings.IkFirm = tin; }
+            ikRes = res; ikSales = s; ikReport = ""; ikChecks = checks; ikLoading = false; ikVer++;
+        }
+        status = "Saqlanmoqda...";
+        SaveCache(tin, kirim);
+        var sm = res.Summary;
+        Write(!res.HasKirim
+            ? $"TUGADI. Sotilgan IKPU: {sm.Sold}, chek qatorlari: {sm.PeriodLines}"
+            : $"TUGADI. IKPU: {sm.Ikpu}, oshib ketgan: {sm.Over}, kirimda yo'q: {sm.Missing}"
+              + (sm.HasDays ? $", kirim sanasidan oldin sotilgan: {sm.DayOver}, kirimda yo'q markirovka kodi: {sm.MkOut}" : ""),
+            res.HasKirim && (sm.Over > 0 || sm.Missing > 0 || sm.MkOut > 0) ? "err" : "ok");
     }
 
     static readonly System.Text.RegularExpressions.Regex FmDirRx = new(@"^(?<fm>\S+) \((?<st>Faol|Nofaol)\)$");
@@ -644,7 +809,269 @@ public sealed class CheklarHost : IDisposable
                 .OrderBy(l => l.Ikpu).ThenBy(l => l.M).ThenBy(l => IkpuLimit.DKey(l.D)).ToList();
         }
         else lines = IkpuLimit.LinesFor(sales, ikpu, month, res.P1, res.P2, fm.Length > 0 ? fm : null);
-        return new { ok = true, lines = lines.Take(5000), total = lines.Count };
+        // kunma-kun sotuv (barcha FM) — oy ichida qaysi kuni sotish mumkin bo'lganini ko'rsatish uchun
+        var days = !missing && month.Length == 7 ? IkpuLimit.SoldByDay(sales, ikpu, month) : null;
+        return new { ok = true, lines = lines.Take(5000), total = lines.Count, days };
+    }
+
+    /// <summary>Didox reestri bo'yicha reja: kirish, yuborilgan so'rovlar (cheklar yuklanguncha Didox tayyorlaydi).</summary>
+    sealed class DidoxPlan
+    {
+        public required string Tin, Name, Root;
+        public DateOnly D1, D2;
+        public string? Token;
+        public required Func<Task<string>> Login;
+        public readonly List<(bool Outgoing, DateOnly From, DateOnly To, string Path, DidoxRegistry.Pending P)> Jobs = [];
+        public Exception? Error;
+    }
+
+    /// <summary>
+    /// Cheklardan OLDIN: Didox'ga kiriladi va hali yuklanmagan sanalar uchun kiruvchi/chiquvchi reestr so'rovlari yuboriladi
+    /// (Didox'da tayyor turgani bo'lsa — darhol yuklanadi). Davr: cheklar davri, firma papkasidagi eng birinchi chek oyidan.
+    /// Xatolik cheklarni to'xtatmaydi.
+    /// </summary>
+    async Task<DidoxPlan?> DidoxBeforeChecksAsync(DateOnly d1, DateOnly d2, CancellationToken ct)
+    {
+        if (user is not { } u) return null;
+        var root = Path.Combine(outDir, u.Folder);
+        if (EarliestChecksMonth(root) is { } first && first < d1) d1 = first;
+        var didox = new DidoxContracts();
+        DidoxContracts.KeyPicker ??= (f, certs) => EImzoKeyForm.PickAsync(owner.FindForm(), f, certs);
+        var plan = new DidoxPlan
+        {
+            Tin = u.Tin, Name = u.Name, Root = root, D1 = d1, D2 = d2,
+            // kirish (kalit tanlash oynasi) — oyna oqimida
+            Login = () => (Task<string>)owner.Invoke(() => didox.TokenAsync(new DidoxContracts.Firm(u.Tin, u.Name), t => status = t)),
+        };
+        Write($"=== Didox reestr — {u.Name} ({u.Tin}), {d1:dd.MM.yyyy} — {d2:dd.MM.yyyy}");
+        try
+        {
+            foreach (var outgoing in new[] { false, true })
+            {
+                var kind = outgoing ? "Chiquvchi" : "Kiruvchi";
+                var missing = ReestrParts.Missing(Parts(u.Tin, outgoing), d1, d2, DateTime.Now);
+                if (missing.Count == 0) { Write($"{kind} fakturalar: {d1:dd.MM.yyyy} — {d2:dd.MM.yyyy} avval yuklangan, qayta so'ralmadi", "dim"); continue; }
+                foreach (var (f, t) in missing)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var path = Path.Combine(root, "_IKPU_kirim", $"Didox {(outgoing ? "chiqim" : "reestr")} {f:dd.MM.yyyy}-{t:dd.MM.yyyy}.xlsx");
+                    if (plan.Token is null) { status = "Didox'ga kirilmoqda (firma ERI kaliti)..."; plan.Token = await plan.Login(); }
+                    var p = await WithSession(plan, tok => DidoxRegistry.RequestAsync(tok, f, t, path, x => status = kind + ": " + x, ct, outgoing, Accept(outgoing)));
+                    if (p is null) { AddPart(plan.Tin, outgoing, path, f, t); Write($"{kind} fakturalar {f:dd.MM.yyyy} — {t:dd.MM.yyyy}: Didox'da tayyor turgan reestr olindi -> {path}", "ok"); }
+                    else { plan.Jobs.Add((outgoing, f, t, path, p)); Write($"{kind} fakturalar {f:dd.MM.yyyy} — {t:dd.MM.yyyy}: Didox'ga so'rov yuborildi — cheklar yuklanguncha tayyorlanadi"); }
+                }
+            }
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            plan.Error = e;   // cheklar baribir yuklanadi; xato oxirida ko'rsatiladi
+            Write("  ! Didox reestr so'rovi yuborilmadi: " + e.Message, "err");
+        }
+        return plan;
+    }
+
+    // Didox'da tayyor turgan reestr turi: kiruvchi/chiquvchi aralashmasin (turi aniqlanmagan bo'sh fayl — faqat chiquvchi uchun)
+    static Func<string, bool> Accept(bool outgoing) => file => IkpuLimit.ReestrIsOutgoing(file) is { } o ? o == outgoing : outgoing;
+
+    static async Task<T> WithSession<T>(DidoxPlan plan, Func<string, Task<T>> f)
+    {
+        try { return await f(plan.Token!); }
+        catch (DidoxSessionExpiredException)
+        {
+            DidoxContracts.Drop(plan.Token!);
+            plan.Token = await plan.Login();
+            return await f(plan.Token);
+        }
+    }
+
+    void AddPart(string tin, bool outgoing, string path, DateOnly f, DateOnly t)
+    {
+        lock (gate)
+        {
+            var dict = outgoing ? settings.ChiqimParts : settings.KirimParts;
+            dict[tin] = ReestrParts.Add(Parts(tin, outgoing), new ReestrPart(path, ReestrParts.S(f), ReestrParts.S(t), DateTime.Now));
+        }
+        settings.Save();
+    }
+
+    /// <summary>Cheklardan KEYIN: yuborilgan so'rovlar tayyor bo'lgach yuklanadi, reestr o'qiladi. Xatolik cheklarni buzmaydi.</summary>
+    async Task DidoxAfterChecksAsync(DidoxPlan plan, CancellationToken ct)
+    {
+        var tin = plan.Tin;
+        try
+        {
+            if (plan.Error is not null) throw plan.Error;
+            foreach (var (outgoing, f, t, path, p) in plan.Jobs)
+            {
+                var kind = outgoing ? "Chiquvchi" : "Kiruvchi";
+                try
+                {
+                    await WithSession(plan, async tok => { await DidoxRegistry.WaitAsync(tok, p, path, x => status = kind + ": " + x, ct, Accept(outgoing)); return 0; });
+                    AddPart(tin, outgoing, path, f, t);
+                    Write($"{kind} fakturalar {f:dd.MM.yyyy} — {t:dd.MM.yyyy} yuklandi -> {path}", "ok");
+                }
+                catch (Exception e) when (outgoing && (e is not OperationCanceledException || !ct.IsCancellationRequested))
+                {
+                    Write("  ! Chiquvchi fakturalar yuklanmadi: " + e.Message, "err");   // kiruvchi reestrni buzmaydi
+                }
+            }
+            // endi hech bir bo'lak ishlatmaydigan eski fayllar o'chiriladi
+            var used = Parts(tin, false).Concat(Parts(tin, true)).Select(x => x.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                var dir = Path.Combine(plan.Root, "_IKPU_kirim");
+                if (Directory.Exists(dir))
+                    foreach (var f in Directory.EnumerateFiles(dir, "Didox *.xlsx"))
+                        if (!used.Contains(f)) File.Delete(f);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+
+            status = "Reestr tekshirilmoqda...";
+            var kParts = Parts(tin, false);
+            var k = IkpuLimit.LoadParts(kParts, settings.ExcludeBy.GetValueOrDefault(tin), false);
+            var cParts = Parts(tin, true);
+            var chNote = cParts.Count == 0 ? "" : IkpuLimit.LoadParts(cParts, null, true) is var c ? $"{c.Items.Count} ta IKPU — {c.Note}" : "";
+            lock (gate)
+            {
+                settings.KirimBy[tin] = kParts.Count > 0 ? kParts.MaxBy(x => x.At)!.Path : "";
+                settings.DidoxBy[tin] = ReestrParts.Coverage(kParts);
+                if (cParts.Count > 0) settings.ChiqimBy[tin] = cParts.MaxBy(x => x.At)!.Path;
+                ikVer++;
+            }
+            settings.Save();
+            Write($"  Kiruvchi: {k.Items.Count} ta IKPU — {k.Note}", "ok");
+            if (chNote.Length > 0) Write("  Chiquvchi: " + chNote, "ok");
+            lock (gate) dlDidox = new { ok = true, tin, text = $"{plan.D1:dd.MM.yyyy} — {plan.D2:dd.MM.yyyy}: {k.Note}" + (chNote.Length > 0 ? $" · chiquvchi fakturalar: {chNote}" : ""), suppliers = k.Suppliers?.Count ?? 0 };
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            var text = e is IkpuLimitException or InvalidOperationException or HttpRequestException or EImzoException ? e.Message : e.GetType().Name + ": " + e.Message;
+            Write("  ! Didox reestr yuklanmadi: " + text);
+            lock (gate) dlDidox = new { ok = false, tin, text };
+            if (e is not (IkpuLimitException or InvalidOperationException or HttpRequestException or EImzoException)) Log.Error("cheklar.didox", e);
+        }
+    }
+
+    static readonly System.Text.RegularExpressions.Regex MonthFileRx = new(@"^(?<m>\d{2})-");
+
+    /// <summary>Cheklar papkasidagi eng birinchi oy (…\«yil»\«OO-Oy».xlsx) — oyning 1-kuni; cheklar bo'lmasa null.</summary>
+    public static DateOnly? EarliestChecksMonth(string dir)
+    {
+        DateOnly? min = null;
+        try
+        {
+            if (!Directory.Exists(dir)) return null;
+            foreach (var y in Directory.EnumerateDirectories(dir, "*", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 2 }))
+            {
+                var yn = Path.GetFileName(y);
+                if (yn.Length != 4 || !int.TryParse(yn, NumberStyles.None, CultureInfo.InvariantCulture, out var year) || year < 2015 || year > 2100) continue;
+                foreach (var f in Directory.EnumerateFiles(y, "*.xlsx"))
+                    if (MonthFileRx.Match(Path.GetFileName(f)) is { Success: true } m
+                        && int.Parse(m.Groups["m"].Value, CultureInfo.InvariantCulture) is var mo and >= 1 and <= 12
+                        && new DateOnly(year, mo, 1) is var d && (min is null || d < min)) min = d;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return min;
+    }
+
+    // cheklar boshlanishi (holat so'rovi har soniyada keladi — papka 30 s da bir marta ko'riladi)
+    (string Dir, DateTime At, string? Month) checksFromCache;
+    string? ChecksFrom(string dir)
+    {
+        if (dir.Length == 0) return null;
+        if (checksFromCache.Dir != dir || DateTime.UtcNow - checksFromCache.At > TimeSpan.FromSeconds(30))
+            checksFromCache = (dir, DateTime.UtcNow, EarliestChecksMonth(dir)?.ToString("yyyy-MM", CultureInfo.InvariantCulture));
+        return checksFromCache.Month;
+    }
+
+    /// <summary>
+    /// Firmaning yuklangan reestr bo'laklari (eski sozlamadagi bitta fayl bo'lsa — bir marta bo'lakka aylantiriladi).
+    /// </summary>
+    List<ReestrPart> Parts(string tin, bool outgoing)
+    {
+        lock (gate)
+        {
+            var dict = outgoing ? settings.ChiqimParts : settings.KirimParts;
+            if (dict.TryGetValue(tin, out var list) && list.Count > 0) return list.ToList();
+        }
+        // Sozlamada yo'q (eski nusxa sozlamani qayta yozgan bo'lishi mumkin) — firma papkasida yuklangan reestr fayllari olinadi
+        if (DiskParts(tin, outgoing) is { Count: > 0 } disk)
+        {
+            lock (gate) (outgoing ? settings.ChiqimParts : settings.KirimParts)[tin] = disk;
+            settings.Save();
+            return disk.ToList();
+        }
+        lock (gate)
+        {
+            var old = (outgoing ? settings.ChiqimBy : settings.KirimBy).GetValueOrDefault(tin, "");
+            if (old.Length > 0 && File.Exists(old) && settings.DidoxBy.GetValueOrDefault(tin) is { Length: 21 } per)
+                return [new ReestrPart(old, per[..10], per[11..], File.GetLastWriteTime(old))];
+            return [];
+        }
+    }
+
+    static readonly System.Text.RegularExpressions.Regex DidoxFileRx = new(@"^Didox (?<k>chiqim|reestr) (?<f>\d{2}\.\d{2}\.\d{4})-(?<t>\d{2}\.\d{2}\.\d{4})\.xlsx$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// Firma papkasidagi «_IKPU_kirim\Didox reestr|chiqim dd.MM.yyyy-dd.MM.yyyy.xlsx» fayllaridan bo'laklar
+    /// (yangiroq yuklangan fayl ustma-ust sanalarda ustun).
+    /// </summary>
+    List<ReestrPart> DiskParts(string tin, bool outgoing)
+    {
+        try
+        {
+            if (Firms().FirstOrDefault(f => f.Tin == tin)?.Path is not { } root) return [];
+            var dir = Path.Combine(root, "_IKPU_kirim");
+            if (!Directory.Exists(dir)) return [];
+            var kind = outgoing ? "chiqim" : "reestr";
+            var res = new List<ReestrPart>();
+            foreach (var fi in new DirectoryInfo(dir).EnumerateFiles("Didox *.xlsx").OrderBy(f => f.LastWriteTime))
+            {
+                if (DidoxFileRx.Match(fi.Name) is not { Success: true } m || !m.Groups["k"].Value.Equals(kind, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!DateOnly.TryParseExact(m.Groups["f"].Value, "dd.MM.yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var f)
+                    || !DateOnly.TryParseExact(m.Groups["t"].Value, "dd.MM.yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var t) || t < f) continue;
+                res = ReestrParts.Add(res, new ReestrPart(fi.FullName, ReestrParts.S(f), ReestrParts.S(t), fi.LastWriteTime));
+            }
+            return res;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
+    }
+
+    /// <summary>Firma reestridagi ta'minotchilar va qaysilari olinmasligi (tanlash oynasi uchun).</summary>
+    object Suppliers(string tin)
+    {
+        if (tin.Length == 0) return Fail("Firma tanlanmagan");
+        var parts = Parts(tin, false).Where(p => File.Exists(p.Path)).ToList();
+        if (parts.Count == 0) return Fail("Bu firma uchun Didox reestri hali yuklanmagan — «Cheklarni yuklash» da yuklang.");
+        try
+        {
+            var k = IkpuLimit.LoadParts(parts, null, false);
+            var ex = settings.ExcludeBy.GetValueOrDefault(tin) ?? [];
+            return new
+            {
+                ok = true, tin, period = settings.DidoxBy.GetValueOrDefault(tin, ""),
+                list = (k.Suppliers ?? []).Select(x => new { key = x.Key, tin = x.Tin, name = x.Name, docs = x.Docs, lines = x.Lines, sum = x.Sum, off = ex.Contains(x.Key) }),
+            };
+        }
+        catch (IkpuLimitException e) { return Fail(e.Message); }
+    }
+
+    object Exclude(string tin, JsonElement p)
+    {
+        if (tin.Length == 0) return Fail("Firma tanlanmagan");
+        var keys = p.TryGetProperty("keys", out var a) && a.ValueKind == JsonValueKind.Array
+            ? a.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).Distinct().ToList() : [];
+        lock (gate)
+        {
+            if (keys.Count == 0) settings.ExcludeBy.Remove(tin); else settings.ExcludeBy[tin] = keys;
+            ikVer++;
+        }
+        settings.Save();
+        Write($"Olinmaydigan ta'minotchilar ({tin}): {keys.Count} ta — qayta hisoblanadi.", "ok");
+        TryAutoCalc(tin, tin == ikFirm && ikChecks.Length > 0 ? ikChecks : Firms().FirstOrDefault(f => f.Tin == tin)?.Path ?? "");
+        return Ok();
     }
 
     string IkpuExport()
@@ -661,22 +1088,177 @@ public sealed class CheklarHost : IDisposable
         return path;
     }
 
-    string IkpuTemplate()
-    {
-        Directory.CreateDirectory(outDir);
-        var path = Path.Combine(outDir, "1C_kirim_shablon.xlsx");
-        if (!File.Exists(path)) File.WriteAllBytes(path, IkpuLimit.Template());
-        Write("1C kirim shabloni -> " + path);
-        Open(path);
-        return path;
-    }
-
     // ---- fayl va papkalar --------------------------------------------------------------------------
 
     static void Open(string path)
     {
         try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose(); }
         catch (Exception e) { Log.Error("cheklar.open", e); }
+    }
+
+    // ---- chekni tahrirlash (my.soliq.uz) -------------------------------------------------------------
+    // Dastur chekni topadi, o'zgarishni tayyorlaydi va zip'ni yuklaydi; captcha'ni foydalanuvchi o'zi kiritadi va «Yuborish» ni o'zi bosadi.
+
+    JsonObject? editCheck;   // ochilgan chek (my.soliq.uz dagi ko'rinishda)
+
+    SoliqChecksApi EditApi()
+    {
+        lock (gate)
+        {
+            if (api is not { LoggedIn: true } a || user is not { } u) throw new InvalidOperationException("my.soliq.uz ga kirilmagan — «Tahrirlash» ni qayta bosing");
+            if (ikFirm.Length > 0 && u.Tin != ikFirm) throw new InvalidOperationException($"my.soliq.uz ga boshqa firma ({u.Name}) bilan kirilgan — «Tahrirlash» ni qayta bosing");
+            return a;
+        }
+    }
+
+    /// <summary>
+    /// Tanlangan firma kaliti bilan my.soliq.uz ga kirilgan bo'lishi: kirilmagan yoki boshqa firma bo'lsa — E-IMZO dagi shu firma
+    /// (STIR bo'yicha, muddati o'tmagan) kaliti bilan o'zi kiradi; parolni foydalanuvchi E-IMZO oynasida kiritadi.
+    /// </summary>
+    async Task<SoliqChecksApi> EditLoginAsync()
+    {
+        var tin = ikFirm;
+        lock (gate)
+            if (api is { LoggedIn: true } a && user is { } u && (tin.Length == 0 || u.Tin == tin)) return a;
+        if (tin.Length == 0) throw new InvalidOperationException("Avval firmani tanlang");
+        lock (gate) if (busyKind.Length > 0) throw new InvalidOperationException("Boshqa jarayon ketmoqda — tugashini kuting");
+        var list = await EImzoClient.ListAsync();
+        var now = DateTime.Now;
+        lock (gate) keys = list.OrderBy(k => k.IsExpired(now)).ToList();
+        var cert = list.Where(k => k.OrgTin == tin || (k.OrgTin.Length == 0 && k.PersonId == tin))
+            .OrderBy(k => k.IsExpired(now)).ThenByDescending(k => k.ValidTo ?? DateTime.MinValue).FirstOrDefault()
+            ?? throw new InvalidOperationException($"E-IMZO da shu firma (STIR {tin}) kaliti topilmadi — kalit fleshkasini ulang yoki kalitni E-IMZO ga qo'shing");
+        if (cert.IsExpired(now)) throw new InvalidOperationException($"Firma kalitining muddati o'tgan ({cert.ValidTo:dd.MM.yyyy})");
+        lock (gate) busyKind = "login";
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            await LoginCoreAsync(cert, cts.Token);
+        }
+        finally { lock (gate) { busyKind = ""; status = "Tayyor"; } }
+        return EditApi();
+    }
+
+    async Task<object> EditOpenAsync(string fm, string no, string d)
+    {
+        var a = await EditLoginAsync();
+        var tin = user!.Value.Tin;
+        // «07.09.2023 19:06:16» → kun
+        if (!DateOnly.TryParseExact(d.Length >= 10 ? d[..10] : d, "dd.MM.yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+            return Fail("Chek sanasi noto'g'ri: " + d);
+        if (fm.Length == 0 || no.Length == 0) return Fail("Chekda FM yoki raqam yo'q");
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var c = await a.FindChequeAsync(tin, fm, no, day, cts.Token);
+        if (c is null) return Fail($"my.soliq.uz da chek topilmadi: FM {fm}, № {no}, {day:dd.MM.yyyy}");
+        var (g, png) = await a.CaptchaAsync(cts.Token);
+        lock (gate) editCheck = c;
+        Write($"Tahrirlash uchun chek ochildi: FM {fm}, № {no}, {day:dd.MM.yyyy}");
+        return new { ok = true, check = c, captcha = new { guid = g, img = png }, zip = settings.EditZip is { } z && File.Exists(z) ? z : "" };
+    }
+
+    async Task<object> EditCaptchaAsync()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        var (g, png) = await EditApi().CaptchaAsync(cts.Token);
+        return new { ok = true, captcha = new { guid = g, img = png } };
+    }
+
+    object EditPickZip()
+    {
+        using var dlg = new OpenFileDialog { Title = "Asoslovchi hujjat (zip)", Filter = "Zip fayl (*.zip)|*.zip" };
+        if (settings.EditZip is { } z && File.Exists(z)) dlg.InitialDirectory = Path.GetDirectoryName(z);
+        if (dlg.ShowDialog(owner) != DialogResult.OK) return new { ok = true, path = "" };
+        settings.EditZip = dlg.FileName;
+        settings.Save();
+        return new { ok = true, path = dlg.FileName };
+    }
+
+    async Task<object> EditMxikAsync(string mxik)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(mxik, @"^\d{17}$")) return Fail("MXIK 17 xonali raqam bo'lishi kerak");
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        return new { ok = true, data = await EditApi().MxikAsync(user!.Value.Tin, mxik, cts.Token) };
+    }
+
+    static double Num(JsonNode? n) => n is null ? 0 : double.TryParse(n.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0;
+    static double R2(double v) => Math.Round(v * 100 + 6e-8, MidpointRounding.AwayFromZero) / 100;
+
+    async Task<object> EditSendAsync(JsonElement msg)
+    {
+        var a = EditApi();
+        var tin = user!.Value.Tin;
+        JsonObject c;
+        lock (gate) c = editCheck ?? throw new InvalidOperationException("Chek ochilmagan");
+        // Asoslovchi hujjat — dastur ichidagi «Onlayn NKM-chek.zip» (tanlash shart emas)
+        var zipBytes = IshonchDesktop.Marking.MkResources.Bytes("cheklar/edit-doc.zip") ?? throw new InvalidOperationException("Dastur ichida asoslovchi hujjat (zip) topilmadi");
+        const string zipName = "Onlayn NKM-chek.zip";
+        var captchaId = S(msg, "captchaId");
+        var captchaValue = S(msg, "captchaValue").Trim();
+        if (captchaValue.Length == 0) return Fail("Captcha'ni kiriting");
+
+        // my.soliq.uz formasi kabi: chek qatorlari olinadi, faqat o'zgartirilgan maydonlar almashtiriladi, QQS qayta hisoblanadi
+        var details = (c["details"] as JsonArray ?? []).Select(x => (JsonObject)x!.DeepClone()).ToList();
+        var changes = new List<string>();
+        foreach (var e in msg.GetProperty("edits").EnumerateArray())
+        {
+            var i = e.GetProperty("i").GetInt32();
+            if (i < 0 || i >= details.Count) continue;
+            var dt = details[i];
+            var nm = dt["name"]?.ToString() ?? $"{i + 1}-qator";
+            void Set(string key, string title)
+            {
+                if (!e.TryGetProperty(key, out var v) || v.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) return;
+                var old = dt[key]?.ToString() ?? "";
+                JsonNode nv = v.ValueKind == JsonValueKind.Number ? JsonValue.Create(v.GetDouble()) : JsonValue.Create(v.GetString() ?? "");
+                if (old == nv.ToString()) return;
+                dt[key] = nv;
+                if (title.Length > 0) changes.Add($"{nm}: {title} {old} → {nv}");
+            }
+            Set("amount", "miqdor"); Set("price", "summa"); Set("productCode", "MXIK"); Set("packageCode", "o'lchov birligi kodi"); Set("packageName", "");
+            Set("vatPercent", "QQS %");
+            var p = Num(dt["vatPercent"] ?? JsonValue.Create(12));
+            dt["vatPercent"] = (dt["vatPercent"]?.ToString() is { Length: > 0 } vp ? vp : "12");
+            var s = Num(dt["price"]) - R2(Num(dt["discount"]) + Num(dt["other"]));
+            dt["vat"] = (p == 0 ? 0 : R2((s <= 0 ? 0 : s) * p / (p + 100))).ToString(CultureInfo.InvariantCulture);
+        }
+        foreach (var dt in details)
+        {
+            // sayt kabi: maydon yo'q bo'lsagina bo'sh qo'yiladi (bor bo'lsa — null/«0» o'zgarishsiz)
+            if (!dt.ContainsKey("commissionPinfl")) dt["commissionPinfl"] = "";
+            if (!dt.ContainsKey("commissionTin")) dt["commissionTin"] = "";
+            if (dt["vatPercent"] is null) dt["vatPercent"] = "12";
+        }
+        // naqd ishlatilmaydi: butun to'lov doim karta (terminal) orqali
+        const double cash = 0;
+        var card = msg.TryGetProperty("card", out var cd) && cd.ValueKind == JsonValueKind.Number ? cd.GetDouble() : R2(Num(c["cardTotal"]) + Num(c["cashTotal"]));
+        if (cash != Num(c["cashTotal"])) changes.Add($"naqd {Num(c["cashTotal"])} → {cash}");
+        if (card != Num(c["cardTotal"])) changes.Add($"karta {Num(c["cardTotal"])} → {card}");
+        if (changes.Count == 0) return Fail("Hech narsa o'zgartirilmagan");
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        Write($"Chekni tahrirlash: {c["paymentId"]} — " + string.Join("; ", changes));
+        string fileGuid;
+        try { Write("  zip yuklanmoqda..."); fileGuid = await a.UploadZipAsync(zipBytes, zipName, tin, cts.Token); Write("  zip yuklandi: " + fileGuid); }
+        catch (Exception e) when (e is SoliqChecksException or HttpRequestException or TaskCanceledException)
+        { Write("  XATO (zip yuklash): " + e.Message, "err"); return Fail("Zip yuklanmadi: " + e.Message); }
+        var vatTotal = details.Aggregate(0.0, (acc, x) => R2(acc + Num(x["vat"])));
+        var payload = new JsonObject
+        {
+            ["paymentId"] = c["paymentId"]?.DeepClone(), ["vatTotal"] = vatTotal, ["cashTotal"] = cash, ["cardTotal"] = card,
+            ["attachedFile"] = fileGuid, ["captchaId"] = captchaId, ["captchaValue"] = captchaValue,
+            // sayt kabi: karta turi 0 yoki yo'q bo'lsa — bo'sh
+            ["cardType"] = c["cardType"]?.ToString() is { Length: > 0 } ctp && ctp != "0" ? ctp : "", ["nameStatus"] = true, ["clientIp"] = "77.77.777.7",
+            ["paymentDetails"] = new JsonArray(details.Select(x => (JsonNode)x).ToArray()),
+            ["tin"] = c["tin"]?.DeepClone() ?? tin, ["terminalId"] = c["terminalId"]?.DeepClone(),
+            ["paymentDate"] = (c["paymentDate"]?.ToString() ?? "").Split(' ')[0],
+        };
+        if (c["exciseId"] is { } ex) payload["exciseId"] = ex.DeepClone();
+        try { Write("  tahrir yuborilmoqda..."); await a.SetPaymentAsync(payload, cts.Token); }
+        catch (Exception e) when (e is SoliqChecksException or HttpRequestException or TaskCanceledException)
+        { Write("  XATO (tahrir): " + e.Message, "err"); return Fail(e.Message); }
+        Write($"Chek tahrirlandi (my.soliq.uz): {c["terminalId"]} № {c["paymentId"]} — " + string.Join("; ", changes), "ok");
+        lock (gate) editCheck = null;
+        return new { ok = true, changes };
     }
 
     object PickFolder(string start, Action<string>? remember)
@@ -686,19 +1268,6 @@ public sealed class CheklarHost : IDisposable
         if (dlg.ShowDialog(owner) != DialogResult.OK) return new { ok = true, path = "" };
         remember?.Invoke(dlg.SelectedPath);
         return new { ok = true, path = dlg.SelectedPath };
-    }
-
-    object PickFile(string start)
-    {
-        using var dlg = new OpenFileDialog
-        {
-            Title = "1C kirim faylini tanlang", CheckFileExists = true,
-            Filter = "Excel (*.xlsx;*.xlsm;*.xls)|*.xlsx;*.xlsm;*.xls|Barcha fayllar (*.*)|*.*",
-        };
-        var s = start.Length > 0 ? start : settings.Kirim ?? outDir;
-        var dir = Directory.Exists(s) ? s : Path.GetDirectoryName(s);
-        if (dir is { Length: > 0 } && Directory.Exists(dir)) dlg.InitialDirectory = dir;
-        return dlg.ShowDialog(owner) == DialogResult.OK ? new { ok = true, path = dlg.FileName } : new { ok = true, path = "" };
     }
 
     object OpenDir(string dir)

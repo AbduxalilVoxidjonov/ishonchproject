@@ -14,6 +14,51 @@ public static class ContractFiller
 {
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
+    /// <summary>CRM firmasi uchun E-IMZO kalitini tanlash oynasi (nom, taxminiy STIR, kalitlar) — UI dan beriladi.</summary>
+    static Func<string, string, IReadOnlyList<EImzoCert>, Task<EImzoCert?>>? CrmKeyPicker;
+
+    /// <summary>
+    /// CRM'dagi firma: avval shu nom uchun eslab qolingan STIR; bo'lmasa — E-IMZO kalitlari (C:\DSKEYS, fleshka) ro'yxati
+    /// chiqadi, firmaning kaliti oldindan belgilangan bo'ladi, STIR tanlangan kalitdan olinadi va eslab qolinadi.
+    /// null — foydalanuvchi bekor qildi yoki firma aniqlanmadi (holat sahifaga yozilgan).
+    /// </summary>
+    static async Task<(DidoxContracts.Firm firm, EImzoCert? cert, bool remembered)?> ResolveFirmAsync(CoreWebView2 core, string crmName, IEnumerable<BaseEntry> bases)
+    {
+        var found = DidoxContracts.FindFirm(crmName, bases);
+        string NameOf(string tin) => found.FirstOrDefault(f => f.Tin == tin)?.Name ?? bases.FirstOrDefault(b => b.Inn.Trim() == tin)?.Firm ?? crmName;
+        if (DidoxContracts.RememberedTin(crmName) is { } tin)
+            return (new DidoxContracts.Firm(tin, NameOf(tin)), null, true);
+        Status(core, "E-IMZO kalitlari o'qilmoqda…");
+        List<EImzoCert> certs;
+        try { certs = await EImzoClient.ListAsync(); }
+        catch (EImzoException e)
+        {
+            // E-IMZO ishlamayapti: 1C bazalari ro'yxatidan topilgan bo'lsa — eski yo'l (kalit kirishda so'raladi)
+            if (found.Count == 1) return (found[0], null, false);
+            Status(core, e.Message, "err", true);
+            return null;
+        }
+        if (certs.Count == 0)
+        {
+            Status(core, @"E-IMZO'da birorta ham ERI kalit topilmadi — firma kaliti (.pfx) C:\DSKEYS papkasida yoki ulangan fleshkada bo'lishi kerak.", "err", true);
+            return null;
+        }
+        var guess = DidoxContracts.GuessTin(crmName, certs, found, DateTime.Now);
+        Status(core, $"«{crmName}» uchun ERI kalitni tanlang…");
+        var cert = CrmKeyPicker is null ? null : await CrmKeyPicker(crmName, guess, DidoxContracts.OrderForPicker(guess, certs, DateTime.Now));
+        if (cert is null) { Status(core, "ERI kalit tanlanmadi. «Didox'dan to'ldirish» ni qayta bosing.", "err", true); return null; }
+        // Firma kaliti — STIR kalitdan; jismoniy shaxs (rahbar) kaliti — firma STIRi 1C bazalaridan yoki taxmindan
+        var firmTin = cert.OrgTin.Length > 0 ? cert.OrgTin : guess;
+        if (firmTin.Length == 0)
+        {
+            Status(core, $"«{cert.Title}» — jismoniy shaxs kaliti, unda firma STIRi yo'q. Firmaning o'z kalitini tanlang.", "err", true);
+            return null;
+        }
+        DidoxContracts.RememberTin(crmName, firmTin);
+        Log.Write($"CRM shartnoma: «{crmName}» -> {firmTin} (kalitdan tanlandi)");
+        return (new DidoxContracts.Firm(firmTin, cert.OrgTin.Length > 0 && cert.Org.Length > 0 ? cert.Org : NameOf(firmTin)), cert, false);
+    }
+
     public static async Task AttachAsync(WebTab tab, Func<IEnumerable<BaseEntry>> bases)
     {
         var core = tab.Core;
@@ -27,6 +72,7 @@ public static class ContractFiller
         // Бухгалтерия arizalari kuzatuvi: holat o'zgarsa Windows bildirishnomasi, tab nomida son, sahifa tepasida ro'yxat
         // Didox'ga firmaning ERI kaliti bilan kiriladi (E-IMZO). Kalit o'zi topilmasa — ro'yxatdan tanlash oynasi
         DidoxContracts.KeyPicker = (firm, certs) => EImzoKeyForm.PickAsync(tab.FindForm(), firm, certs);
+        CrmKeyPicker = (name, tin, certs) => EImzoKeyForm.PickForCrmAsync(tab.FindForm(), name, tin, certs);
         var watcher = new CrmWatcher(tab);
         watcher.UnseenChanged += n =>
         {
@@ -111,25 +157,22 @@ public static class ContractFiller
         Log.Write($"CRM shartnoma: firma «{req.Firm}», hamkor {req.Inn}");
         try
         {
-            var firms = DidoxContracts.FindFirm(req.Firm, bases);
-            if (firms.Count == 0)
-            {
-                Status(core, $"«{req.Firm}» firmasining STIRi topilmadi (bazalar ro'yxatida yo'q).", "err", true);
-                return;
-            }
+            if (await ResolveFirmAsync(core, req.Firm, bases) is not { } resolved) return;
+            var firms = new List<DidoxContracts.Firm> { resolved.firm };
+            var pick = resolved.cert;
             var didox = new DidoxContracts();
             Exception? last = null;
             foreach (var firm in firms)
             {
+                string? token = null;
                 try
                 {
                     Status(core, $"{firm.Name} ({firm.Tin}) Didox'i: shartnomalar qidirilmoqda…");
                     // Kesh: ro'yxat 1 kun saqlanadi (tugma qo'lda bosilsa — Didox'dan yangidan)
-                    string? token = null;
                     // «Didox ID» yozilgan: ro'yxat emas, aynan shu hujjat olinadi
                     if (!string.IsNullOrWhiteSpace(req.DocId))
                     {
-                        token = await didox.TokenAsync(firm, t => Status(core, t));
+                        token = await didox.TokenAsync(firm, t => Status(core, t), pick);
                         var one = await didox.ByIdAsync(token, req.DocId.Trim(), req.Inn);
                         if (one is null)
                         {
@@ -143,7 +186,7 @@ public static class ContractFiller
                     var list = req.Force ? null : CrmCache.GetList(firm.Tin, req.Inn);
                     if (list is null)
                     {
-                        token = await didox.TokenAsync(firm, t => Status(core, t));
+                        token = await didox.TokenAsync(firm, t => Status(core, t), pick);
                         list = await didox.CandidatesAsync(token, req.Inn);
                         if (list.Count > 0) CrmCache.PutList(firm.Tin, req.Inn, list);
                     }
@@ -168,10 +211,17 @@ public static class ContractFiller
                 {
                     // Foydalanuvchi o'zi to'xtatdi: keyingi STIR uchun yana kalit/parol so'ralmaydi
                     Log.Write($"CRM shartnoma: {firm.Tin} ga kirish bekor qilindi — {e.Message}");
+                    // eslab qolingan firma bilan kirilmadi — keyingi bosishda kalitlar ro'yxati qayta chiqadi
+                    if (resolved.remembered) DidoxContracts.RememberTin(req.Firm, null);
                     Status(core, e.Message + " «Didox'dan to'ldirish» ni qayta bosing.", "err", true);
                     return;
                 }
-                catch (Exception e) { last = e; Log.Error("CRM shartnoma " + firm.Tin, e); }
+                catch (Exception e)
+                {
+                    last = e; Log.Error("CRM shartnoma " + firm.Tin, e);
+                    // tanlangan kalit bilan Didox'ga kirib bo'lmadi — tanlov eslab qolinmaydi
+                    if (!resolved.remembered && pick is not null && token is null) DidoxContracts.RememberTin(req.Firm, null);
+                }
             }
             Status(core, last?.Message ?? "Shartnoma topilmadi.", "err", true);
         }

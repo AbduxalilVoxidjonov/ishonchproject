@@ -79,7 +79,29 @@ public interface IAccountingData
 
     /// <summary>Bitta kontragent (nomi bo'yicha) uchun shu hisoblardagi harakatlar — akt sverka uchun.</summary>
     Task<PartyStatement> PartyStatementAsync(Period period, IReadOnlyList<string> prefixes, string party, CancellationToken ct);
+
+    /// <summary>Material hisobot (tovar × IKPU): shu hisoblar bo'yicha. Faqat COM manbada.</summary>
+    Task<IReadOnlyList<MaterialTurnover>> MaterialTurnoversAsync(Period period, IReadOnlyList<string> prefixes, CancellationToken ct) =>
+        throw new ReportException("Material hisobot faqat COM ulanishda ishlaydi (Sozlamalar → 1C bazalari → rejim «COM» yoki «Avtomatik»).");
+
+    /// <summary>«ОСВ по счету»: shu hisoblar × birinchi subkonto bo'yicha qoldiq va aylanma. Hozircha faqat COM manbada.</summary>
+    Task<IReadOnlyList<SubcontoTurnover>> SubcontoTurnoversAsync(Period period, IReadOnlyList<string> prefixes, CancellationToken ct) =>
+        throw new ReportException("«ОСВ по счету» faqat COM ulanishda ishlaydi (Sozlamalar → 1C bazalari → rejim «COM» yoki «Avtomatik»).");
+
+    /// <summary>Dt–Kt: shu hisoblar × kontragent (INN bilan) bo'yicha qoldiq va aylanma. Faqat COM manbada.</summary>
+    Task<IReadOnlyList<CounterpartyTurnover>> CounterpartyTurnoversAsync(Period period, IReadOnlyList<string> prefixes, CancellationToken ct) =>
+        throw new ReportException("Dt--Kt faqat COM ulanishda ishlaydi (Sozlamalar → 1C bazalari → rejim «COM» yoki «Avtomatik»).");
 }
+
+/// <summary>Dt–Kt qatori: hisob × kontragent, INN.</summary>
+public sealed record CounterpartyTurnover(string Account, string Party, string Inn, decimal OpenDr, decimal OpenCr, decimal TurnDr, decimal TurnCr, decimal CloseDr, decimal CloseCr);
+
+/// <summary>Material hisobot qatori: tovar (nomenklatura), IKPU kodi/nomi, miqdor va summa bo'yicha qoldiq/kirim/chiqim.</summary>
+public sealed record MaterialTurnover(string Account, string Item, string Ikpu, string IkpuName,
+    decimal OpenQty, decimal InQty, decimal OutQty, decimal CloseQty, decimal OpenSum, decimal InSum, decimal OutSum, decimal CloseSum);
+
+/// <summary>Hisob × birinchi subkonto (Item bo'sh — subkontosiz hisob) bo'yicha qoldiq va aylanma.</summary>
+public sealed record SubcontoTurnover(string Account, string AccountName, string Item, decimal OpenDr, decimal OpenCr, decimal TurnDr, decimal TurnCr, decimal CloseDr, decimal CloseCr);
 
 /// <summary>Bazadagi buxgalteriya registri va hisoblar rejasi (OData nomlari).</summary>
 public sealed record AccountingSource(string Register, string Chart);

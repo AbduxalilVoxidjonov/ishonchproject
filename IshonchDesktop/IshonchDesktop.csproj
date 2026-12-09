@@ -98,6 +98,15 @@
     <EmbeddedResource Include="Cheklar\web\app.css" LogicalName="cheklar/app.css" />
     <EmbeddedResource Include="Cheklar\web\app.js" LogicalName="cheklar/app.js" />
     <EmbeddedResource Include="Cheklar\web\ikpu.js" LogicalName="cheklar/ikpu.js" />
+    <EmbeddedResource Include="Cheklar\web\chekedit.js" LogicalName="cheklar/chekedit.js" />
+    <!-- Chekni tahrirlashda my.soliq.uz ga yuklanadigan asoslovchi hujjat (dastur ichida) -->
+    <EmbeddedResource Include="Cheklar\edit-doc.zip" LogicalName="cheklar/edit-doc.zip" />
+    <EmbeddedResource Include="Cheklar\kabinet\index.html" LogicalName="kabinet/index.html" />
+    <EmbeddedResource Include="Cheklar\kabinet\app.css" LogicalName="kabinet/app.css" />
+    <EmbeddedResource Include="Cheklar\kabinet\app.js" LogicalName="kabinet/app.js" />
+    <EmbeddedResource Include="Ijara\web\index.html" LogicalName="ijara/index.html" />
+    <EmbeddedResource Include="Ijara\web\app.css" LogicalName="ijara/app.css" />
+    <EmbeddedResource Include="Ijara\web\app.js" LogicalName="ijara/app.js" />
     <EmbeddedResource Include="Elektr\web\index.html" LogicalName="elektr/index.html" />
     <EmbeddedResource Include="Elektr\web\app.js" LogicalName="elektr/app.js" />
     <EmbeddedResource Include="Elektr\web\boot.js" LogicalName="elektr/boot.js" />

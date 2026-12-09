@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using Anthropic;
 using IshonchCore.Ai;
+using IshonchCore.Automation;
 using IshonchCore.Checks;
 using IshonchCore.Office;
 using IshonchCore.Import;
@@ -840,6 +841,26 @@ Console.WriteLine("Telegram");
     await Throws<TelegramException>(() => bot.SendTextAsync("123", "x"), "403 — tushunarli xabar", "/start");
     tg.Fail = (401, "Unauthorized");
     try { await bot.SendTextAsync("123", "x"); } catch (TelegramException e) { Check(!e.Message.Contains("AAFake"), "xato matnida token yo'q"); }
+}
+
+Console.WriteLine("BuxgalteriyaOfisi bo'limlari (ОСВ hisobi, hujjat natijalari, bank qoidalari)");
+{
+    Check(AccountOsv.IsValidAccount("2900") && AccountOsv.IsValidAccount("40") && !AccountOsv.IsValidAccount("4") && !AccountOsv.IsValidAccount("29a0"), "hisob kodi tekshiruvi");
+    Check(AccountOsv.Prefix("2900") == "29" && AccountOsv.Prefix("2910") == "2910" && AccountOsv.Prefix("50") == "50", "2900 → 29xx guruhi, 2910 → faqat o'zi");
+    var d = DocAutomation.Parse("DOC	id-1	ready	 120 	2026-11-03	bank	 Green 	1250000.50	matn	tafsilot	davomi");
+    Check(d is { Id: "id-1", Status: "ready", Number: "120", Party: "Green", Amount: 1250000.50m } && d.Date == new DateOnly(2026, 11, 3) && d.Detail == "tafsilot	davomi",
+        "DOC qatori o'qiladi (summa nuqta bilan, tafsilotdagi tab saqlanadi)");
+    Check(DocAutomation.Parse("ERROR: x") is null && DocAutomation.Parse("DOC	a	b") is null, "boshqa / chala xabarlar — null");
+    var folder = Path.Combine(Path.GetTempPath(), "ishonch-test-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var rulesPath = BankPosting.EnsureRulesFile(folder);
+        Check(File.Exists(rulesPath) && BankPosting.Load(rulesPath).Rules.Count > 5, "bank qoidalari: dastlabki fayl yoziladi va o'qiladi");
+    }
+    finally { try { Directory.Delete(folder, true); } catch { } }
+    var xl = AccountOsv.Excel([new AccountOsvResult("Alfa", "b1", null, "litsenziya yo'q", 1)], "2900", new Period(new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 30)));
+    using var zx = new System.IO.Compression.ZipArchive(new MemoryStream(xl));
+    Check(zx.GetEntry("xl/worksheets/sheet1.xml") is not null, "ОСВ Excel: xatoli baza bilan ham Jamlanma varag'i");
 }
 
 Console.WriteLine(failures == 0 ? "\nHammasi o'tdi." : $"\n{failures} ta tekshiruv o'tmadi.");

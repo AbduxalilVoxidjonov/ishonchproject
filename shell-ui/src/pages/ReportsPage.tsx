@@ -369,7 +369,7 @@ function telegramSummary(t: ReportTable): string {
   return [...lines, '', ...t.notes.map((n) => '• ' + n)].join('\n');
 }
 
-function ReportView({ table, onCopy, onExcel, onTelegram }: { table: ReportTable; onCopy: () => void; onExcel: () => Promise<void>; onTelegram?: () => Promise<void> }) {
+export function ReportView({ table, onCopy, onExcel, onTelegram }: { table: ReportTable; onCopy: () => void; onExcel: () => Promise<void>; onTelegram?: () => Promise<void> }) {
   const [sending, setSending] = useState(false);
   const numeric = (k: string) => table.columns.find((c) => c.key === k)?.kind === 'money';
   return (

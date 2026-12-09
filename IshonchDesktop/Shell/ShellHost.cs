@@ -64,6 +64,8 @@ public sealed class ShellHost : UserControl, IUpdateView
     public event Action? OpenCrm;
     public event Action? OpenDidox;
     public event Action? OpenCheklar;
+    public event Action? OpenSoliqCabinet;
+    public event Action? OpenIjara;
     /// <summary>Yordam bo'limidagi amal (<see cref="ShellProtocol.HelpActions"/>).</summary>
     public event Action<string>? HelpAction;
     public event Action? CheckUpdatesClicked;
@@ -330,6 +332,10 @@ public sealed class ShellHost : UserControl, IUpdateView
         protected override void Reveal(string path) =>
             Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true })?.Dispose();
 
+        /// <summary>Bank qoidalari — Bloknotda (saqlangach keyingi tekshiruvda o'qiladi).</summary>
+        public override void OpenBankRules() =>
+            Process.Start(new ProcessStartInfo("notepad.exe", $"\"{BankRulesPath()}\"") { UseShellExecute = true })?.Dispose();
+
         protected override string Protect(string plain, byte[] entropy) =>
             Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(plain), entropy, DataProtectionScope.CurrentUser));
 
@@ -383,6 +389,16 @@ public sealed class ShellHost : UserControl, IUpdateView
             {
                 runner = null;
                 return new ComUnavailableRunner(ComPlatform.Status());
+            }
+            // Bir baza — bitta umumiy COM ulanish (markirovka oynalari bilan bir xil): har bo'lim alohida ulanmaydi
+            if (p is { User.Length: > 0, PasswordProtected.Length: > 0 })
+            {
+                try
+                {
+                    runner = Unmarked.UnmarkedComRunner.Shared(b, settings);
+                    return runner;
+                }
+                catch (Exception e) { Log.Write($"Umumiy COM ulanish olinmadi ({e.Message}) — alohida ulanadi"); }
             }
             runner = new ComWorkerRunner(candidates, c =>
                 {
@@ -442,6 +458,8 @@ public sealed class ShellHost : UserControl, IUpdateView
                 case "crm": host.OpenCrm?.Invoke(); break;
                 case "didox": host.OpenDidox?.Invoke(); break;
                 case "cheklar": host.OpenCheklar?.Invoke(); break;
+                case "soliqCabinet": host.OpenSoliqCabinet?.Invoke(); break;
+                case "ijara": host.OpenIjara?.Invoke(); break;
                 case "unmarkedCom":
                 case "markedCom":
                     PickComBase(target == "markedCom");

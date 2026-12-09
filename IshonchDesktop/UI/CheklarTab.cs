@@ -20,6 +20,7 @@ public sealed class CheklarTab : UserControl
         ["app.css"] = "text/css; charset=utf-8",
         ["app.js"] = "text/javascript; charset=utf-8",
         ["ikpu.js"] = "text/javascript; charset=utf-8",
+        ["chekedit.js"] = "text/javascript; charset=utf-8",
     };
 
     readonly WebView2 view = new() { Dock = DockStyle.Fill };

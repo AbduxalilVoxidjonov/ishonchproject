@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using IshonchCore.Ai;
@@ -50,6 +50,17 @@ public sealed record RemindersDto(IReadOnlyList<IshonchCore.Planner.Reminder> Al
 /// <summary>Saqlangan fayl (Hujjatlar\Ishonch\…): papka avtomatik ochiladi.</summary>
 public sealed record SavedFileDto(string Path, string Name, bool SentToTelegram);
 
+/// <summary>Ko'p bazali yig'ish uchun baza (1C login va paroli saqlangan).</summary>
+public sealed record ReadyBaseDto(int Id, string Firm, string Db, bool Ready = true);
+
+/// <summary>Ko'p baza ОСВ: bitta baza holati (jarayon hodisasi va yakuniy jadval qatori).</summary>
+public sealed record MultiOsvRowDto(int Id, string Firm, string Db, string Status, int Rows, decimal? CloseDr, decimal? CloseCr, string? Error, double Seconds);
+
+public sealed record MultiOsvDto(IReadOnlyList<MultiOsvRowDto> Rows, SavedFileDto? File);
+
+/// <summary>Kirim to'ldirish sozlamalari (sahifadan).</summary>
+public sealed record PurchaseOptionsDto(string Marked, string Unmarked, string Furniture, string Division, string Words, int Months);
+
 public sealed record TelegramTestDto(bool Ok, string Message);
 
 /// <summary>Sotib bo'lmaydigan markirovka kodi (Marking/UnsellableStore).</summary>
@@ -90,6 +101,8 @@ public interface IShellActions
 
     OneCInfoDto GetOneC(BaseEntry b);
     /// <summary>password null — o'zgarmaydi (faqat login yoki «eslab qolish» o'zgaradi).</summary>
+    /// <summary>Bir xil login va parolni tanlangan bazalarga qo'llash (rejim — COM); parol shifrlanib saqlanadi.</summary>
+    int ApplyCommonLogin(IReadOnlyList<int> ids, string user, string password) => throw new ShellException("Mavjud emas.");
     void SaveOneC(BaseEntry b, string user, string? password, bool remember, string mode, string comServer, string comBase);
     /// <summary>comcntr.dll ni ro'yxatdan o'tkazish (Windows administrator ruxsati bilan).</summary>
     Task<OneCTestDto> RegisterComAsync(CancellationToken ct);
@@ -159,6 +172,19 @@ public interface IShellActions
     Task<SavedFileDto> SaveDebtLettersAsync(BaseEntry b, DateOnly date, string kind, decimal minAmount, CancellationToken ct);
     /// <summary>Claude Desktop sozlamasiga «ishonch» MCP serverini qo'shish.</summary>
     string ConnectClaudeDesktop();
+
+    // ---- BuxgalteriyaOfisi dan olingan bo'limlar (ShellService.Automation.cs) ----
+    /// <summary>1C login va paroli saqlangan bazalar (ko'p bazali yig'ish uchun).</summary>
+    IReadOnlyList<ReadyBaseDto> MultiOsvBases() => [];
+    /// <summary>Tanlangan bazalardan «ОСВ по счету» → bitta Excel; jarayon «multiOsv.progress» hodisalari bilan.</summary>
+    Task<MultiOsvDto> RunMultiOsvAsync(IReadOnlyList<int> ids, Period period, string account, string kind, CancellationToken ct) => throw new ShellException("Mavjud emas.");
+    void CancelMultiOsv() { }
+    /// <summary>ids null — tekshirish (1C ga yozilmaydi); aks holda faqat shu hujjatlar to'ldirilib o'tkaziladi.</summary>
+    Task<ReportTable> BankPostAsync(BaseEntry b, Period period, IReadOnlyList<string>? ids, CancellationToken ct) => throw new ShellException("Mavjud emas.");
+    void OpenBankRules() { }
+    Task<IReadOnlyList<string>> PurchaseWarehousesAsync(BaseEntry b, CancellationToken ct) => throw new ShellException("Mavjud emas.");
+    Task<ReportTable> PurchaseFillAsync(BaseEntry b, Period period, PurchaseOptionsDto options, IReadOnlyList<string>? ids, CancellationToken ct) => throw new ShellException("Mavjud emas.");
+    void CancelDocJob() { }
 }
 
 public static class ShellProtocol
@@ -171,7 +197,7 @@ public static class ShellProtocol
 
     /// <summary>Bazaga bog'liq bo'lmagan bo'limlar ("soliq" va "markCheck" — umumiy, firmasiz).</summary>
     public static readonly IReadOnlySet<string> AppTargets = new HashSet<string>(StringComparer.Ordinal)
-        { "soliq", "markCheck", "batchDebtor", "elektr", "crm", "didox", "cheklar", "unmarkedCom", "markedCom" };
+        { "soliq", "markCheck", "batchDebtor", "elektr", "crm", "didox", "cheklar", "soliqCabinet", "ijara", "unmarkedCom", "markedCom" };
 
     public static readonly IReadOnlySet<string> HelpActions = new HashSet<string>(StringComparer.Ordinal)
         { "copyPhone", "telegram", "problemLog", "dataFolder", "updateSettings", "about" };
@@ -321,6 +347,15 @@ public static class ShellProtocol
                     throw new ShellException("COM server yoki baza nomi noto'g'ri.");
                 a.SaveOneC(b, user, password, Bool(args, "remember"), mode, comServer, comBase);
                 return null;
+            }
+            case "onec.applyCommon":
+            {
+                var user = Str(args, "user").Trim();
+                var password = Str(args, "password");
+                if (user.Length is 0 or > MaxLoginLength || password.Length is 0 or > MaxLoginLength) throw new ShellException("Login va parolni kiriting.");
+                var ids = Ints(args, "ids");
+                if (ids.Count is 0 or > 1000) throw new ShellException("Bazalar tanlanmagan.");
+                return new { count = a.ApplyCommonLogin(ids, user, password) };
             }
             case "onec.test":
                 return await a.TestOneCAsync(Base(args, a), ct);
@@ -524,6 +559,48 @@ public static class ShellProtocol
                 return new TelegramTestDto(true, a.ConnectClaudeDesktop());
             case "rates.get":
                 return await a.RatesAsync(ct);
+            case "multiOsv.bases":
+                return a.MultiOsvBases();
+            case "multiOsv.run":
+            {
+                var period = new Period(Date(args, "from"), Date(args, "to"));
+                period.Validate();
+                var kind = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("kind", out var kk) && kk.GetString() is "vedomost" or "material" or "dtkt" ? kk.GetString()! : "osv";
+                var account = kind is "vedomost" or "dtkt" ? "" : Str(args, "account").Trim();
+                if (kind is not ("vedomost" or "dtkt") && !IshonchCore.Reports.AccountOsv.IsValidAccount(account)) throw new ShellException("Hisob kodi noto'g'ri (masalan 2900 yoki 4010).");
+                var ids = Ints(args, "ids");
+                if (ids.Count is 0 or > 500) throw new ShellException("Bazalar tanlanmagan.");
+                return await a.RunMultiOsvAsync(ids, period, account, kind, ct);
+            }
+            case "multiOsv.cancel":
+                a.CancelMultiOsv();
+                return null;
+            case "bankPost.run":
+            {
+                var b = Base(args, a);
+                var period = new Period(Date(args, "from"), Date(args, "to"));
+                period.Validate();
+                return await a.BankPostAsync(b, period, Ids(args), ct);
+            }
+            case "bankPost.rules":
+                a.OpenBankRules();
+                return null;
+            case "purchase.warehouses":
+                return await a.PurchaseWarehousesAsync(Base(args, a), ct);
+            case "purchase.run":
+            {
+                var b = Base(args, a);
+                var period = new Period(Date(args, "from"), Date(args, "to"));
+                period.Validate();
+                var months = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("months", out var mEl) && mEl.ValueKind == JsonValueKind.Number && mEl.TryGetInt32(out var mv) ? mv : 3;
+                var o = new PurchaseOptionsDto(Str(args, "marked").Trim(), Str(args, "unmarked").Trim(), Str(args, "furniture").Trim(),
+                    Str(args, "division").Trim(), Str(args, "words"), months);
+                if (o.Words.Length > 2000) throw new ShellException("Mebel so'zlari juda uzun.");
+                return await a.PurchaseFillAsync(b, period, o, Ids(args), ct);
+            }
+            case "automation.cancel":
+                a.CancelDocJob();
+                return null;
             case "write.set":
                 a.SetAllowWrite(Bool(args, "allow"));
                 return a.GetIntegrations();
@@ -538,6 +615,32 @@ public static class ShellProtocol
             || el.ValueKind != JsonValueKind.Number || !el.TryGetInt32(out var id))
             throw new ShellException("Baza ko'rsatilmagan.");
         return a.FindBase(id) ?? throw new ShellException("Baza topilmadi — ro'yxatni qayta yuklang.");
+    }
+
+    static List<int> Ints(JsonElement args, string name)
+    {
+        var list = new List<int>();
+        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty(name, out var arr) || arr.ValueKind != JsonValueKind.Array) return list;
+        foreach (var el in arr.EnumerateArray())
+        {
+            if (el.ValueKind != JsonValueKind.Number || !el.TryGetInt32(out var n) || n <= 0) throw new ShellException("Ro'yxatda noto'g'ri qiymat.");
+            list.Add(n);
+        }
+        return list;
+    }
+
+    /// <summary>1C hujjat GUID lari (bajarish uchun); «ids» yo'q yoki null — tekshirish (null qaytadi).</summary>
+    static List<string>? Ids(JsonElement args)
+    {
+        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("ids", out var arr) || arr.ValueKind != JsonValueKind.Array) return null;
+        var list = new List<string>();
+        foreach (var el in arr.EnumerateArray())
+        {
+            if (el.ValueKind != JsonValueKind.String || !Guid.TryParse(el.GetString(), out var g)) throw new ShellException("Hujjat ID si noto'g'ri.");
+            list.Add(g.ToString("D"));
+        }
+        if (list.Count > IshonchCore.Automation.DocAutomation.MaxIds) throw new ShellException("Hujjatlar juda ko'p.");
+        return list.Distinct().ToList();
     }
 
     static string Str(JsonElement args, string name) =>

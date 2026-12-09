@@ -1,4 +1,4 @@
-import { BookOpen, CalendarCheck, History, LayoutGrid, Package, Receipt, Scale, Sparkles, Wallet, type LucideIcon } from 'lucide-react';
+import { BookOpen, CalendarCheck, History, LayoutGrid, Package, Receipt, Scale, Sparkles, Wallet, Workflow, type LucideIcon } from 'lucide-react';
 import type { SectionId } from './actions';
 import { findReportKind, type ReportTabId } from './reportKinds';
 
@@ -21,6 +21,8 @@ export const directions: Direction[] = [
       { report: 'compare' },
     ],
   },
+  // BuxgalteriyaOfisi dan olingan vositalar — eski yo'nalishlarga aralashmasin, alohida turadi
+  { id: 'auto', title: '1C avtomatlashtirish', icon: Workflow, items: [{ report: 'bankPost' }, { report: 'purchaseFill' }, { report: 'multiOsv' }] },
 ];
 
 /**

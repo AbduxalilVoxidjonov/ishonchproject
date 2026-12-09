@@ -62,6 +62,8 @@ export type AppTarget =
   | 'crm'
   | 'didox'
   | 'cheklar'
+  | 'soliqCabinet'
+  | 'ijara'
   | 'unmarkedCom'
   | 'markedCom';
 

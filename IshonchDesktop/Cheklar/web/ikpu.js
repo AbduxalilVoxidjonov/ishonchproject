@@ -1,12 +1,17 @@
-// IKPU bo'yicha sotuv: yuklangan cheklardan har bir IKPU qaysi oyda qancha sotilgani; 1C kirim fayli berilsa —
+// IKPU bo'yicha sotuv: yuklangan cheklardan har bir IKPU qaysi oyda qancha sotilgani; Didox kirim reestri berilsa —
 // har oy yonidagi ustunda solishtirish (limit / kirimdan oshib ketgan).
 (() => {
   const $ = (id) => document.getElementById(id);
   const { api, toast, esc } = window.App;
   const I = { ver: -1, res: null, filter: "all", q: "", page: 0, size: [20, 50, 100].includes(+localStorage.getItem("ikSize")) ? +localStorage.getItem("ikSize") : 50,
               fm: "", kind: "all", soldOnly: localStorage.getItem("ikSoldOnly") === "1", busy: false, wasBusy: false,
-              touched: { kirim: false, checks: false }, openYears: new Set() };
+              touched: { kirim: false, checks: false }, openYears: new Set(), sort: loadSort() };
   const KIND = { m: "Markirovkali", u: "Markirovkasiz" };
+  // Saralash: ustun sarlavhasini bosish — ▲ o'sish, ▼ kamayish, uchinchisi — odatiy tartib (IKPU bo'yicha)
+  function loadSort() {
+    try { const v = JSON.parse(localStorage.getItem("ikSort") || "null"); return v && v.key && (v.dir === 1 || v.dir === -1) ? v : { key: "", dir: 1 }; }
+    catch { return { key: "", dir: 1 }; }
+  }
   // Fiskal modul tanlangan bo'lsa — shu FM dagi sotuv; aks holda — hammasi
   const sArr = (r) => I.fm ? ((r.byFm || {})[I.fm] || []) : r.s;
   const nArr = (r) => I.fm ? ((r.byFmN || {})[I.fm] || []) : r.n;
@@ -14,29 +19,45 @@
   const soldIn = (r) => perS(r) !== 0 || nArr(r).some((x) => x > 0);
   const nf = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
   const n = (v) => nf.format(v || 0);
+  const nf1 = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
   const MON = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul", "Avgust", "Sentyabr", "Oktyabr", "Noyabr", "Dekabr"];
   const mTitle = (k) => { const [y, m] = k.split("-"); return `${MON[+m - 1]} ${y}`; };
   const mShort = (k) => { const [y, m] = k.split("-"); return `${MON[+m - 1].slice(0, 3)} ${y.slice(2)}`; };
+  const dTitle = (d) => d && d.length === 10 ? `${d.slice(8)}.${d.slice(5, 7)}.${d.slice(0, 4)}` : (d || "");
+  // Kirim manbai: Didox reestri (kunma-kun, markirovka kodlari bilan); eski saqlangan hisobda boshqa format bo'lishi mumkin
+  const isDidox = () => !!(I.res && I.res.summary.kirimFormat === "Didox reestr");
+  const src = () => "Didox reestrida";
+  // Shu oydagi kirim sanalari (Didox): «04.12.2026 — 5»
+  const daysIn = (r, m) => Object.entries(r.days || {}).filter(([d]) => d.startsWith(m)).map(([d, v]) => `${dTitle(d)} — ${n(v)}`);
 
   // ---------- davr (joriy yil boshidan joriy oygacha)
   const now = new Date(), pad = (x) => String(x).padStart(2, "0");
-  $("ikP1").value = localStorage.getItem("ikP1") || `${now.getFullYear()}-01`;
-  $("ikP2").value = localStorage.getItem("ikP2") || `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
-  ["ikP1", "ikP2"].forEach((id) => $(id).onchange = () => localStorage.setItem(id, $(id).value));
 
   // ---------- fayl / papka
-  $("ikKirim").oninput = () => I.touched.kirim = true;
+  // Kirim — cheklar bilan birga yuklangan Didox reestri (qo'lda tanlanmaydi); hisoblashda avtomatik solishtiriladi
+  const showKirim = (ik) => {
+    const el = $("ikKirimName"), [r1, r2] = (ik.didox || "").split("|");
+    const per = r1 && r2 ? `${dTitle(r1)} — ${dTitle(r2)}` : "";
+    // cheklar reestrdan oldinroq boshlansa — o'sha oylardagi sotuv «kirimsiz» bo'lib oshgan chiqadi
+    const gap = ik.kirim && r1 && ik.checksFrom && ik.checksFrom < r1.slice(0, 7);
+    const t = !ik.kirim ? "Yuklanmagan — «Cheklarni yuklash» da «Didox'dan kirim reestrini ham yuklash» yoqilgan holda yuklang"
+      : gap ? `Reestr ${per} — cheklar esa ${mTitle(ik.checksFrom)} dan. «Cheklarni yuklash» ni qayta bosing: reestr cheklar boshidan olinadi`
+      : `Didox reestr: ${per}` + (ik.excluded ? ` · ${ik.excluded} ta ta'minotchi olinmaydi` : "");
+    el.textContent = t; el.title = ik.kirim ? `${t}
+${ik.kirim}` : t;
+    el.classList.toggle("none", !ik.kirim); el.classList.toggle("warn", !!gap);
+    $("ikSuppliers").disabled = !ik.kirim;
+  };
+  $("ikSuppliers").onclick = () => window.App.openSuppliers(I.firm);
   $("ikChecks").oninput = () => I.touched.checks = true;
-  $("ikPickKirim").onclick = () => api("pickFile", { start: $("ikKirim").value }).then((j) => {
-    if (j.path) { $("ikKirim").value = j.path; I.touched.kirim = true; }
-  }).catch(() => {});
-  $("ikClearKirim").onclick = () => { $("ikKirim").value = ""; I.touched.kirim = true; };
   // Tanlangan papka boshqa firmaniki bo'lsa (yoki ichida bir nechta firma bo'lsa) — darhol xatolik
   $("ikPickChecks").onclick = () => api("pickFolder", { start: $("ikChecks").value }).then(async (j) => {
     if (!j.path) return;
     const c = await window.App.hostRpc({ type: "ikpu.checkDir", checks: j.path });
     if (!c || !c.ok) { const e = (c && c.error) || "Xatolik"; setStatus(e, true); return toast(e, "err"); }
     $("ikChecks").value = j.path; I.touched.checks = true;
+    // papka tanlangach — o'zi hisoblanadi
+    api("ikpu.calc", { checks: j.path }).then(() => { setStatus("Hisoblanmoqda…"); I.busy = true; sync(); }).catch((e) => setStatus(e.message, true));
   }).catch(() => {});
 
   // ---------- firma
@@ -70,23 +91,13 @@
     $("ikWrap").innerHTML = `<div class="empty"><div>${msg}</div></div>`;
     sync();
   }
-  $("ikTemplate").onclick = () => api("ikpu.template").then((j) => toast("Shablon ochildi: " + j.path, "ok")).catch(() => {});
-
-  $("ikCalc").onclick = () => {
-    const p1 = $("ikP1").value, p2 = $("ikP2").value;
-    if (!$("ikFirm").value) return toast("Avval yuqorida firmani tanlang", "err");
-    if (!$("ikChecks").value.trim()) return toast("Cheklar papkasini tanlang", "err");
-    if (p1 && p2 && p1 > p2) return toast("Davr noto'g'ri: boshlanish oyi tugash oyidan katta", "err");
-    api("ikpu.calc", { kirim: $("ikKirim").value, checks: $("ikChecks").value, p1, p2 })
-      .then(() => { setStatus("Hisoblanmoqda…"); I.busy = true; sync(); }).catch((e) => setStatus(e.message, true));
-  };
   $("ikExport").onclick = () => {
     $("ikExport").disabled = true;
     api("ikpu.export").then((j) => toast("Excel saqlandi: " + j.path, "ok")).catch(() => {}).finally(sync);
   };
 
   function setStatus(t, err) { const el = $("ikStatus"); el.textContent = t; el.classList.toggle("err", !!err); el.title = t; }
-  function sync() { $("ikCalc").disabled = I.busy; $("ikExport").disabled = I.busy || !I.res; $("ikFirm").disabled = I.busy; }
+  function sync() { $("ikExport").disabled = I.busy || !I.res; $("ikFirm").disabled = I.busy; }
 
   window.onAppState = (s) => {
     const ik = s.ikpu || {};
@@ -95,11 +106,11 @@
       I.touched = { kirim: false, checks: false };
       if ($("ikFirm").value !== I.firm) { if ([...$("ikFirm").options].some((o) => o.value === I.firm)) $("ikFirm").value = I.firm; else loadFirms(); }
     }
-    if (!I.touched.kirim && document.activeElement !== $("ikKirim")) $("ikKirim").value = ik.kirim || "";
+    showKirim(ik);
     if (!I.touched.checks && document.activeElement !== $("ikChecks")) $("ikChecks").value = ik.checks || "";
     I.busy = !!s.busy;
     const mine = s.busyKind === "ikpu";
-    if (mine) setStatus(s.status + (s.logs.length ? "  · " + s.logs[s.logs.length - 1].m.trim() : ""));
+    if (mine) { I.lastKind = s.busyKind; setStatus(s.status + (s.logs.length ? "  · " + s.logs[s.logs.length - 1].m.trim() : "")); }
     if (I.wasBusy && !mine && s.error) { setStatus("Xatolik: " + s.error, true); toast(s.error, "err"); }
     I.wasBusy = mine;
     sync();
@@ -109,8 +120,8 @@
       else if (!mine) {
         const f = (I.firms || []).find((x) => x.tin === I.firm);
         clearRes(ik.loading ? "Saqlangan hisob o'qilmoqda…"
-          : I.firm ? `«${esc(f ? f.name : I.firm)}» bo'yicha hali hisoblanmagan — «Hisoblash»ni bosing` : "Yuqorida firmani tanlang");
-        if (!ik.loading) setStatus(I.firm ? "Bu firma bo'yicha hali hisob yo'q. Davrni tanlab «Hisoblash»ni bosing." : "Firmani tanlang.");
+          : I.firm ? `«${esc(f ? f.name : I.firm)}» bo'yicha cheklar topilmadi — «Cheklarni yuklash» da yuklang (keyin o'zi hisoblanadi)` : "Yuqorida firmani tanlang");
+        if (!ik.loading) setStatus(I.firm ? "Bu firma bo'yicha hisob yo'q: cheklar yuklangach jadval o'zi hisoblanadi." : "Firmani tanlang.");
       }
     }
   };
@@ -144,7 +155,12 @@
     const at = r.at ? new Date(r.at) : null;
     setStatus((at ? `Hisoblangan: ${at.toLocaleDateString("ru-RU")} ${at.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })} · ` : "")
       + `Davr: ${mTitle(r.p1)} — ${mTitle(r.p2)} · ${sm.files} ta chek fayli`
-      + (k ? ` · 1C: ${sm.kirimFormat} («${sm.kirimSheet}»), qoldiq ${mTitle(r.allFrom)} dan hisoblandi` : " · 1C kirim fayli qo'shilsa — har oy yonida solishtiriladi")
+      + (k ? (isDidox() ? ` · Kirim: Didox reestr (${sm.kirimNote || ""}), qoldiq kirim sanasidan boshlab hisoblandi`
+              + ` · kirim sanasidan oldin sotilgan: ${n(sm.dayOver)} ta IKPU` + (sm.mkOut ? ` · kirimda yo'q markirovka kodi: ${n(sm.mkOut)}` : "")
+            : sm.kirimFormat ? ` · Kirim: ${sm.kirimFormat} («${sm.kirimSheet}»), qoldiq ${mTitle(r.allFrom)} dan hisoblandi`
+            : ` · Didox reestri yo'q — faqat 1C qoldig'i bilan solishtirildi`) : " · Kirim fayli qo'shilsa — har oy yonida solishtiriladi")
+      + (sm.stockSource ? ` · 1C qoldig'i: ${sm.stockSource} — ${sm.stockNote || ""}` : "")
+      + (sm.chiqimNote ? ` · Chiquvchi fakturalar: ${sm.chiqimNote}` : "")
       + (sm.badFiles.length ? ` · o'qilmagan: ${sm.badFiles.length}` : "") + (ign ? ` · hisobga olinmagan turlar — ${ign}` : ""));
     sync();
     render();
@@ -166,6 +182,34 @@
   };
   $("ikSoldOnly").checked = I.soldOnly;
   $("ikSoldOnly").onchange = (e) => { I.soldOnly = e.target.checked; localStorage.setItem("ikSoldOnly", I.soldOnly ? "1" : "0"); I.page = 0; render(); };
+  // Ustun qiymati (null — bo'sh, «—»: har doim oxirida)
+  const coll = new Intl.Collator("ru", { numeric: true, sensitivity: "base" });
+  const SORT = {
+    ikpu: { t: "s", v: (r) => r.ikpu },
+    name: { t: "s", v: (r) => r.name || null },
+    kind: { t: "s", v: (r) => KIND[r.kind || "u"] },
+    fm: { t: "s", v: (r) => (I.fm || r.fms.join(", ")) || null },
+    sold: { t: "n", v: (r) => perS(r) },
+    totK: { t: "n", v: (r) => r.missing ? null : r.totK },
+    last: { t: "n", v: (r) => r.missing ? null : r.last },
+  };
+  function sortRows(rows) {
+    const c = SORT[I.sort.key];
+    if (!c) return rows;
+    const d = I.sort.dir;
+    return rows.map((r) => [r, c.v(r)]).sort(([ra, a], [rb, b]) => {
+      if (a == null || b == null) return a == null && b == null ? 0 : a == null ? 1 : -1;
+      const x = c.t === "n" ? a - b : coll.compare(a, b);
+      return x ? x * d : coll.compare(ra.ikpu, rb.ikpu);
+    }).map(([r]) => r);
+  }
+  function sortTh(key, title, cls, rs) {
+    const on = I.sort.key === key;
+    const tip = on ? (I.sort.dir === 1 ? "Kamayish bo'yicha saralash" : "Saralashni olib tashlash") : "O'sish bo'yicha saralash";
+    return `<th class="${cls} srt ${on ? "on" : ""}" rowspan="${rs}" data-sort="${key}" title="${tip}">`
+      + `${title}<span class="sa">${on ? (I.sort.dir === 1 ? "▲" : "▼") : "↕"}</span></th>`;
+  }
+
   const rowsFiltered = () => I.res.rows.filter((r) =>
     (I.filter === "all" || (I.filter === "over" && r.overMonths.length) || (I.filter === "missing" && r.missing)) &&
     (I.kind === "all" || (r.kind || "u") === I.kind) &&
@@ -203,31 +247,33 @@
   // Sotuv katagi: shu oy (yil) da sotilgan miqdor
   function soldCell(r, c) {
     const ms = I.res.months, v = sumOf(sArr(r), c.idx), cnt = sumOf(nArr(r), c.idx);
-    const bad = c.idx.some((i) => r.overMonths.includes(ms[i]));
+    // qizil: kirimdan oshib sotilgan oy, yoki kirimi umuman yo'q tovar sotilgan (kirimsiz sotuv)
+    const bad = c.idx.some((i) => r.overMonths.includes(ms[i])) || (r.missing && I.res.hasKirim && (v || cnt));
     const lbl = c.year ? `${c.y} yil` : mTitle(ms[c.i]);
     return `<td class="s ${v || cnt ? "" : "dim"} ${bad ? "bad" : ""} ${c.year ? "y" : ""} gap" data-i="${c.i}" title="${esc(`${lbl}: sotilgan ${n(v)} · ${cnt} ta chek qatori`)}">${v || cnt ? n(v) : "·"}</td>`;
   }
 
-  // Solishtirish katagi (1C kirim bilan): limit yoki minus (oshib ketgan)
+  // Solishtirish katagi (Didox kirimi bilan): limit yoki minus (oshib ketgan)
   function cmpCell(r, c) {
     const ms = I.res.months, i = c.i;
     if (r.missing) {
-      const v = sumOf(r.s, c.idx);
-      return v ? `<td class="m miss" title="1C kirim faylida bu IKPU yo'q">yo'q</td>` : `<td class="m dim"></td>`;
+      const v = sumOf(r.s, c.idx) + (r.ch ? sumOf(r.ch, c.idx) : 0);
+      return v ? `<td class="m miss" title="${src()} bu IKPU yo'q — kirim qilinmagan tovar sotilgan (chek yoki fakturada)">yo'q</td>` : `<td class="m dim"></td>`;
     }
-    const q = r.q[i], lim = r.lim[i];
-    if (!c.year) {
-      const tip = `${mTitle(ms[i])}\nKirim (oy): ${n(r.k[i])}\nSotilgan (oy): ${n(r.s[i])}\nJami kirim: ${n(r.ck[i])}\nJami sotilgan: ${n(r.cs[i])}\nQoldiq: ${n(q)}\nLimit (qo'shish mumkin): ${n(Math.max(lim, 0))}`;
-      let cls = "m", v;
-      if (q < 0) { cls += " bad"; v = n(q); } else { v = n(Math.max(lim, 0)); if (lim <= 0) cls += r.ck[i] ? " zero" : " dim"; }
-      return `<td class="${cls}" data-i="${i}" title="${esc(tip)}">${v}</td>`;
-    }
-    const minQ = Math.min(...c.idx.map((k) => r.q[k]));
-    const tip = `${c.y} yil (jami)\nKirim (yil): ${n(sumOf(r.k, c.idx))}\nSotilgan (yil): ${n(sumOf(r.s, c.idx))}\n`
-      + `Yil oxiri qoldiq: ${n(q)}\nYil oxiri limit: ${n(Math.max(lim, 0))}` + (minQ < 0 ? `\nEng ko'p oshgan: ${n(-minQ)}` : "");
-    let cls = "m y", v;
-    if (minQ < 0) { cls += " bad"; v = n(minQ); } else { v = n(Math.max(lim, 0)); if (lim <= 0) cls += r.ck[i] ? " zero" : " dim"; }
-    return `<td class="${cls}" data-i="${i}" title="${esc(tip)}">${v}</td>`;
+    // «Sotsa bo'lardi»: davr boshida bor edi + kirim − fakturada chiqqan (minus oldingi oydan o'tmaydi)
+    const i0 = c.idx[0], start = i0 > 0 ? Math.max(r.q[i0 - 1], 0) : (r.open || 0);
+    const kk = sumOf(r.k, c.idx), cc = r.ch ? sumOf(r.ch, c.idx) : 0, ss = sumOf(r.s, c.idx);
+    const can = Math.max(start + kk - cc, 0);
+    const over = c.idx.some((x) => r.q[x] < -1e-9) || ss > can + 1e-9;
+    const lbl = c.year ? `${c.y} yil` : mTitle(ms[i]);
+    const kd = c.year ? [] : daysIn(r, ms[i]);
+    const P = c.year ? "Yil" : "Oy";
+    const tip = [`${lbl} — qancha sotsa bo'lardi?`, `${P} boshida bor edi: ${n(start)}`, `Kirim: ${n(kk)}`, ...kd.map((x) => "  " + x),
+      ...(r.ch ? [`Fakturada chiqqan: −${n(cc)}`] : []), `= Sotsa bo'lardi: ${n(can)}`, `Sotilgan (chekda): ${n(ss)}`,
+      over ? `Oshib ketgan: ${n(Math.max(ss - can, -Math.min(...c.idx.map((x) => r.q[x]))))}` : `${P} oxirida qolgan: ${n(r.q[c.i])}`].join("\n");
+    let cls = "m" + (c.year ? " y" : "");
+    if (over) cls += " bad"; else if (can <= 0) cls += ss || r.ck[i] ? " zero" : " dim";
+    return `<td class="${cls}" data-i="${i}" title="${esc(tip)}">${n(can)}</td>`;
   }
 
   function kindBadge(r) {
@@ -251,27 +297,27 @@
   function render(top) {
     const wrap = $("ikWrap");
     if (!I.res) return;
-    const rows = rowsFiltered(), ms = I.res.months, k = I.res.hasKirim, per = k ? 2 : 1;
+    const rows = sortRows(rowsFiltered()), ms = I.res.months, k = I.res.hasKirim, per = k ? 2 : 1;
     const [from, to] = pager(rows.length);
     if (!rows.length) {
-      wrap.innerHTML = `<div class="empty">${I.filter === "missing" ? "Barcha IKPU lar 1C da bor ✓" : I.filter === "over" ? "Kirimdan oshib ketgan IKPU yo'q ✓" : "Hech narsa topilmadi"}</div>`;
+      wrap.innerHTML = `<div class="empty">${I.filter === "missing" ? "Barcha IKPU lar kirimda bor ✓" : I.filter === "over" ? "Kirimdan oshib ketgan IKPU yo'q ✓" : "Hech narsa topilmadi"}</div>`;
       return;
     }
     const st = top ? 0 : wrap.scrollTop, sl = wrap.scrollLeft;
     const { cols, byY } = columns(ms);
     const years = Object.keys(byY).sort(), rs = k ? 3 : 2;
-    const fixed = `<th class="c-ikpu" rowspan="${rs}">IKPU</th><th class="c-name" rowspan="${rs}">Tovar nomi</th><th rowspan="${rs}">Turi</th><th rowspan="${rs}">Fiskal modul</th>`
-      + `<th rowspan="${rs}">${I.fm ? "Davrda sotilgan (FM)" : "Davrda sotilgan"}</th>` + (k ? `<th rowspan="${rs}">Jami kirim</th><th rowspan="${rs}">Oxirgi qoldiq</th>` : "");
+    const fixed = sortTh("ikpu", "IKPU", "c-ikpu", rs) + sortTh("name", "Tovar nomi", "c-name", rs) + sortTh("kind", "Turi", "", rs) + sortTh("fm", "Fiskal modul", "", rs)
+      + sortTh("sold", I.fm ? "Davrda sotilgan (FM)" : "Davrda sotilgan", "", rs) + (k ? sortTh("totK", "Jami kirim", "", rs) + sortTh("last", "Oxirgi qoldiq", "", rs) : "");
     const head = `<tr class="r1">${fixed}` + years.map((y) => { const op = I.openYears.has(y);
         return `<th class="yh gap ${op ? "op" : ""}" data-y="${y}" colspan="${(op ? byY[y].length : 1) * per}" title="${op ? "Yig'ish — yil jami" : "Yoyish — oyma-oy"}">${op ? "▾" : "▸"} ${y}</th>`; }).join("")
       + `</tr><tr class="r2">` + cols.map((c) => c.year
         ? `<th class="yj gap" data-y="${c.y}" colspan="${per}" title="${c.y} yil jami — bosing, oyma-oy ochiladi">Jami</th>`
         : `<th class="gap" colspan="${per}" title="${mTitle(ms[c.i])}">${mShort(ms[c.i])}</th>`).join("") + `</tr>`
-      + (k ? `<tr class="r3">` + cols.map(() => `<th class="gap">Sotuv</th><th title="1C kirim bilan solishtirish: yana qo'yish mumkin (limit) yoki minus — oshib ketgan">Limit</th>`).join("") + `</tr>` : "");
+      + (k ? `<tr class="r3">` + cols.map(() => `<th class="gap">Sotuv</th><th title="Shu davrda qancha sotsa bo'lardi: boshida bor edi + kirim − fakturada chiqqan. Qizil — undan ko'p sotilgan">Sotsa bo'lardi</th>`).join("") + `</tr>` : "");
     const body = rows.slice(from, to).map((r) => `
       <tr class="${r.overMonths.length ? "bad" : ""} ${r.missing ? "miss" : ""}" data-ikpu="${r.ikpu}">
         <td class="c-ikpu">${r.ikpu}</td>
-        <td class="c-name" title="${esc(r.name + (r.codes.length ? "\n1C: " + r.codes.join(", ") : ""))}">${esc(r.name || "—")}${r.overMonths.length ? `<span class="tag">+${n(r.over)}</span>` : ""}${r.missing ? `<span class="tag miss">1C da yo'q</span>` : ""}</td>
+        <td class="c-name" title="${esc(r.name + (r.from ? "\nBirinchi kirim: " + dTitle(r.from) : ""))}">${esc(r.name || "—")}${r.overMonths.length ? `<span class="tag">+${n(r.over)}</span>` : ""}${r.dayOver > 0 ? `<span class="tag" title="Kirim sanasidan oldingi cheklarda sotilgan (eng ko'pi ${n(r.dayOver)}) — birinchi kirim ${dTitle(r.from)}">sanadan oldin</span>` : ""}${r.mkOut ? `<span class="tag" title="Cheklardagi ${n(r.mkOut)} ta markirovka kodi Didox reestrida yo'q">kod: ${n(r.mkOut)}</span>` : ""}${r.missing ? `<span class="tag miss">kirimda yo'q</span>` : ""}</td>
         <td class="kd">${kindBadge(r)}</td>
         <td class="fms" title="${esc(r.fms.join(", "))}">${esc(I.fm || r.fms.join(", ") || "—")}</td>
         <td class="n"><b>${n(perS(r))}</b></td>
@@ -282,10 +328,26 @@
     wrap.scrollTop = st; wrap.scrollLeft = sl;
   }
 
-  $("ikYearsOpen").onclick = () => { if (I.res) I.res.months.forEach((m) => I.openYears.add(m.slice(0, 4))); render(); };
-  $("ikYearsClose").onclick = () => { I.openYears.clear(); render(); };
+  // To'liq ekran: jadval kartasi butun oynani egallaydi (Esc yoki tugma — qaytish)
+  const card = document.querySelector(".ik-table-card");
+  function setFull(on) {
+    card.classList.toggle("full", on);
+    document.body.classList.toggle("ik-full", on);
+    $("ikFull").textContent = on ? "✕ Kichraytirish" : "⛶ To'liq ekran";
+    $("ikFull").title = on ? "Oddiy ko'rinishga qaytish (Esc)" : "Jadvalni butun oynaga kattalashtirish (Esc — qaytish)";
+  }
+  $("ikFull").onclick = () => setFull(!card.classList.contains("full"));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && card.classList.contains("full") && $("ikModal").hidden) setFull(false); }, true);   // ushlash bosqichida: avval IKPU oynasi ochiq-yo'qligi tekshiriladi
 
   $("ikWrap").onclick = (e) => {
+    const sh = e.target.closest("th[data-sort]");
+    if (sh) {
+      const key = sh.dataset.sort, s = I.sort;
+      I.sort = s.key !== key ? { key, dir: 1 } : s.dir === 1 ? { key, dir: -1 } : { key: "", dir: 1 };
+      localStorage.setItem("ikSort", JSON.stringify(I.sort));
+      I.page = 0;
+      return render(true);
+    }
     const th = e.target.closest("th[data-y]");
     if (th) { const y = th.dataset.y; I.openYears.has(y) ? I.openYears.delete(y) : I.openYears.add(y); return render(); }
     const tr = e.target.closest("tbody tr[data-ikpu]"); if (!tr) return;
@@ -306,12 +368,17 @@
   function linesTable(lines, total) {
     if (!lines.length) return `<div class="muted">Bu davrda chek yo'q</div>`;
     const mk = lines.some((l) => l.mc);   // markirovka kodi bor qatorlar bo'lsa — ustun chiqadi
+    const dk = isDidox();                 // Didox reestri: kirim sanasidan oldingi chek va kod kirimda bor-yo'qligi
     return (total > lines.length ? `<div class="muted">Birinchi ${n(lines.length)} ta qator ko'rsatildi (jami ${n(total)}). To'liq ro'yxat — «Excel».</div>` : "")
       + `<table class="ik-t lines"><thead><tr><th>Oy</th><th>FM</th><th>Chek sanasi</th><th>Chek №</th><th>Mahsulot nomi (chekda)</th><th>Miqdor</th><th>Narx</th><th>Chek turi</th>`
-      + (mk ? `<th>Markirovka kodi</th>` : "") + `</tr></thead><tbody>`
-      + lines.map((l) => `<tr><td>${mTitle(l.m)}</td><td>${esc(l.fm)}</td><td>${esc(l.d)}</td><td class="n">${esc(l.no)}</td>
+      + (mk ? `<th>Markirovka kodi</th>` : "") + (dk ? `<th title="Didox reestri bo'yicha: chek kirim sanasidan keyinmi, markirovka kodi kirimda bormi">Kirim</th>` : "") + `<th></th></tr></thead><tbody>`
+      + lines.map((l) => `<tr class="${l.pre || l.kin === false ? "bad" : ""}"><td>${mTitle(l.m)}</td><td>${esc(l.fm)}</td><td>${esc(l.d)}</td><td class="n">${esc(l.no)}</td>
           <td>${esc(l.name)}</td><td class="n">${n(l.q)}</td><td class="n">${n(l.price)}</td><td>${esc(l.t)}</td>`
-        + (mk ? `<td class="mc" title="${esc(l.mc || "")}">${l.mc ? esc(l.mc) : `<span class="muted">—</span>`}</td>` : "") + `</tr>`).join("")
+        + (mk ? `<td class="mc" title="${esc(l.mc || "")}">${l.mc ? esc(l.mc) : `<span class="muted">—</span>`}</td>` : "")
+        + (dk ? `<td>${[l.pre ? `<span class="tag" title="Chek shu IKPU ning birinchi kirim sanasidan oldin — bu chekka tovar qo'yib bo'lmaydi">kirimdan oldin</span>` : "",
+            l.kin === false ? `<span class="tag" title="Bu markirovka kodi Didox reestrida (kiruvchi fakturalarda) yo'q">kod kirimda yo'q</span>` : l.kin === true ? `<span class="muted" title="Kod kirimda bor">kod ✓</span>` : ""].join(" ")}</td>` : "")
+        + `<td class="c-ed">${l.fm && l.no ? `<button class="ghost sm ed-open" title="my.soliq.uz da shu chekni tahrirlash: miqdor, summa yoki MXIK" data-line="${esc(JSON.stringify({ fm: l.fm, no: l.no, d: l.d, name: l.name, q: l.q, ikpu: l.ikpu }))}">Tahrirlash</button>` : ""}</td>`
+        + `</tr>`).join("")
       + `</tbody></table>`;
   }
 
@@ -319,47 +386,144 @@
   function openIkpu(r, i) {
     const k = I.res.hasKirim && !r.missing;
     $("ikMTitle").textContent = `${r.ikpu} — ${r.name || ""}`;
-    $("ikMSub").textContent = (r.codes.length ? "1C kodlari: " + r.codes.join(", ") + " · " : "")
-      + `${KIND[r.kind || "u"]} · ` + (I.fm ? `FM ${I.fm} · ` : "")
-      + (r.missing ? "1C kirim faylida yo'q · " : "") + `davrda sotilgan ${n(perS(r))}`
-      + (k ? ` · jami kirim ${n(r.totK)}, jami sotilgan ${n(r.totS)}, oxirgi qoldiq ${n(r.last)}` : "");
+    $("ikMSub").textContent = `${KIND[r.kind || "u"]} · ` + (I.fm ? `FM ${I.fm} · ` : "")
+      + (r.missing ? `${src()} yo'q · ` : "") + `davrda sotilgan ${n(perS(r))}`
+      + (r.open ? ` · ${mTitle(I.res.months[0])} boshida 1C qoldig'i ${n(r.open)}` : "")
+      + (k ? ` · oxirida qolgan ${n(r.last)}` : "")
+      + (r.from ? ` · birinchi kirim ${dTitle(r.from)} (undan oldingi cheklarga qo'yib bo'lmaydi)` : "")
+      + (r.dayOver > 0 ? ` · kirim sanasidan oldin oshgan ${n(r.dayOver)}` : "")
+      + (r.mkKirim || r.mkIn || r.mkOut ? ` · markirovka kodlari: kirimda ${n(r.mkKirim)}, sotilgani kirimda bor ${n(r.mkIn)}, yo'q ${n(r.mkOut)}` : "");
     modal.hidden = false;
+    modal.classList.add("wide");
     // Doim avval oylar; jadvaldagi oy katagi bosilgan bo'lsa — o'sha oy belgilanib turadi
     showMonths(r, i);
   }
 
   function showMonths(r, cur) {
-    const ms = I.res.months, k = I.res.hasKirim && !r.missing, S = sArr(r), N = nArr(r);
-    const rows = ms.map((mm, x) => `<tr class="mrow ${k && r.q[x] < 0 ? "bad" : ""} ${x === cur ? "cur" : ""} ${N[x] ? "" : "none"}" data-x="${x}"
-        title="${N[x] ? "Bosing — shu oydagi cheklar" : "Bu oyda chek yo'q"}">
-        <td>${mTitle(mm)}${N[x] ? ` <span class="go-m">›</span>` : ""}</td><td class="n"><b>${n(S[x])}</b></td><td class="n">${n(N[x])}</td>`
-      + (k ? `<td class="n">${n(r.k[x])}</td><td class="n">${n(r.ck[x])}</td><td class="n">${n(r.cs[x])}</td><td class="n">${n(r.q[x])}</td>
-        <td class="n"><b>${n(Math.max(r.lim[x], 0))}</b></td><td class="n">${r.q[x] < 0 ? n(-r.q[x]) : ""}</td>` : "") + `</tr>`).join("");
-    $("ikMBody").innerHTML = `<h3>Oylar — oyni bosing, shu oydagi cheklar chiqadi${I.fm ? ` (faqat FM ${esc(I.fm)})` : ""}</h3>
-      <table class="ik-t months"><thead><tr><th>Oy</th><th>Sotilgan (oy${I.fm ? ", FM" : ""})</th><th>Chek qatorlari</th>`
-      + (k ? `<th>Kirim (oy)</th><th>Jami kirim</th><th>Jami sotilgan</th><th>Qoldiq</th><th>Limit (yana qo'yish mumkin)</th><th>Oshgan</th>` : "")
-      + `</tr></thead><tbody>${rows}</tbody></table>`;
-    $("ikMBody").querySelectorAll("tr.mrow").forEach((tr) => tr.onclick = () => {
-      const x = +tr.dataset.x;
-      if (N[x]) showMonth(r, x);
-    });
-    if (cur != null) $("ikMBody").querySelector(`tr[data-x="${cur}"]`)?.scrollIntoView({ block: "nearest" });
+    // Yillar pastga (qatorlar), oylar tepada (ustunlar); har yil ichida ko'rsatkichlar qatorma-qator
+    const ms = I.res.months, S = sArr(r), N = nArr(r);
+    const idx = {}; ms.forEach((mm, x) => idx[mm] = x);
+    const years = [...new Set(ms.map((mm) => mm.slice(0, 4)))];
+    // Har bir tovarda bir xil 4 qator: oy boshida bor edi + kirim − sotilgan = qolgan.
+    // Kirimda yo'q tovar: kirim 0, qolgan — sotilganicha minus (kirimsiz sotilgan). Reestr umuman yo'q bo'lsa — 0.
+    const has = I.res.hasKirim, K = has && !r.missing ? r.k : ms.map(() => 0);
+    let Q = has && !r.missing ? r.q : null;
+    const CH = r.ch || null;   // Didox chiquvchi fakturalarda chiqqan (biz fakturada sotgan)
+    if (!Q) Q = ms.map((_, x) => has ? -((r.s[x] || 0) + (CH ? CH[x] || 0 : 0)) : 0);   // kirimsiz: har oy faqat o'z sotuvicha minus
+    const k = has;   // qizil belgilash faqat kirim bilan solishtirilganda
+    const metrics = [
+      { t: "Bor edi (oy boshida)", v: (x) => n(x > 0 ? Math.max(Q[x - 1], 0) : (r.open || 0)),
+        tip: (x) => x === 0 && r.open ? "Birinchi oy boshidagi qoldiq — 1C dan (reestrdan oldin kirgan tovar)" : "" },
+      { t: "Kirim", v: (x) => n(K[x]), tip: (x) => r.missing ? "" : daysIn(r, ms[x]).join("\n") },
+      { t: `Sotilgan${CH ? " (chekda)" : ""}${I.fm ? " (FM)" : ""}`, b: true, v: (x) => n(S[x]) },
+    ].concat(CH ? [{ t: "Fakturada chiqqan", b: true, v: (x) => n(CH[x]), tip: () => "Didox chiquvchi fakturalar (shu IKPU bilan sotilgan)" }] : [], [
+      { t: "Qolgan (oy oxirida)", b: true, v: (x) => n(Q[x]) },
+    ]).concat(r.ost ? [{ t: "1C qoldig'i (oy oxirida)", c: "c1", v: (x) => n(r.ost[x]), tip: () => "1C dagi qoldiq (28/29 hisoblar, shu IKPU li nomenklatura)" }] : []);
+    const body = years.map((y) => metrics.map((mt, j) => `<tr class="${j === 0 ? "ystart" : ""}">`
+      + (j === 0 ? `<th class="yr" rowspan="${metrics.length}">${y}</th>` : "")
+      + `<td class="mt ${mt.c || ""}">${mt.t}</td>`
+      + MON.map((_, mi) => {
+          const x = idx[`${y}-${String(mi + 1).padStart(2, "0")}`];
+          if (x == null) return `<td class="n out"></td>`;
+          const go = N[x] || has;   // kirim bilan solishtirilganda har oy ochiladi (kunma-kun)
+          const cls = ["n", "mcl", mt.c || "", k && Q[x] < 0 ? "bad" : "", x === cur ? "cur" : "", go ? "has" : "none"].join(" ");
+          const tip = mt.tip ? mt.tip(x) : "";
+          return `<td class="${cls}" data-x="${x}" title="${esc(mTitle(ms[x]) + (go ? " — bosing: kunma-kun va cheklar" : " — chek yo'q") + (tip ? "\n" + tip : ""))}">${mt.b ? `<b>${mt.v(x)}</b>` : mt.v(x)}</td>`;
+        }).join("") + `</tr>`).join("")).join("");
+    $("ikMBody").innerHTML = `<h3>Har oy: oy boshida bor edi + kirim − sotilgan${r.ch ? " (chekda va fakturada)" : ""} = qolgan. Qizil — shu oyda kirimsiz sotilgan (minus keyingi oyga o'tmaydi). Oy ustunini bosing — shu oy kunma-kun (qaysi kuni sotsa bo'ladi) va cheklari chiqadi${I.fm ? ` (faqat FM ${esc(I.fm)})` : ""}</h3>
+      <table class="ik-t months grid"><thead><tr><th>Yil</th><th>Ko'rsatkich</th>${MON.map((m) => `<th>${m}</th>`).join("")}</tr></thead>
+      <tbody>${body}</tbody></table>`;
+    const tb = $("ikMBody").querySelector("tbody");
+    tb.onclick = (e) => {
+      const td = e.target.closest("td[data-x]"); if (!td) return;
+      const x = +td.dataset.x;
+      if (N[x] || has) showMonth(r, x);
+    };
+    // ustun bo'ylab yoritish
+    tb.onmouseover = (e) => {
+      const td = e.target.closest("td[data-x]");
+      tb.querySelectorAll("td.hov").forEach((c) => c.classList.remove("hov"));
+      if (td && td.classList.contains("has")) tb.querySelectorAll(`td[data-x="${td.dataset.x}"]`).forEach((c) => c.classList.add("hov"));
+    };
+    tb.onmouseleave = () => tb.querySelectorAll("td.hov").forEach((c) => c.classList.remove("hov"));
+    if (cur != null) tb.querySelector(`td[data-x="${cur}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  // Oy ichida kunma-kun: kun boshida bor edi + kirim − fakturada chiqqan = sotsa bo'lardi; − sotilgan = qolgan.
+  // Minus keyingi kunga o'tmaydi (kirimsiz sotilgani shu kunning o'zida qizil).
+  function daysTable(r, x, sold) {
+    const m = I.res.months[x], [y, mo] = m.split("-").map(Number), dn = new Date(y, mo, 0).getDate();
+    const has = !r.missing;
+    let bal = has ? (x > 0 ? Math.max(r.q[x - 1], 0) : (r.open || 0)) : 0;
+    const WD = ["Ya", "Du", "Se", "Ch", "Pa", "Ju", "Sh"];
+    const D = [];
+    for (let d = 1; d <= dn; d++) {
+      const key = `${m}-${pad(d)}`;
+      const bor = Math.max(bal, 0);
+      const k = has ? ((r.days || {})[key] || 0) : 0, ch = (r.chDays || {})[key] || 0, sv = sold[key] || 0;
+      const can = Math.max(bor + k - ch, 0), end = bor + k - ch - sv;
+      D.push({ d, key, wd: WD[new Date(y, mo - 1, d).getDay()], bor, k, ch, sv, can, end, over: sv > can + 1e-9 });
+      bal = end;
+    }
+    const all = D.length;
+    const okN = D.filter((o) => o.sv && !o.over).length, badN = D.filter((o) => o.over).length;
+    const shown = D.filter((o) => o.sv || o.k || o.ch);
+    D.length = 0; D.push(...(shown.length ? shown : []));
+    const chRow = r.chDays && D.some((o) => o.ch);
+    const full = D.length <= 14;   // ustunlar kam bo'lsa — sonlar to'liq
+    const c = (v) => { if (full) return n(v); const a = Math.abs(v || 0), sg = v < 0 ? "−" : "";
+      return a >= 1e9 ? sg + nf1.format(a / 1e9) + " mlrd" : a >= 1e6 ? sg + nf1.format(a / 1e6) + " mln" : a >= 1e4 ? sg + nf1.format(a / 1e3) + " ming" : n(v); };
+    const rows = [
+      ["Bor edi (kun boshida)", (o) => c(o.bor)],
+      ["Kirim", (o) => o.k ? `<b>${c(o.k)}</b>` : "·"],
+    ].concat(chRow ? [["Fakturada chiqqan", (o) => o.ch ? c(o.ch) : "·"]] : [], [
+      ["Sotsa bo'lardi", (o) => `<b>${c(o.can)}</b>`, "can"],
+      ["Sotilgan (chekda)", (o) => o.sv ? `<b>${c(o.sv)}</b>` : "·"],
+      ["Qolgan (kun oxirida)", (o) => c(o.end)],
+      ["Sotish mumkinmi?", (o) => o.over ? "✗<br>oshgan" : o.can > 1e-9 ? "✓<br>ha" : "✗<br>yo'q", "st"],
+    ]);
+    const cls = (o) => o.over ? "bad" : o.can > 1e-9 ? "okd" : "nod";
+    const tip = (o) => esc(`${dTitle(o.key)}\nKun boshida bor edi: ${n(o.bor)}\nKirim: ${n(o.k)}` + (o.ch ? `\nFakturada chiqqan: −${n(o.ch)}` : "")
+      + `\n= Sotsa bo'lardi: ${n(o.can)}\nSotilgan: ${n(o.sv)}` + (o.over ? `\nOshib ketgan: ${n(o.sv - o.can)} (kirimsiz sotilgan)` : `\nQolgan: ${n(o.end)}`));
+    if (!D.length) return `<h3 class="days-h">Bu oyda chek, kirim va faktura yo'q.</h3>`;
+    return `<h3 class="days-h">Kunma-kun: yashil — shu kuni sotsa bo'ladi, kulrang — tovar yo'q (sotib bo'lmaydi), qizil — bor tovardan ko'p sotilgan. Kunni bosing — pastda shu kunning cheklari chiqadi.
+        <span class="muted">Faqat chek, kirim yoki faktura bo'lgan kunlar: ${D.length} / ${all} · to'g'ri sotilgan kunlar: ${okN} · oshib ketgan kunlar: ${badN}${r.missing ? " · bu IKPU kirimda yo'q" : ""}</span></h3>
+      <div class="days-wrap"><table class="ik-t days grid ${full ? "few" : ""}"><thead><tr><th class="mt">Kun</th>${D.map((o) => `<th class="dc ${o.wd === "Ya" ? "sun" : ""}" data-day="${o.key}" title="Bosing — ${dTitle(o.key)} kungi cheklar">${o.d}<small>${o.wd}</small></th>`).join("")}</tr></thead>
+      <tbody>${rows.map(([t, f, c]) => `<tr class="${c || ""}"><td class="mt">${t}</td>${D.map((o) => `<td class="n dc ${c ? cls(o) : ""}" data-day="${o.key}" title="${tip(o)}\n— bosing, shu kungi cheklar">${f(o)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
   }
 
   async function showMonth(r, x) {
     const m = I.res.months[x], k = I.res.hasKirim && !r.missing;
     $("ikMBody").innerHTML = `<div class="m-head">
         <button class="ghost sm" id="ikMBack">← Oylar</button>
-        <h3>${mTitle(m)} — cheklar</h3>
-        <span class="muted">${I.fm ? `FM ${esc(I.fm)} · ` : ""}sotilgan ${n(sArr(r)[x])} · ${n(nArr(r)[x])} ta qator${k ? ` · qoldiq ${n(r.q[x])} · limit ${n(Math.max(r.lim[x], 0))}` : ""}</span>
+        <h3>${mTitle(m)} — kunma-kun va cheklar</h3>
+        <span class="muted">${I.fm ? `FM ${esc(I.fm)} · ` : ""}sotilgan ${n(sArr(r)[x])} · ${n(nArr(r)[x])} ta qator${k ? ` · qolgan ${n(r.q[x])}` : ""}</span>
       </div><div id="ikMLines" class="muted">Yuklanmoqda…</div>`;
     $("ikMBack").onclick = () => showMonths(r, x);
     const j = await window.App.hostRpc({ type: "ikpu.lines", ikpu: r.ikpu, m, fm: I.fm });
     const el = $("ikMLines");
+    if (!el) return;
     const ls = j && j.ok ? j.lines : [];
     // eski (kodlarsiz saqlangan) hisob: markirovkali, lekin kodlar yo'q
     const old = r.kind === "m" && ls.length && !ls.some((l) => l.mc)
-      ? `<div class="muted">Markirovka kodlarini ko'rish uchun «Hisoblash»ni bir marta qayta bosing.</div>` : "";
-    if (el) el.outerHTML = old + linesTable(ls, j && j.ok ? j.total : 0);
+      ? `<div class="muted">Markirovka kodlari eski hisobda yo'q — jadval qayta hisoblangach ko'rinadi.</div>` : "";
+    if (!(I.res.hasKirim && j && j.ok)) { el.outerHTML = old + linesTable(ls, j && j.ok ? j.total : 0); return; }
+    // Kunma-kun jadvali; pastda — faqat bosilgan kunning cheklari (noto'g'ri chekni topish uchun)
+    el.insertAdjacentHTML("beforebegin", daysTable(r, x, j.days || {}));
+    el.classList.remove("muted");
+    el.innerHTML = `<div class="muted">Yuqorida kunni bosing — shu kunning cheklari shu yerda chiqadi.</div>`;
+    const dt = $("ikMBody").querySelector("table.days");
+    const showDay = (day) => {
+      dt.querySelectorAll(".dc.sel").forEach((c) => c.classList.remove("sel"));
+      dt.querySelectorAll(`[data-day="${day}"]`).forEach((c) => c.classList.add("sel"));
+      const dl = ls.filter((l) => IkDay(l.d) === day);
+      const fq = (r.chDays || {})[day] || 0;   // shu kuni Didox chiquvchi fakturada chiqqan
+      el.innerHTML = `<h3 class="days-h">${dTitle(day)} — cheklar (${dl.length} ta qator${dl.length ? `, sotilgan ${n(dl.reduce((a, l) => a + (l.q || 0), 0))}` : ""})${I.fm ? ` · faqat FM ${esc(I.fm)}` : ""}</h3>`
+        + (fq ? `<div class="muted">Shu kuni fakturada chiqqan (Didox chiquvchi reestr): <b>${n(fq)}</b> — sotilganga emas, qoldiqdan ayirilgan</div>` : "")
+        + old + (dl.length ? linesTable(dl, dl.length) : `<div class="muted">Bu kuni chek yo'q</div>`);
+    };
+    dt.onclick = (e) => { const c = e.target.closest("[data-day]"); if (c) showDay(c.dataset.day); };
   }
+  // «07.09.2023 19:06:16» → «2023-09-07»
+  const IkDay = (d) => { const mm = /^(\d{2})\.(\d{2})\.(\d{4})/.exec(d || ""); return mm ? `${mm[3]}-${mm[2]}-${mm[1]}` : ""; };
 })();

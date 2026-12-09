@@ -25,6 +25,7 @@
   <ItemGroup>
     <Compile Include="..\IshonchDesktop\Shell\ShellProtocol.cs" Link="Shared\ShellProtocol.cs" />
     <Compile Include="..\IshonchDesktop\Shell\ShellService.cs" Link="Shared\ShellService.cs" />
+    <Compile Include="..\IshonchDesktop\Shell\ShellService.Automation.cs" Link="Shared\ShellService.Automation.cs" />
     <Compile Include="..\IshonchDesktop\Shell\McpPipe.cs" Link="Shared\McpPipe.cs" />
     <Compile Include="..\IshonchDesktop\Models\AppInfo.cs" Link="Shared\AppInfo.cs" />
     <Compile Include="..\IshonchDesktop\Models\BaseEntry.cs" Link="Shared\BaseEntry.cs" />

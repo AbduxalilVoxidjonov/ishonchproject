@@ -1,8 +1,6 @@
 import { useState } from 'react';
-import { ArrowLeftRight, Ban, ChevronDown, LayoutGrid, Receipt, Moon, RefreshCw, Settings, Sun, Users, type LucideIcon } from 'lucide-react';
-import type { BaseInfo } from '../lib/types';
+import { ArrowLeftRight, Ban, Boxes, ClipboardList, ChevronDown, LayoutGrid, Receipt, Moon, RefreshCw, Settings, Sun, Users, type LucideIcon } from 'lucide-react';
 import { actions, type ActionDef, type SectionId } from '../lib/actions';
-import { directions, general, type Direction } from '../lib/directions';
 import { cx } from './ui';
 
 /**
@@ -16,16 +14,10 @@ const NAV_OPEN_KEY = 'ishonch.navOpen';
 const NAV_CLOSED_KEY = 'ishonch.navClosed';
 
 export function Sidebar({
-  section, onSection, activeDirection, onDirection, dirBase = null, onPickDirBase, onTool, version, dark, onToggleTheme, updateAvailable, full = true,
+  section, report, onSection, onReport, onTool, version, dark, onToggleTheme, updateAvailable, full = true,
 }: {
   section: SectionId;
   onSection: (s: SectionId) => void;
-  /** Hozir ochiq sahifa tegishli yo'nalish (to'liq nusxa); bosilsa — yo'nalish ichidagi oxirgi ochilgan tab ochiladi. */
-  activeDirection: string | null;
-  onDirection: (d: Direction) => void;
-  /** Yo'nalishlarning 1C bazasi (hammasi uchun bitta) va uni almashtirish — «Yo'nalishlar» ostida, birinchi band. */
-  dirBase?: BaseInfo | null;
-  onPickDirBase?: () => void;
   /** «Asosiy» dagi tezkor amallar (Main Ishonch, my.soliq.uz): bosilsa o'z tabi ochiladi. */
   onTool: (a: ActionDef) => void;
   version: string;
@@ -34,6 +26,8 @@ export function Sidebar({
   updateAvailable: boolean;
   /** false — reliz ko'rinishi: faqat bazalar, E-POS cheklari va sotilmaydigan kodlar. */
   full?: boolean;
+  report?: string;
+  onReport?: (id: 'vedomost' | 'materialCom' | 'dtkt') => void;
 }) {
   const [open, setOpen] = useState(() => {
     try { return localStorage.getItem(NAV_OPEN_KEY) === '1'; } catch { return false; }
@@ -89,11 +83,7 @@ export function Sidebar({
     </button>
   );
 
-  // To'liq nusxa: har yo'nalish — bitta band; ichidagi hisobot va vositalar sahifa tepasida tab bo'lib turadi
-  const direction = (d: Direction) =>
-    navButton(`d:${d.id}`, d.title, d.icon, activeDirection === d.id, () => onDirection(d), `${d.title} — ${d.items.length} ta bo'lim`);
   const mainOpen = !closed.includes('main');
-  const dirsOpen = !closed.includes('dirs');
 
   // Tez-tez kerak bo'ladigan ikki amal bazalar ostida turadi: Main Ishonch (CRM) va my.soliq.uz (tanlangan baza firmasi uchun)
   const tool = (key: string, title: string) => {
@@ -126,37 +116,26 @@ export function Sidebar({
             {tool('didox', 'Didox')}
             {tool('soliq', 'my.soliq.uz')}
             {tool('cheklar', 'Soliqdan cheklarni yuklash')}
+            {tool('soliqCabinet', 'Soliq kabineti')}
+            {tool('ijara', 'Ijara')}
             {tool('crm', 'Main Ishonch')}
             {/* To'liq nusxada E-POS va sotilmaydigan kodlar «Asosiy» da (relizda — o'z guruhida, pastda) */}
             {full && page('epos', 'E-POS cheklari', Receipt)}
             {full && page('unsellable', 'Sotilmaydigan kodlar', Ban)}
             {tool('unmarkedCom', 'COM orqali markirovkasiz')}
             {tool('markedCom', 'COM orqali markirovkali')}
+            {full && onReport && navButton('vedomost', 'Vedomost', ClipboardList, section === 'reports' && report === 'vedomost', () => onReport('vedomost'),
+              'Оборотно-сальдовая ведомость — barcha bazalardan COM orqali')}
+            {full && onReport && navButton('materialCom', 'Tovar astatka', Boxes, section === 'reports' && report === 'materialCom', () => onReport('materialCom'),
+              'Tovarlar IKPU bilan oyma-oy — barcha bazalardan COM orqali')}
+            {full && onReport && navButton('dtkt', 'Dt--Kt', ArrowLeftRight, section === 'reports' && report === 'dtkt', () => onReport('dtkt'), 'Dt–Kt')}
             {tool('elektr', 'Elektr (HET)')}
           </>
         )}
         {/* Relizda «Yangilanish» shu yerda; to'liq nusxada «Sozlamalar» menyuning eng pastida (versiya ustida) */}
         {!full && page('help', 'Yangilanish', RefreshCw, updateAvailable)}
 
-        {full ? (
-          <>
-            {groupHeader('dirs', "Yo'nalishlar", dirsOpen, activeDirection !== null && activeDirection !== general.id)}
-            {dirsOpen && onPickDirBase && (
-              <button onClick={onPickDirBase} title={dirBase ? `Yo'nalishlar bazasi: ${dirBase.firm} · ${dirBase.db} — almashtirish` : "Yo'nalishlar uchun bazani tanlash"}
-                className="group mb-1 flex w-full items-center gap-2.5 rounded-lg border border-side-border bg-white/[0.04] px-3 py-2 text-left transition-colors hover:border-brand-400/60 hover:bg-side-hover max-lg:justify-center max-lg:px-0">
-                <ArrowLeftRight className="h-[17px] w-[17px] shrink-0 text-brand-300" aria-hidden />
-                <span className="min-w-0 flex-1 max-lg:hidden">
-                  <span className="block text-[10.5px] font-medium uppercase tracking-wider text-side-muted">Bazani almashtirish</span>
-                  <span className="block truncate text-[13px] font-semibold text-white">{dirBase ? dirBase.firm : 'Baza tanlanmagan'}</span>
-                </span>
-              </button>
-            )}
-            {dirsOpen && directions.map(direction)}
-            {/* Umumiy sahifalar — yo'nalishlardan tashqarida */}
-            <div className="my-2 border-t border-side-border" />
-            {direction(general)}
-          </>
-        ) : (
+        {!full ? (
           <>
             <div className="my-2 border-t border-side-border lg:hidden" />
             <button
@@ -180,7 +159,7 @@ export function Sidebar({
               </>
             )}
           </>
-        )}
+        ) : null}
       </nav>
 
       <div className="flex flex-col gap-1 border-t border-side-border pt-3">

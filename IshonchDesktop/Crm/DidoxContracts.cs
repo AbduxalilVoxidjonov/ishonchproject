@@ -255,10 +255,65 @@ public sealed class DidoxContracts
     {
         Session.Clear();
         try { File.Delete(TokensFile); } catch { /* fayl yo'q */ }
+        try { File.Delete(FirmKeysFile); } catch { /* fayl yo'q */ }
+    }
+
+    // ---- CRM firma nomi → STIR (kalit tanlanganda eslab qolinadi) ----------------------------------------
+    // CRM'dagi firma nomi 1C bazalari ro'yxatida bo'lmasligi yoki boshqacha yozilgan bo'lishi mumkin: birinchi marta
+    // E-IMZO kalitlari ro'yxatidan tanlanadi, STIR kalitdan olinadi va shu nom uchun eslab qolinadi.
+
+    public static string FirmKeysFile { get; set; } = Path.Combine(Paths.AppData, "crm-firma-stir.json");
+
+    static Dictionary<string, string> ReadFirmKeys()
+    {
+        try
+        {
+            return File.Exists(FirmKeysFile)
+                ? JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(FirmKeysFile)) ?? new()
+                : new();
+        }
+        catch { return new(); }
+    }
+
+    /// <summary>Shu CRM nomi uchun oldin kalitdan tanlangan STIR (yo'q bo'lsa null).</summary>
+    public static string? RememberedTin(string crmName) => ReadFirmKeys().TryGetValue(NormName(crmName, true), out var t) && t.Length > 0 ? t : null;
+
+    public static void RememberTin(string crmName, string? tin)
+    {
+        try
+        {
+            var all = ReadFirmKeys();
+            var key = NormName(crmName, true);
+            if (tin is { Length: > 0 }) all[key] = tin; else if (!all.Remove(key)) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(FirmKeysFile)!);
+            File.WriteAllText(FirmKeysFile, JsonSerializer.Serialize(all));
+        }
+        catch (Exception e) { Log.Error("CRM firma STIRini eslab qolish", e); }
+    }
+
+    /// <summary>
+    /// Tanlash oynasida oldindan belgilanadigan STIR: 1C bazalaridan bitta firma topilgan bo'lsa — uniki, aks holda
+    /// kalitdagi tashkilot nomi CRM nomiga mos kelgan yagona STIR.
+    /// </summary>
+    public static string GuessTin(string crmName, IEnumerable<EImzoCert> certs, IReadOnlyList<Firm> found, DateTime now)
+    {
+        var live = certs.Where(c => !c.IsExpired(now) && c.OrgTin.Length > 0).ToList();
+        var byBase = found.Select(f => f.Tin).Where(t => live.Any(c => c.OrgTin == t)).Distinct().ToList();
+        if (byBase.Count == 1) return byBase[0];
+        var strict = NormName(crmName, true);
+        var tins = live.Where(c => NormName(c.Org, true) == strict).Select(c => c.OrgTin).Distinct().ToList();
+        if (tins.Count == 0)
+        {
+            var key = NormName(crmName);
+            tins = live.Where(c => NormName(c.Org) == key).Select(c => c.OrgTin).Distinct().ToList();
+        }
+        if (tins.Count == 0)
+            tins = FuzzyFirms(NormName(crmName), live.Select(c => new Firm(c.OrgTin, c.Org)).ToList()).Select(f => f.Tin).Distinct().ToList();
+        return tins.Count == 1 ? tins[0] : found.Count == 1 ? found[0].Tin : "";
     }
 
     /// <summary>Token ishlamay qolganda (401): xotiradan olib tashlanadi — keyingi so'rovda qayta kiriladi.</summary>
-    static void Drop(string token)
+    internal static void Drop(string token)
     {
         foreach (var tin in Session.Where(kv => kv.Value.Token == token).Select(kv => kv.Key).ToList()) Session.Remove(tin);
     }
@@ -284,7 +339,7 @@ public sealed class DidoxContracts
     /// Firma uchun yaroqli token: shu firmaning saqlangan sessiyasi (xotiradagi yoki Ishonch saqlagani);
     /// hech biri ishlamasa — ERI kalit bilan kirish (E-IMZO parol oynasi chiqadi).
     /// </summary>
-    public async Task<string> TokenAsync(Firm firm, Action<string> status)
+    public async Task<string> TokenAsync(Firm firm, Action<string> status, EImzoCert? pick = null)
     {
         if (await CachedAsync(firm.Tin) is { } ready) return ready;
         await LoginGate.WaitAsync();
@@ -292,7 +347,7 @@ public sealed class DidoxContracts
         {
             // Navbat kutilayotganda boshqa so'rov shu firmaga kirib bo'lgan bo'lishi mumkin
             if (await CachedAsync(firm.Tin) is { } again) return again;
-            var (token, serial) = await EImzoLoginAsync(firm, status);
+            var (token, serial) = await EImzoLoginAsync(firm, status, pick);
             SaveSession(firm.Tin, token, serial);
             Session[firm.Tin] = new Live(token, DateTime.UtcNow);
             return token;
@@ -322,8 +377,9 @@ public sealed class DidoxContracts
             .ThenBy(c => c.Title, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-    async Task<(string token, string serial)> EImzoLoginAsync(Firm firm, Action<string> status)
+    async Task<(string token, string serial)> EImzoLoginAsync(Firm firm, Action<string> status, EImzoCert? pick = null)
     {
+        if (pick is not null) return await LoginWithAsync(firm, pick, false, status);
         status("E-IMZO kalitlari o'qilmoqda…");
         List<EImzoCert> certs;
         try { certs = await EImzoClient.ListAsync(); }
@@ -351,6 +407,11 @@ public sealed class DidoxContracts
             cert = KeyPicker is null ? null : await KeyPicker(firm, OrderForPicker(firm.Tin, mine, DateTime.Now));
             if (cert is null) throw new DidoxLoginCancelledException("ERI kalit tanlanmadi.");
         }
+        return await LoginWithAsync(firm, cert, auto, status);
+    }
+
+    async Task<(string token, string serial)> LoginWithAsync(Firm firm, EImzoCert cert, bool auto, Action<string> status)
+    {
         // Firmaning o'z kaliti — firma STIRi bilan kiriladi; boshqa kalit (rahbar/buxgalterning shaxsiy kaliti) — avval
         // egasi sifatida, keyin shu firma kabinetiga o'tiladi (Didox'da unga ruxsat berilgan bo'lishi kerak)
         var own = cert.OrgTin == firm.Tin;

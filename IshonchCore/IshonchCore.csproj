@@ -13,6 +13,7 @@
   <ItemGroup>
     <Compile Remove="tests\**" />
     <InternalsVisibleTo Include="CoreTests" />
+    <EmbeddedResource Include="Automation\bank-qoidalar.default.json" LogicalName="IshonchCore.bank-qoidalar.default.json" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using ExcelDataReader;
@@ -6,18 +6,32 @@ using IshonchCore.Office;
 
 namespace IshonchDesktop.Cheklar;
 
-/// <summary>1C dagi bitta IKPU: nomi, 1C kodlari va oyma-oy kirim (oy → shu oydagi kirim miqdori).</summary>
+/// <summary>
+/// Kirimdagi bitta IKPU: nomi, 1C kodlari, oyma-oy kirim (oy → shu oydagi kirim miqdori). Didox reestridan o'qilganda —
+/// kunma-kun kirim (Days: «yyyy-MM-dd» → miqdor; shu sanadan boshlab sotish mumkin) va kelgan markirovka kodlari (Marks).
+/// </summary>
 public sealed class KirimItem
 {
     public string Name { get; set; } = "";
     public SortedSet<string> Codes { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, double> K { get; } = new(StringComparer.Ordinal);
+    public SortedDictionary<string, double> Days { get; } = new(StringComparer.Ordinal);
+    public HashSet<string> Marks { get; } = new(StringComparer.Ordinal);
 }
 
-public sealed record KirimData(Dictionary<string, KirimItem> Items, string Format, string Sheet, bool HasNames);
+/// <summary>Note — o'qish natijasi (masalan Didox reestridan nechta faktura olindi, nechta qator tashlandi).</summary>
+public sealed record KirimData(Dictionary<string, KirimItem> Items, string Format, string Sheet, bool HasNames, string Note = "",
+    IReadOnlyList<KirimSupplier>? Suppliers = null);
 
-/// <summary>Chekdagi bitta tovar qatori. Q — sotuvda musbat, qaytarishda manfiy. Mk — chekda markirovka kodi bor, Mc — kodning o'zi.</summary>
-public sealed record SaleLine(string Ikpu, string M, double Q, string T, string Fm, string No, string D, string Name, double Price, string Id, bool Mk = false, string Mc = "");
+/// <summary>Reestrdagi ta'minotchi (tovar qatorlari bo'yicha): STIR (bo'lmasa — nomi), nomi, fakturalar, qatorlar va summa (QQS bilan).</summary>
+public sealed record KirimSupplier(string Key, string Tin, string Name, int Docs, int Lines, double Sum);
+
+/// <summary>
+/// Chekdagi bitta tovar qatori. Q — sotuvda musbat, qaytarishda manfiy. Mk — chekda markirovka kodi bor, Mc — kodning o'zi.
+/// Pre — chek shu IKPU ning birinchi kirim sanasidan oldin (Didox reestri bo'yicha), Kin — markirovka kodi kirimda bor (true) / yo'q (false).
+/// </summary>
+public sealed record SaleLine(string Ikpu, string M, double Q, string T, string Fm, string No, string D, string Name, double Price, string Id, bool Mk = false, string Mc = "",
+    bool Pre = false, bool? Kin = null);
 
 public sealed record SalesData(List<SaleLine> Lines, int Files, List<string> BadFiles, Dictionary<string, int> Ignored);
 
@@ -31,7 +45,9 @@ public sealed record IkpuRow(
     double[] K, double[] S, double[] Ck, double[] Cs, double[] Q, double[] Lim, int[] N,
     double TotK, double TotS, double PeriodS, double Last, double Over, IReadOnlyList<string> OverMonths,
     bool Missing, IReadOnlyList<string> Fms,
-    string Kind = "u", Dictionary<string, double[]>? ByFm = null, Dictionary<string, int[]>? ByFmN = null);
+    string Kind = "u", Dictionary<string, double[]>? ByFm = null, Dictionary<string, int[]>? ByFmN = null,
+    string From = "", double DayOver = 0, IReadOnlyDictionary<string, double>? Days = null, int MkKirim = 0, int MkIn = 0, int MkOut = 0,
+    double Open = 0, double[]? Ost = null, double[]? Ch = null, double TotCh = 0, IReadOnlyDictionary<string, double>? ChDays = null);
 
 public sealed record IkpuResult(
     IReadOnlyList<string> Months, IReadOnlyList<string> MonthTitles, string AllFrom, string AllTo, string P1, string P2,
@@ -40,18 +56,18 @@ public sealed record IkpuResult(
 public sealed record IkpuSummary(
     int Ikpu, int Sold, int Over, double OverQty, int Missing, int CheckLines, int PeriodLines, int Files,
     IReadOnlyList<string> BadFiles, IReadOnlyDictionary<string, int> Ignored, string? KirimFormat, string? KirimSheet,
-    int Marked = 0, IReadOnlyList<string>? AllFms = null);
+    int Marked = 0, IReadOnlyList<string>? AllFms = null, string? KirimNote = null, int DayOver = 0, int MkOut = 0, bool HasDays = false,
+    string? StockSource = null, string? StockNote = null, string? ChiqimNote = null);
 
 public sealed class IkpuLimitException(string message) : Exception(message);
 
 /// <summary>
-/// Yuklangan cheklar (fiskal modullar Excel fayllari) bo'yicha IKPU × oy sotuv jadvali; 1C kirim fayli berilsa — solishtirish:
+/// Yuklangan cheklar (fiskal modullar Excel fayllari) bo'yicha IKPU × oy sotuv jadvali; Didox kirim reestri berilsa — solishtirish:
 /// <code>
-///   qoldiq[m] = jami_kirim[m] − jami_sotuv[m]        (manfiy — kirimdan ko'p sotilgan, neprixot)
+///   qoldiq[m] = max(qoldiq[m−1], 0) + kirim[m] − sotuv[m]   (manfiy — shu oyda kirimdan ko'p sotilgan; keyingi oyga o'tmaydi)
 ///   limit[m]  = min(qoldiq[m], qoldiq[m+1], …)        (m-oy chekiga yana shuncha qo'shish mumkin)
 /// </code>
-/// 1C kirim fayli ikki ko'rinishda o'qiladi: shablon (IKPU | Tovar nomi | Oy | Kirim miqdori | 1C kodi — oydagi kirim)
-/// yoki jamlanma (IKPU + sana sarlavhali oy ustunlari, qiymat — oy oxirigacha JAMI kirim).
+/// Kirim faqat Didox «Кенгайтирилган реестр» dan o'qiladi (kunma-kun, markirovka kodlari bilan).
 /// </summary>
 public static class IkpuLimit
 {
@@ -166,26 +182,67 @@ public static class IkpuLimit
 
     static object? At(object?[] row, int? i) => i is int k && k >= 0 && k < row.Length ? row[k] : null;
 
-    // ---------------------------------------------------------------- 1C kirim
+    // ---------------------------------------------------------------- kirim (Didox reestri)
 
-    public static KirimData LoadKirim(string path)
+    /// <summary>
+    /// Didox reestrini o'qiydi. <paramref name="exclude"/> — olinmaydigan ta'minotchilar (STIR yoki nomi): ularning qatorlari kirimga
+    /// qo'shilmaydi (suv, kommunal va shunga o'xshash to'lovlar), lekin <see cref="KirimData.Suppliers"/> ro'yxatida turadi.
+    /// </summary>
+    public static KirimData LoadKirim(string path, IReadOnlyCollection<string>? exclude = null) => LoadDidox(path, exclude, false);
+
+    /// <summary>Didox chiquvchi fakturalar reestri (biz sotgan tovarlar, IKPU bo'yicha) — qoldiqdan ayiriladi.</summary>
+    public static KirimData LoadChiqim(string path) => LoadDidox(path, null, true);
+
+    /// <summary>
+    /// Bir necha yuklangan bo'lakdan (<see cref="ReestrPart"/>) bitta reestr: har fayldan faqat o'z sanalaridagi qatorlar olinadi.
+    /// Bo'sh bo'lak (davrda faktura yo'q) — o'tkazib yuboriladi.
+    /// </summary>
+    public static KirimData LoadParts(IReadOnlyList<ReestrPart> parts, IReadOnlyCollection<string>? exclude, bool outgoingOnly)
     {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) throw new IkpuLimitException("1C kirim fayli topilmadi: " + (path.Length > 0 ? path : "—"));
+        var got = new List<KirimData>();
+        foreach (var p in parts)
+        {
+            if (!File.Exists(p.Path)) continue;
+            try { got.Add(LoadDidox(p.Path, exclude, outgoingOnly, p.From, p.To)); }
+            catch (IkpuLimitException) { /* bo'lakda tovar qatori yo'q */ }
+        }
+        if (got.Count == 1) return got[0];
+        var items = new Dictionary<string, KirimItem>(StringComparer.Ordinal);
+        foreach (var g in got)
+            foreach (var (ik, it) in g.Items)
+            {
+                if (!items.TryGetValue(ik, out var m)) items[ik] = m = new KirimItem();
+                if (m.Name.Length == 0) m.Name = it.Name;
+                m.Codes.UnionWith(it.Codes);
+                m.Marks.UnionWith(it.Marks);
+                foreach (var (k, v) in it.K) m.K[k] = m.K.GetValueOrDefault(k) + v;
+                foreach (var (k, v) in it.Days) m.Days[k] = m.Days.GetValueOrDefault(k) + v;
+            }
+        var sup = got.SelectMany(g => g.Suppliers ?? []).GroupBy(x => x.Key, StringComparer.Ordinal)
+            .Select(g => new KirimSupplier(g.Key, g.First().Tin, g.FirstOrDefault(x => x.Name.Length > 0)?.Name ?? "", g.Sum(x => x.Docs), g.Sum(x => x.Lines), Math.Round(g.Sum(x => x.Sum), 2)))
+            .OrderByDescending(x => x.Sum).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        var note = got.Count == 0 ? "faktura yo'q" : $"{got.Count} ta yuklangan bo'lak: " + string.Join("; ", got.Select(g => g.Note));
+        return new KirimData(items, DidoxFormat, got.FirstOrDefault()?.Sheet ?? "", true, note, sup);
+    }
+
+    static KirimData LoadDidox(string path, IReadOnlyCollection<string>? exclude, bool outgoingOnly, string? dayFrom = null, string? dayTo = null)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) throw new IkpuLimitException("Kirim fayli topilmadi: " + (path.Length > 0 ? path : "—"));
         var candidates = new List<KirimData>();
         try
         {
             foreach (var (sheet, rows) in Sheets(path))
             {
                 var list = NonEmpty(rows);
-                var res = ParseLong(list, sheet) ?? ParseWide(list, sheet);
-                if (res is { Items.Count: > 0 }) candidates.Add(res);
+                var res = ParseDidox(list, sheet, exclude, outgoingOnly, dayFrom, dayTo);
+                if (res is not null) candidates.Add(res);
             }
         }
-        catch (Exception e) when (e is not IkpuLimitException) { throw new IkpuLimitException("1C kirim fayli o'qilmadi: " + e.Message); }
+        catch (Exception e) when (e is not IkpuLimitException) { throw new IkpuLimitException("Kirim fayli o'qilmadi: " + e.Message); }
         if (candidates.Count == 0)
-            throw new IkpuLimitException("Faylda IKPU va oylar bo'yicha kirim topilmadi. «Shablon» ko'rinishidan foydalaning.");
-        // Shablon va tovar nomlari bor varaq afzal (bir xil ma'lumot bir necha varaqda bo'lsa ikki marta qo'shilmasin)
-        var ordered = candidates.OrderBy(c => c.Format != "shablon").ThenBy(c => !c.HasNames).ToList();
+            throw new IkpuLimitException("Bu fayl Didox reestri emas. «Didox'dan yuklash» ni bosing yoki Didox dan «Кенгайтирилган реестр» ni Excel ga yuklab tanlang.");
+        // Bir necha varaqda bo'lsa — tovar nomlari borini afzal (bir xil ma'lumot ikki marta qo'shilmasin)
+        var ordered = candidates.OrderBy(c => !c.HasNames).ToList();
         var best = ordered[0];
         foreach (var c in ordered.Skip(1))
             foreach (var (ik, it) in c.Items)
@@ -193,108 +250,193 @@ public static class IkpuLimit
         return best;
     }
 
-    static readonly (string Key, string[] Names)[] LongCols =
-    [
-        ("ikpu", ["ikpu", "икпу", "mxik", "мхик", "ikpukodi", "кодикпу"]),
-        ("name", ["tovarnomi", "nomi", "наименование", "товар", "номенклатура", "mahsulotnomi"]),
-        ("month", ["oy", "месяц", "sana", "дата", "period", "период"]),
-        ("qty", ["kirimmiqdori", "kirim", "miqdor", "количество", "приход", "кол-во"]),
-        ("code", ["1ckodi", "1c", "kod", "код"]),
-    ];
+    public const string DidoxFormat = "Didox reestr";
 
-    static (int Row, Dictionary<string, int> Cols)? FindHeader(List<object?[]> rows, string[] needed)
+    /// <summary>Reestr fayli qaysi turdagi: true — chiquvchi, false — kiruvchi, null — aniqlanmadi (bo'sh yoki ustun yo'q).</summary>
+    public static bool? ReestrIsOutgoing(string path)
     {
-        for (var i = 0; i < Math.Min(15, rows.Count); i++)
+        try
         {
-            var hs = rows[i].Select(HKey).ToArray();
-            var found = new Dictionary<string, int>();
-            foreach (var (key, names) in LongCols)
-                for (var j = 0; j < hs.Length; j++)
+            foreach (var (_, rows) in Sheets(path))
+            {
+                int? col = null;
+                var n = 0;
+                foreach (var r in rows)
                 {
-                    var h = hs[j];
-                    if (h.Length > 0 && !found.ContainsValue(j) && names.Any(n => h == n || (n.Length > 3 && h.StartsWith(n, StringComparison.Ordinal))))
-                    { found[key] = j; break; }
+                    if (++n > 400) break;
+                    var hs = r.Select(HKey).ToArray();
+                    if (col is null) { var j = Array.FindIndex(hs, h => h is "вх/исх" or "кир./чиқ." or "кир./чик." or "kir./chiq."); if (j >= 0) col = j; continue; }
+                    var v = col < hs.Length ? hs[col.Value] : "";
+                    if (v.StartsWith("исх", StringComparison.Ordinal) || v.StartsWith("чиқ", StringComparison.Ordinal) || v.StartsWith("чик", StringComparison.Ordinal) || v.StartsWith("chiq", StringComparison.Ordinal)) return true;
+                    if (v.StartsWith("вх", StringComparison.Ordinal) || v.StartsWith("кир", StringComparison.Ordinal) || v.StartsWith("kir", StringComparison.Ordinal)) return false;
                 }
-            if (needed.All(found.ContainsKey)) return (i, found);
+            }
         }
+        catch (Exception) { /* o'qilmadi */ }
         return null;
     }
 
-    static KirimData? ParseLong(List<object?[]> rows, string sheet)
+    /// <summary>
+    /// Didox «Кенгайтирилган реестр» (Расширенный реестр) — kiruvchi fakturalar, har qatorda bitta tovar:
+    /// «Код ИКПУ», «Кол-во» (dona), «Дата документа» (kirim sanasi), «Коды маркировок». Bir tovarning qolgan markirovka kodlari
+    /// keyingi qatorlarda turadi (boshqa kataklari birlashtirilgan — bo'sh o'qiladi). Olinmaydi: chiquvchi, imzolanmagan
+    /// (kutilayotgan, rad etilgan, o'chirilgan, bekor qilingan) fakturalar va «Оказание услуг» (xizmat) qatorlari.
+    /// </summary>
+    sealed class SupAcc
     {
-        if (FindHeader(rows, ["ikpu", "month", "qty"]) is not { } h) return null;
-        var items = new Dictionary<string, KirimItem>(StringComparer.Ordinal);
-        int? C(string k) => h.Cols.TryGetValue(k, out var j) ? j : null;
-        foreach (var row in rows.Skip(h.Row + 1))
-        {
-            var ik = NormIkpu(At(row, C("ikpu")));
-            var mo = ToMonth(At(row, C("month")));
-            if (ik is null || mo is null) continue;
-            if (!items.TryGetValue(ik, out var it)) items[ik] = it = new KirimItem();
-            it.K[mo] = it.K.GetValueOrDefault(mo) + Num(At(row, C("qty")));
-            var nm = Str(At(row, C("name")));
-            if (nm.Length > 0 && it.Name.Length == 0) it.Name = nm;
-            var cd = Str(At(row, C("code")));
-            if (cd.Length > 0) it.Codes.Add(cd);
-        }
-        return items.Count == 0 ? null : new KirimData(items, "shablon", sheet, items.Values.Any(i => i.Name.Length > 0));
+        public string Tin = "", Name = "";
+        public readonly HashSet<string> Docs = new(StringComparer.Ordinal);
+        public int Lines;
+        public double Sum;
     }
 
-    static KirimData? ParseWide(List<object?[]> rows, string sheet)
+    static KirimData? ParseDidox(List<object?[]> rows, string sheet, IReadOnlyCollection<string>? exclude, bool outgoingOnly = false, string? dayFrom = null, string? dayTo = null)
     {
-        int hi = -1;
-        var dateCols = new List<(int Col, string M)>();
-        for (var i = 0; i < Math.Min(15, rows.Count); i++)
+        int hr = -1;
+        int? cPTin = null, cPName = null, cSum = null, cIk = null, cQty = null, cDate = null, cOwner = null, cStatus = null, cOrigin = null, cName = null, cIkName = null, cMark = null, cMarks = null, cNo = null, cUnit = null;
+        static bool Is(string h, params string[] names) => names.Contains(h);
+        for (var i = 0; i < Math.Min(10, rows.Count) && hr < 0; i++)
         {
-            var dc = rows[i].Select((c, j) => (j, c)).Where(x => x.c is DateTime).Select(x => (x.j, D: (DateTime)x.c!)).ToList();
-            if (dc.Count < 2) continue;
-            hi = i;
-            // faqat birinchi uzluksiz sana bloki (keyingi bloklar — sotuv/qoldiq yoki boshqa narsa)
-            var first = new List<(int j, DateTime D)> { dc[0] };
-            foreach (var x in dc.Skip(1))
-            {
-                if (x.j == first[^1].j + 1 && string.CompareOrdinal(Ym(x.D), Ym(first[^1].D)) > 0) first.Add(x);
-                else break;
-            }
-            dateCols = first.Select(x => (x.j, Ym(x.D))).ToList();
-            break;
+            var hs = rows[i].Select(HKey).ToArray();
+            int? F(params string[] names) { for (var j = 0; j < hs.Length; j++) if (Is(hs[j], names)) return j; return null; }
+            cIk = F("кодикпу", "мхиккоди", "ikpukodi", "mxikkodi");
+            cQty = F("кол-во", "количество", "сони", "soni");
+            cDate = F("датадокумента", "ҳужжатсанаси", "хужжатсанаси", "hujjatsanasi");
+            if (cIk is null || cQty is null || cDate is null) continue;
+            hr = i;
+            cOwner = F("вх/исх", "кир./чиқ.", "кир./чик.", "kir./chiq.");
+            cStatus = F("статусдокумента", "ҳужжатҳолати", "хужжатхолати", "hujjatholati");
+            cOrigin = F("происхождениетовара", "товарникелибчиқиши", "товарникелибчикиши", "tovarnikelibchiqishi");
+            cName = F("наименованиетоваров,услуг", "маҳсулотноми", "махсулотноми", "mahsulotnomi");
+            cIkName = F("наименованиеикпу", "мхикноми", "mxiknomi");
+            cNo = F("номердокумента", "ҳужжатрақами", "хужжатраками", "hujjatraqami");
+            cUnit = F("ед.изм", "ўлчовбирлиги", "улчовбирлиги", "o'lchovbirligi");
+            cPTin = F("иннконтрагента", "контрагентинн", "контрагентстири", "kontragentstiri", "контрагентинн/пинфл", "иннилипинфлконтрагента");
+            cPName = F("наименованиеконтрагента", "контрагентноми", "kontragentnomi", "контрагентнингноми");
+            cSum = F("суммасндс", "ққсбиланқиймати", "ққсбилансумма", "qqsbilansumma", "qqsbilanqiymati");
+            cMarks = hs.Select((h, j) => (h, j)).FirstOrDefault(x => x.h.StartsWith("маркировк", StringComparison.Ordinal) || x.h.StartsWith("markirovk", StringComparison.Ordinal)).j is var mj && mj > 0 ? mj : null;
         }
-        if (hi < 0) return null;
-        var head = rows[hi].Select(HKey).ToArray();
-        int? nameCol = null, codeCol = null;
-        for (var j = 0; j < head.Length; j++)
+        if (hr < 0) return null;
+        // Markirovka kodlari ustuni: ikkinchi sarlavha qatorida «Коды маркировок» (bo'lmasa — «Маркировки» guruhining 3-ustuni)
+        if (hr + 1 < rows.Count)
         {
-            if (nameCol is null && new[] { "tovarnomi", "наимен", "номенкл", "товар", "nomi" }.Any(n => head[j].StartsWith(n, StringComparison.Ordinal))) nameCol = j;
-            if (codeCol is null && head[j] is "kod" or "код" or "1ckodi") codeCol = j;
+            var sub = rows[hr + 1].Select(HKey).ToArray();
+            for (var j = 0; j < sub.Length && cMark is null; j++)
+                if (sub[j].StartsWith("кодымаркиров", StringComparison.Ordinal) || sub[j] is "кодлар" or "kodlar" or "кодымаркировки") cMark = j;
         }
-        var firstDate = dateCols[0].Col;
+        cMark ??= cMarks is int g ? g + 2 : null;
+
         var items = new Dictionary<string, KirimItem>(StringComparer.Ordinal);
-        var cum = new Dictionary<string, Dictionary<string, double>>(StringComparer.Ordinal);
-        foreach (var row in rows.Skip(hi + 1))
+        var docs = new HashSet<string>(StringComparer.Ordinal);
+        int notSigned = 0, outgoing = 0, services = 0, lines = 0, codes = 0, skipped = 0;
+        var ex = new HashSet<string>(exclude ?? [], StringComparer.Ordinal);
+        var sup = new Dictionary<string, SupAcc>(StringComparer.Ordinal);
+        KirimItem? last = null;   // markirovka kodlarining davomi shu tovarga qo'shiladi
+        foreach (var row in rows.Skip(hr + 1))
         {
-            string? ik = null;
-            for (var j = 0; j < Math.Min(firstDate, row.Length) && ik is null; j++) ik = NormIkpu(row[j]);
-            if (ik is null) continue;
-            if (!items.TryGetValue(ik, out var it)) { items[ik] = it = new KirimItem(); cum[ik] = new(StringComparer.Ordinal); }
-            foreach (var (j, mo) in dateCols)
-                if (j < row.Length) cum[ik][mo] = cum[ik].GetValueOrDefault(mo) + Num(row[j]);
-            var nm = At(row, nameCol);
-            if (nm is not null && Str(nm).Length > 0 && it.Name.Length == 0) it.Name = string.Join(' ', Str(nm).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-            var cd = Str(At(row, codeCol));
-            if (cd.Length > 0) it.Codes.Add(cd);
-        }
-        // jami (nakopitelniy) → oylik kirim
-        foreach (var (ik, it) in items)
-        {
-            var prev = 0.0;
-            foreach (var (_, mo) in dateCols)
+            var ik = NormIkpu(At(row, cIk));
+            var code = Mark(Str(At(row, cMark)));
+            if (ik is null)
             {
-                var v = cum[ik].GetValueOrDefault(mo);
-                if (Math.Abs(v - prev) > Eps) it.K[mo] = it.K.GetValueOrDefault(mo) + v - prev;
-                prev = v;
+                // birlashtirilgan kataklar: faqat markirovka kodi turgan qator — oldingi tovarning davomi
+                if (last is not null && code.Length > 3 && At(row, cDate) is null && last.Marks.Add(code)) codes++;
+                continue;
+            }
+            last = null;
+            var own = HKey(At(row, cOwner));
+            var isOut = own.StartsWith("исх", StringComparison.Ordinal) || own.StartsWith("чиқ", StringComparison.Ordinal) || own.StartsWith("чик", StringComparison.Ordinal) || own.StartsWith("chiq", StringComparison.Ordinal);
+            var isIn = own.StartsWith("вх", StringComparison.Ordinal) || own.StartsWith("кир", StringComparison.Ordinal) || own.StartsWith("kir", StringComparison.Ordinal);
+            // kirim reestrida — faqat kiruvchi, chiqim reestrida — faqat chiquvchi (ustun bo'lmasa — fayl o'zi shu turdagi)
+            if (outgoingOnly ? isIn : isOut) { outgoing++; continue; }
+            if (cStatus is not null)
+            {
+                var st = HKey(At(row, cStatus));
+                if (!(st.StartsWith("подписан", StringComparison.Ordinal) || st.StartsWith("имзоланган", StringComparison.Ordinal) || st.StartsWith("imzolangan", StringComparison.Ordinal))) { notSigned++; continue; }
+            }
+            var org = HKey(At(row, cOrigin));
+            var unit = HKey(At(row, cUnit));
+            if (org.Contains("услуг") || org.Contains("хизмат") || org.Contains("xizmat") || unit.StartsWith("услуг", StringComparison.Ordinal) || unit.StartsWith("xizmat", StringComparison.Ordinal)) { services++; continue; }
+            if (DayOf(At(row, cDate)) is not { } day) continue;
+            // bo'lak sanalaridan tashqari (boshqa yuklangan bo'lakda turadi)
+            if ((dayFrom is not null && string.CompareOrdinal(day, dayFrom) < 0) || (dayTo is not null && string.CompareOrdinal(day, dayTo) > 0)) { last = null; continue; }
+            // ta'minotchi: ro'yxat uchun hisoblanadi; olinmaydiganlar bo'lsa — kirimga qo'shilmaydi
+            var pTin = Regex.Replace(Str(At(row, cPTin)), @"\D", "");
+            var pName = string.Join(' ', Str(At(row, cPName)).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            var pKey = pTin.Length > 0 ? pTin : pName;
+            var docKey = $"{Str(At(row, cNo))}|{day}";
+            if (pKey.Length > 0)
+            {
+                if (!sup.TryGetValue(pKey, out var acc)) sup[pKey] = acc = new SupAcc { Tin = pTin };
+                if (acc.Name.Length == 0) acc.Name = pName;
+                acc.Docs.Add(docKey);
+                acc.Lines++;
+                acc.Sum += Num(At(row, cSum));
+                if (ex.Contains(pKey)) { skipped++; continue; }
+            }
+            if (!items.TryGetValue(ik, out var it)) items[ik] = it = new KirimItem();
+            var q = Num(At(row, cQty));
+            var mo = day[..7];
+            it.K[mo] = it.K.GetValueOrDefault(mo) + q;
+            it.Days[day] = it.Days.GetValueOrDefault(day) + q;
+            var nm = Str(At(row, cIkName));
+            if (nm.Length == 0) nm = Str(At(row, cName));
+            if (nm.Length > 0 && it.Name.Length == 0) it.Name = string.Join(' ', nm.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            if (code.Length > 3 && it.Marks.Add(code)) codes++;
+            last = it;
+            lines++;
+            docs.Add(docKey);
+        }
+        if (items.Count == 0 && skipped == 0) return null;
+        var note = $"{docs.Count} ta faktura, {lines} ta tovar qatori" + (codes > 0 ? $", {codes} ta markirovka kodi" : "")
+            + (skipped > 0 ? $" · tanlangan ta'minotchilar olinmadi: {skipped} qator" : "")
+            + (services + notSigned + outgoing > 0 ? $" · olinmadi: xizmat — {services}, imzolanmagan/rad/o'chirilgan — {notSigned}" + (outgoing > 0 ? (outgoingOnly ? $", kiruvchi — {outgoing}" : $", chiquvchi — {outgoing}") : "") : "");
+        var suppliers = sup.Select(kv => new KirimSupplier(kv.Key, kv.Value.Tin, kv.Value.Name, kv.Value.Docs.Count, kv.Value.Lines, Math.Round(kv.Value.Sum, 2)))
+            .OrderByDescending(x => x.Sum).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        return new KirimData(items, DidoxFormat, sheet, true, note, suppliers);
+    }
+
+    /// <summary>«04.12.2026» / sana → «2026-12-04».</summary>
+    static string? DayOf(object? v)
+    {
+        if (v is DateTime dt) return dt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var s = Str(v);
+        if (s.Length > 10) s = s[..10];
+        return DateTime.TryParseExact(s, ["dd.MM.yyyy", "yyyy-MM-dd", "dd/MM/yyyy"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+            ? d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
+    }
+
+    /// <summary>Markirovka kodi: boshqaruv belgilari (GS) olib tashlangan, chetidagi bo'shliqlarsiz.</summary>
+    public static string Mark(string? code) => new string((code ?? "").Where(ch => !char.IsControl(ch)).ToArray()).Trim();
+
+    /// <summary>
+    /// Kirimdagi markirovka kodlari bo'yicha qidiruv. Chekdagi va reestrdagi kod uzunligi farq qilishi mumkin (kripto-qism bor/yo'q),
+    /// shuning uchun bir kod ikkinchisining boshi bo'lsa — bir xil kod hisoblanadi (GTIN + seriya — kamida 24 belgi).
+    /// </summary>
+    public sealed class MarkIndex
+    {
+        const int KeyLen = 24;
+        readonly Dictionary<string, List<string>> map = new(StringComparer.Ordinal);
+
+        public MarkIndex(IEnumerable<string> codes)
+        {
+            foreach (var c in codes)
+            {
+                if (c.Length < KeyLen) continue;
+                var k = c[..KeyLen];
+                if (!map.TryGetValue(k, out var l)) map[k] = l = [];
+                l.Add(c);
             }
         }
-        return new KirimData(items, "jamlanma", sheet, nameCol is not null);
+
+        public int Count => map.Values.Sum(l => l.Count);
+
+        /// <summary>Kirimdagi mos kod (bo'lmasa null).</summary>
+        public string? Find(string code)
+        {
+            code = Mark(code);
+            if (code.Length < KeyLen || !map.TryGetValue(code[..KeyLen], out var l)) return null;
+            return l.FirstOrDefault(c => c.StartsWith(code, StringComparison.Ordinal) || code.StartsWith(c, StringComparison.Ordinal));
+        }
     }
 
     // ---------------------------------------------------------------- cheklar
@@ -439,13 +581,65 @@ public static class IkpuLimit
 
     // ---------------------------------------------------------------- hisob
 
+    /// <summary>Chek qatorining tartiblash kaliti: «yyyy-MM-dd HH:mm:ss» (sana o'qilmasa — oyning boshi).</summary>
+    /// <summary>Shu IKPU ning shu oydagi sotuvi kunma-kun («yyyy-MM-dd» → miqdor), barcha FM bo'yicha.</summary>
+    public static SortedDictionary<string, double> SoldByDay(SalesData sales, string ikpu, string month)
+    {
+        var res = new SortedDictionary<string, double>(StringComparer.Ordinal);
+        foreach (var l in sales.Lines)
+            if (l.Ikpu == ikpu && l.M == month)
+            {
+                var k = SaleKey(l)[..10];
+                res[k] = R3(res.GetValueOrDefault(k) + l.Q);
+            }
+        return res;
+    }
+
+    static string SaleKey(SaleLine l)
+    {
+        var k = DKey(l.D);
+        return k.Length >= 10 && char.IsAsciiDigit(k[0]) && k[4] == '-' ? k : l.M + "-01";
+    }
+
+    /// <summary>
+    /// Didox reestri bo'yicha chek qatorlarini belgilaydi: Pre — chek shu IKPU ning birinchi kirim sanasidan oldin
+    /// (bu chekka tovar qo'yib/tahrirlab bo'lmaydi), Kin — chekdagi markirovka kodi kirimda bor/yo'q.
+    /// Kunma-kun kirimi yo'q (1C fayli) bo'lsa — o'zgarishsiz.
+    /// </summary>
+    public static SalesData Annotate(SalesData sales, KirimData? kirim, StockData? stock = null)
+    {
+        if (kirim is null || !kirim.Items.Values.Any(i => i.Days.Count > 0)) return sales;
+        // 1C da birinchi oy boshida qoldig'i bor IKPU — kirim sanasidan oldin ham sotish mumkin edi
+        var first = kirim.Items.Where(x => x.Value.Days.Count > 0).ToDictionary(x => x.Key, x => x.Value.Days.Keys.First(), StringComparer.Ordinal);
+        var idx = new MarkIndex(kirim.Items.Values.SelectMany(i => i.Marks));
+        var lines = sales.Lines.Select(l => l with
+        {
+            Pre = first.TryGetValue(l.Ikpu, out var f) && string.CompareOrdinal(SaleKey(l), f) < 0 && !(stock?.Open.GetValueOrDefault(l.Ikpu) > Eps),
+            Kin = l.Mk && idx.Count > 0 ? idx.Find(l.Mc) is not null : null,
+        }).ToList();
+        return sales with { Lines = lines };
+    }
+
     /// <summary>
     /// kirim null bo'lsa — faqat sotuv (IKPU × oy). p1/p2 — ko'rsatiladigan davr («YYYY-MM»). Qoldiq har doim ma'lumotning
     /// birinchi oyidan hisoblanadi, limit esa oxirgi oygacha bo'lgan qoldiqlarni hisobga oladi.
     /// </summary>
-    public static IkpuResult Compute(KirimData? kirim, SalesData sales, string? p1 = null, string? p2 = null)
+    /// <summary>Hisob oylari oralig'i (kirim va sotuv oylari) — 1C qoldig'ini shu oraliq uchun olish uchun.</summary>
+    public static (string From, string To)? Span(KirimData? kirim, SalesData sales, KirimData? chiqim = null)
+    {
+        var all = new HashSet<string>(StringComparer.Ordinal);
+        if (kirim is not null) foreach (var it in kirim.Items.Values) all.UnionWith(it.K.Keys);
+        if (chiqim is not null) foreach (var it in chiqim.Items.Values) all.UnionWith(it.K.Keys);
+        foreach (var l in sales.Lines) all.Add(l.M);
+        return all.Count == 0 ? null : (all.Min(StringComparer.Ordinal)!, all.Max(StringComparer.Ordinal)!);
+    }
+
+    /// <param name="stock">1C qoldiqlari: birinchi oy boshidagi qoldiq kirimga qo'shiladi (reestrdan oldin kirgan tovar), oyma-oy qoldiq — solishtirish uchun.</param>
+    /// <param name="chiqim">Didox chiquvchi fakturalar (biz fakturada sotgan tovar): cheklardagi sotuv bilan birga qoldiqdan ayiriladi.</param>
+    public static IkpuResult Compute(KirimData? kirim, SalesData sales, string? p1 = null, string? p2 = null, StockData? stock = null, KirimData? chiqim = null)
     {
         var items = kirim?.Items ?? new Dictionary<string, KirimItem>(StringComparer.Ordinal);
+        var outs = chiqim?.Items ?? new Dictionary<string, KirimItem>(StringComparer.Ordinal);
         var sold = new Dictionary<string, Dictionary<string, double>>(StringComparer.Ordinal);
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var l in sales.Lines)
@@ -457,6 +651,7 @@ public static class IkpuLimit
 
         var all = new HashSet<string>(StringComparer.Ordinal);
         foreach (var it in items.Values) all.UnionWith(it.K.Keys);
+        foreach (var it in outs.Values) all.UnionWith(it.K.Keys);
         foreach (var s in sold.Values) all.UnionWith(s.Keys);
         if (!string.IsNullOrEmpty(p1)) all.Add(p1);
         if (!string.IsNullOrEmpty(p2)) all.Add(p2);
@@ -497,42 +692,91 @@ public static class IkpuLimit
                 for (var i = 0; i < a.Length; i++) a[i] = R3(a[i]);
 
         // Qatorlar: 1C dagi IKPU lar + cheklarda bor, 1C da yo'q IKPU lar. Faqat sotuvda — davrda cheki bor IKPU lar.
+        var byIkpu = sales.Lines.GroupBy(l => l.Ikpu, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+        var hasDays = items.Values.Any(i => i.Days.Count > 0);
+        var hasK = kirim is not null || stock is not null;   // solishtirish: Didox kirimi va/yoki 1C qoldig'i bilan
         var keys = kirim is null ? cnt.Keys.ToList() : items.Keys.Union(cnt.Keys).ToList();
+        if (hasK) keys = keys.Union(outs.Keys).ToList();   // faqat fakturada sotilgan IKPU ham qoldiqdan chiqadi
         keys.Sort(StringComparer.Ordinal);
         var rows = new List<IkpuRow>();
         foreach (var ik in keys)
         {
             items.TryGetValue(ik, out var it);
-            var missing = kirim is not null && it is null;
+            outs.TryGetValue(ik, out var ot);
+            var open = R3(stock?.Open.GetValueOrDefault(ik) ?? 0);
+            var missing = hasK && it is null && open <= Eps;
             var s = sold.GetValueOrDefault(ik) ?? new Dictionary<string, double>();
-            double ck = 0, cs = 0;
+            double ck = open, cs = 0;
+            // 1C oy oxiridagi qoldig'i: harakati yo'q oyda — oldingi oynikicha
+            double[]? ost = null;
+            if (stock is not null)
+            {
+                ost = new double[months.Count];
+                var e = stock.End.GetValueOrDefault(ik);
+                double last = open;
+                for (var i = 0; i < months.Count; i++) { if (e is not null && e.TryGetValue(months[i], out var v)) last = v; ost[i] = last; }
+            }
             int len = months.Count;
-            double[] K = new double[len], S = new double[len], CK = new double[len], CS = new double[len], Q = new double[len], L = new double[len];
+            double[] K = new double[len], S = new double[len], CK = new double[len], CS = new double[len], Q = new double[len], L = new double[len], CH = new double[len];
             for (var i = 0; i < len; i++)
             {
                 var k = it?.K.GetValueOrDefault(months[i]) ?? 0;
                 var v = s.GetValueOrDefault(months[i]);
+                // Minus faqat shu oyda: kirimsiz sotilgan miqdor keyingi oyga o'tmaydi — keyingi oy 0 dan boshlanadi
+                var prev = i == 0 ? open : Math.Max(Q[i - 1], 0);
+                var ch = ot?.K.GetValueOrDefault(months[i]) ?? 0;   // fakturada chiqqan
                 ck += k; cs += v;
-                K[i] = k; S[i] = v; CK[i] = ck; CS[i] = cs; Q[i] = ck - cs;
+                K[i] = k; S[i] = v; CH[i] = ch; CK[i] = ck; CS[i] = cs; Q[i] = prev + k - v - ch;
             }
             var mn = double.PositiveInfinity;
             for (var i = len - 1; i >= 0; i--) { mn = Math.Min(mn, Q[i]); L[i] = mn; }
-            List<(string M, double V)> negView = kirim is null || missing ? [] : idx.Where(i => Q[i] < -Eps).Select(i => (M: months[i], V: -Q[i])).ToList();
+            List<(string M, double V)> negView = !hasK || missing ? [] : idx.Where(i => Q[i] < -Eps).Select(i => (M: months[i], V: -Q[i])).ToList();
+            // Kunma-kun (Didox reestri): kirim o'z sanasidan boshlab hisobga olinadi — undan oldingi chekdagi sotuv qoldiqni minusga tushiradi
+            string from = "";
+            double dayOver = 0;
+            int mkIn = 0, mkOut = 0;
+            var dayBad = new SortedSet<string>(StringComparer.Ordinal);
+            var my = byIkpu.GetValueOrDefault(ik) ?? [];
+            if (it is { Days.Count: > 0 })
+            {
+                from = open > Eps ? "" : it.Days.Keys.First();
+                var ev = it.Days.Select(d => (Key: d.Key, V: d.Value, M: d.Key[..7]))
+                    .Concat(my.Select(l => (Key: SaleKey(l), V: -l.Q, M: l.M)))
+                    .Concat(ot is null ? [] : ot.Days.Select(d => (Key: d.Key, V: -d.Value, M: d.Key[..7])))
+                    .Concat(open > Eps ? [(Key: "0000", V: open, M: months[0])] : [])
+                    .OrderBy(e => e.Key, StringComparer.Ordinal).ThenByDescending(e => e.V);
+                double bal = 0;
+                foreach (var e in ev)
+                {
+                    bal += e.V;
+                    if (bal < -Eps) { dayOver = Math.Max(dayOver, -bal); dayBad.Add(e.M); bal = 0; }   // minus keyingi kunlarga o'tmaydi
+                }
+                dayOver = R3(dayOver);
+            }
+            foreach (var l in my)
+                if (l.Q > 0 && l.Kin is { } kin) { if (kin) mkIn++; else mkOut++; }
+            if (dayBad.Count > 0)
+                negView = negView.Concat(view.Where(m => dayBad.Contains(m) && negView.All(x => x.M != m)).Select(m => (M: m, V: dayOver)))
+                    .OrderBy(x => x.M, StringComparer.Ordinal).ToList();
             double[] Pick(double[] a) => idx.Select(i => R3(a[i])).ToArray();
-            var name = it is { Name.Length: > 0 } ? it.Name : names.GetValueOrDefault(ik, "");
+            var name = it is { Name.Length: > 0 } ? it.Name : names.GetValueOrDefault(ik, ot?.Name ?? "");
             var kind = withCode.Contains(ik) ? "m" : "u";
             rows.Add(new IkpuRow(ik, name, it?.Codes.ToList() ?? [],
                 Pick(K), Pick(S), Pick(CK), Pick(CS), Pick(Q), Pick(L), cnt.GetValueOrDefault(ik) ?? new int[view.Count],
                 R3(CK[^1]), R3(CS[^1]), R3(idx.Sum(i => S[i])), R3(Q[^1]), R3(negView.Count > 0 ? negView.Max(x => x.V) : 0),
                 negView.Select(x => x.M).ToList(), missing, fms.GetValueOrDefault(ik)?.ToList() ?? [],
-                kind, byFm.GetValueOrDefault(ik) ?? [], byFmN.GetValueOrDefault(ik) ?? []));
+                kind, byFm.GetValueOrDefault(ik) ?? [], byFmN.GetValueOrDefault(ik) ?? [],
+                from, dayOver, it is { Days.Count: > 0 } ? new Dictionary<string, double>(it.Days) : null, it?.Marks.Count ?? 0, mkIn, mkOut,
+                open, ost is null ? null : Pick(ost), chiqim is null ? null : Pick(CH), R3(CH.Sum()),
+                ot is { Days.Count: > 0 } ? new Dictionary<string, double>(ot.Days) : null));
         }
 
         var over = rows.Where(r => r.OverMonths.Count > 0).ToList();
-        return new IkpuResult(view, view.Select(YmTitle).ToList(), months[0], months[^1], p1, p2, kirim is not null, rows,
+        return new IkpuResult(view, view.Select(YmTitle).ToList(), months[0], months[^1], p1, p2, hasK, rows,
             new IkpuSummary(rows.Count(r => !r.Missing), rows.Count(r => r.PeriodS != 0 || r.N.Any(x => x > 0)), over.Count, R3(over.Sum(r => r.Over)),
                 rows.Count(r => r.Missing), sales.Lines.Count, periodLines, sales.Files, sales.BadFiles, sales.Ignored, kirim?.Format, kirim?.Sheet,
-                rows.Count(r => r.Kind == "m"), allFms.ToList()), DateTime.Now);
+                rows.Count(r => r.Kind == "m"), allFms.ToList(), kirim?.Note, rows.Count(r => r.DayOver > 0), rows.Sum(r => r.MkOut), hasDays,
+                stock?.Source, stock is null ? null : $"{rows.Count(r => r.Open > Eps)} ta IKPU da {YmTitle(months[0])} boshida 1C qoldig'i bor", chiqim?.Note), DateTime.Now);
     }
 
     /// <summary>
@@ -580,17 +824,20 @@ public static class IkpuLimit
 
         if (res.HasKirim)
         {
-            var lim = new XlsxSheet("Limit");
-            lim.Add(true, "IKPU bo'yicha sotish limiti — " + title);
-            lim.Add(false, "Katakda: shu oyda chekka yana qo'shish mumkin bo'lgan miqdor (limit). Minus — kirimdan oshib ketgan (neprixot).");
-            lim.Add(true, ["IKPU", "Tovar nomi", "Holat", "Jami kirim", "Jami sotilgan", "Oxirgi qoldiq", .. res.MonthTitles]);
+            var lim = new XlsxSheet("Sotsa bo'lardi");
+            lim.Add(true, "IKPU bo'yicha har oyda qancha sotsa bo'lardi — " + title);
+            lim.Add(false, "Katakda: oy boshida bor edi + kirim − fakturada chiqqan = shu oyda sotsa bo'lardi. «Oshgan oylar» — shundan ko'p sotilgan oylar (minus keyingi oyga o'tmaydi).");
+            var days = res.Summary.HasDays;
+            lim.Add(true, ["IKPU", "Tovar nomi", "Holat", "Oshgan oylar", "Jami kirim", "Jami sotilgan", "Oxirgi qoldiq",
+                .. (days ? new object?[] { "Birinchi kirim", "Kirim sanasidan oldin oshgan", "Markirovka kodlari (kirim)", "Sotilgan kod kirimda yo'q" } : []), .. res.MonthTitles]);
             foreach (var r in res.Rows.Where(r => !r.Missing))
-                lim.Add(false, [r.Ikpu, r.Name, r.OverMonths.Count > 0 ? "OSHGAN" : "OK", r.TotK, r.TotS, r.Last,
-                    .. r.Q.Select((q, i) => (object?)(q < 0 ? q : Math.Max(r.Lim[i], 0)))]);
-            lim.Widths.AddRange([20, 46, 10, 12, 13, 13, .. ms.Select(_ => 11.0)]);
+                lim.Add(false, [r.Ikpu, r.Name, r.OverMonths.Count > 0 ? "OSHGAN" : "OK", string.Join(", ", r.OverMonths.Select(YmTitle)), r.TotK, r.TotS, r.Last,
+                    .. (days ? new object?[] { DayTitle(r.From), r.DayOver, r.MkKirim, r.MkOut } : []),
+                    .. r.Q.Select((_, i) => (object?)CanSell(r, i))]);
+            lim.Widths.AddRange([20, 46, 10, 24, 12, 13, 13, .. (days ? new double[] { 13, 14, 14, 14 } : []), .. ms.Select(_ => 11.0)]);
             sheets.Add(lim);
 
-            var miss = new XlsxSheet("1C da yo'q");
+            var miss = new XlsxSheet("Kirimda yo'q");
             miss.Add(true, ["IKPU", "Oy", "FM", "Chek sanasi", "Chek №", "Mahsulot nomi", "Miqdor", "Narx", "Chek turi"]);
             var missing = res.Rows.Where(r => r.Missing).Select(r => r.Ikpu).ToHashSet(StringComparer.Ordinal);
             foreach (var l in Sorted(sales.Lines.Where(l => missing.Contains(l.Ikpu) && InPeriod(l, res))).ThenBy(l => l.Ikpu, StringComparer.Ordinal))
@@ -600,42 +847,26 @@ public static class IkpuLimit
         }
 
         var checks = new XlsxSheet("Cheklar");
-        checks.Add(true, "IKPU", "Tovar nomi", "Oy", "Fiskal modul", "Chek sanasi", "Chek №", "Mahsulot nomi (chek)", "Miqdor", "Narx", "Chek turi", "Markirovka kodi");
+        var hd = res.Summary.HasDays;
+        checks.Add(true, ["IKPU", "Tovar nomi", "Oy", "Fiskal modul", "Chek sanasi", "Chek №", "Mahsulot nomi (chek)", "Miqdor", "Narx", "Chek turi", "Markirovka kodi",
+            .. (hd ? new object?[] { "Kirim sanasidan oldin", "Kod kirimda" } : [])]);
         var nameOf = res.Rows.ToDictionary(r => r.Ikpu, r => r.Name, StringComparer.Ordinal);
         foreach (var l in sales.Lines.Where(l => InPeriod(l, res)).OrderBy(l => l.Ikpu, StringComparer.Ordinal).ThenBy(l => l.M, StringComparer.Ordinal).ThenBy(l => DKey(l.D), StringComparer.Ordinal).Take(1_000_000))
-            checks.Add(false, l.Ikpu, nameOf.GetValueOrDefault(l.Ikpu, ""), YmTitle(l.M), l.Fm, l.D, l.No, l.Name, l.Q, l.Price, l.T, l.Mc);
-        checks.Widths.AddRange([20, 40, 14, 18, 20, 9, 40, 10, 14, 11, 44]);
+            checks.Add(false, [l.Ikpu, nameOf.GetValueOrDefault(l.Ikpu, ""), YmTitle(l.M), l.Fm, l.D, l.No, l.Name, l.Q, l.Price, l.T, l.Mc,
+                .. (hd ? new object?[] { l.Pre ? "HA" : "", l.Kin is { } k ? (k ? "bor" : "YO'Q") : "" } : [])]);
+        checks.Widths.AddRange([20, 40, 14, 18, 20, 9, 40, 10, 14, 11, 44, .. (hd ? new double[] { 12, 11 } : [])]);
         sheets.Add(checks);
         return XlsxWriter.Write(sheets);
     }
 
+    /// <summary>Shu oyda qancha sotsa bo'lardi: oy boshida bor edi (minus o'tmaydi) + kirim − fakturada chiqqan (0 dan kam emas).</summary>
+    public static double CanSell(IkpuRow r, int i) =>
+        R3(Math.Max((i > 0 ? Math.Max(r.Q[i - 1], 0) : r.Open) + r.K[i] - (r.Ch is { } ch ? ch[i] : 0), 0));
+
+    /// <summary>«2026-12-04» → «04.12.2026».</summary>
+    public static string DayTitle(string day) => day.Length == 10 ? $"{day[8..10]}.{day[5..7]}.{day[..4]}" : day;
+
     public static string KindTitle(string kind) => kind == "m" ? "Markirovkali" : "Markirovkasiz";
 
     static bool InPeriod(SaleLine l, IkpuResult res) => string.CompareOrdinal(l.M, res.P1) >= 0 && string.CompareOrdinal(l.M, res.P2) <= 0;
-
-    /// <summary>1C kirim fayli shabloni (namuna qatorlari bilan) va to'ldirish tartibi.</summary>
-    public static byte[] Template()
-    {
-        var ws = new XlsxSheet("Kirim");
-        ws.Add(true, "IKPU", "Tovar nomi", "Oy", "Kirim miqdori", "1C kodi");
-        ws.Add(false, "08517001001000000", "Uyali telefonlar", new DateOnly(2026, 1, 1), 100, "00-00001861");
-        ws.Add(false, "08517001001000000", "Uyali telefonlar", new DateOnly(2026, 3, 1), 40, "00-00001861");
-        ws.Add(false, "09403001012000000", "Shkaflar va servandlar", new DateOnly(2026, 1, 1), 120, "00-00006432");
-        ws.Widths.AddRange([20, 50, 12, 15, 16]);
-        var iz = new XlsxSheet("Izoh");
-        iz.Add(true, "1C kirim fayli — to'ldirish tartibi");
-        foreach (var t in new[]
-        {
-            "",
-            "IKPU — 17 xonali kod (matn ko'rinishida, boshidagi nollar bilan).",
-            "Oy — kirim qilingan oy (istalgan kuni: 01.01.2026, 15.01.2026 — hammasi Yanvar 2026 hisoblanadi).",
-            "Kirim miqdori — shu OYDA kirim qilingan miqdor (jami emas). Bir IKPU bir oyda bir necha qatorda bo'lishi mumkin — qo'shiladi.",
-            "1C kodi va Tovar nomi — ixtiyoriy, hisobotda ko'rinadi.",
-            "",
-            "Shuningdek jamlanma ko'rinish ham qabul qilinadi: IKPU ustuni + oylar ustunlari (sarlavhada sana),",
-            "qiymatlar — shu oy oxirigacha JAMI kirim (masalan SWOD / Лист1 varag'i).",
-        }) iz.Add(false, t);
-        iz.Widths.Add(120);
-        return XlsxWriter.Write([ws, iz]);
-    }
 }

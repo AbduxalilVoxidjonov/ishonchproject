@@ -155,9 +155,9 @@ public sealed class UnmarkedComRunner(BaseEntry baseEntry, Settings settings, Un
     // ---- Ulanish bir marta ochiladi va saqlanadi: keyingi ishga tushirishlar 2–3 daqiqa kutmaydi ----
 
     static readonly Dictionary<string, ComWorkerRunner> pool = new();
-    static readonly TimeSpan Idle = TimeSpan.FromMinutes(30);
+    static readonly TimeSpan Idle = TimeSpan.FromHours(6);
     /// <summary>Ishonch yopilgandan keyin 1C ulanishi shuncha daqiqa saqlanadi (ishlatilmasa worker o'zi yopiladi, litsenziya bo'shaydi).</summary>
-    const int KeepAliveMinutes = 60;
+    const int KeepAliveMinutes = 360;
     static System.Threading.Timer? idleTimer;
 
     /// <summary>Shu baza uchun saqlangan ulanish (yo'q bo'lsa yaratiladi; uzilgan bo'lsa keyingi so'rovda o'zi qayta ulanadi).</summary>
@@ -208,19 +208,36 @@ public sealed class UnmarkedComRunner(BaseEntry baseEntry, Settings settings, Un
         lock (pool) users[b.ProfileKey] = users.GetValueOrDefault(b.ProfileKey) + 1;
     }
 
-    /// <summary>Saqlangan ulanishni yopish (oxirgi oyna yopilganda) — 1C litsenziyasi bo'shaydi.</summary>
+    /// <summary>
+    /// Oyna yopildi. Ulanish YOPILMAYDI: u hisobotlar (Vedomost, Dt--Kt, Material…) bilan umumiy — bir marta ulanib, hamma bo'limda
+    /// ishlatiladi; bo'sh tursa idle-timer o'zi uzadi.
+    /// </summary>
     public static void Release(BaseEntry b)
     {
         lock (pool)
         {
             var left = users.GetValueOrDefault(b.ProfileKey) - 1;
-            if (left > 0) { users[b.ProfileKey] = left; return; } // boshqa COM tabi hali ishlatyapti
-            users.Remove(b.ProfileKey);
-            if (!pool.TryGetValue(b.ProfileKey, out var r) || r.IsBusy) return; // band bo'lsa — keyin idle-timer yopadi
-            pool.Remove(b.ProfileKey);
-            r.CloseIfIdle();
-            r.Dispose();
+            if (left > 0) users[b.ProfileKey] = left; else users.Remove(b.ProfileKey);
         }
+    }
+
+    /// <summary>Shu runner umumiy ro'yxatda bo'lsa — ro'yxatdan olinadi va yopiladi (login o'zgarganda); true qaytadi. Aks holda false.</summary>
+    internal static bool Forget(ComWorkerRunner runner)
+    {
+        lock (pool)
+        {
+            var key = pool.FirstOrDefault(kv => ReferenceEquals(kv.Value, runner)).Key;
+            if (key is null) return false;
+            pool.Remove(key);
+        }
+        runner.Dispose();
+        return true;
+    }
+
+    /// <summary>Shu runner umumiy ro'yxatdami (ya'ni boshqa bo'limlar ham ishlatadi).</summary>
+    internal static bool IsShared(ComWorkerRunner runner)
+    {
+        lock (pool) return pool.Values.Any(r => ReferenceEquals(r, runner));
     }
 
     static void CloseIdle()

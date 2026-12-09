@@ -56,6 +56,15 @@ public sealed class FallbackAccountingData(IAccountingData com, Func<IAccounting
 
     public Task<PartyStatement> PartyStatementAsync(Period period, IReadOnlyList<string> prefixes, string party, CancellationToken ct) =>
         Run(d => d.PartyStatementAsync(period, prefixes, party, ct));
+
+    public Task<IReadOnlyList<SubcontoTurnover>> SubcontoTurnoversAsync(Period period, IReadOnlyList<string> prefixes, CancellationToken ct) =>
+        Run(d => d.SubcontoTurnoversAsync(period, prefixes, ct));
+
+    public Task<IReadOnlyList<MaterialTurnover>> MaterialTurnoversAsync(Period period, IReadOnlyList<string> prefixes, CancellationToken ct) =>
+        Run(d => d.MaterialTurnoversAsync(period, prefixes, ct));
+
+    public Task<IReadOnlyList<CounterpartyTurnover>> CounterpartyTurnoversAsync(Period period, IReadOnlyList<string> prefixes, CancellationToken ct) =>
+        Run(d => d.CounterpartyTurnoversAsync(period, prefixes, ct));
 }
 
 /// <summary>COM bu kompyuterda yo'q (masalan comcntr.dll ro'yxatdan o'tmagan): har so'rovda sababi bilan xato.</summary>

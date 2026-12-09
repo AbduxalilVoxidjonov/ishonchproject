@@ -42,14 +42,16 @@ public sealed class EImzoKeyForm : Form
     readonly Label count = new() { AutoSize = true, ForeColor = Muted };
     readonly IReadOnlyList<EImzoCert> certs;
     readonly DidoxContracts.Firm firm;
+    readonly string? crmName;
     readonly DateTime now = DateTime.Now;
 
     int Px(float v) => (int)Math.Round(v * DeviceDpi / 96f);
 
-    EImzoKeyForm(DidoxContracts.Firm firm, IReadOnlyList<EImzoCert> certs)
+    EImzoKeyForm(DidoxContracts.Firm firm, IReadOnlyList<EImzoCert> certs, string? crmName = null)
     {
         this.certs = certs;
         this.firm = firm;
+        this.crmName = crmName;
         Text = "ERI kalitni tanlang — Didox";
         Icon = AppIcon.ForWindow();
         StartPosition = FormStartPosition.CenterParent;
@@ -68,11 +70,14 @@ public sealed class EImzoKeyForm : Form
         header.Resize += (_, _) => header.Invalidate();
 
         // ---- izoh + qidiruv ----
-        var own = certs.Count(c => c.OrgTin == firm.Tin && !c.IsExpired(now));
+        var own = firm.Tin.Length == 0 ? 0 : certs.Count(c => c.OrgTin == firm.Tin && !c.IsExpired(now));
         var note = new Label
         {
             Dock = DockStyle.Top, AutoSize = false, Height = Px(58), ForeColor = Text2, Padding = new Padding(Px(20), Px(14), Px(20), 0),
-            Text = own > 1
+            Text = crmName is not null
+                ? (own > 0 ? "Shu firmaning kaliti belgilandi — tekshirib, «Shu kalit bilan kirish» ni bosing. " : "Bu firmaning kalitini tanlang (qidiruvga nomini yozing). ")
+                  + "STIR kalitdan olinadi va shu firma uchun eslab qolinadi, keyin E-IMZO kalit parolini so'raydi."
+                : own > 1
                 ? $"Bu firma uchun {own} ta kalit topildi — qaysi biri bilan kirilsin? Tanlov eslab qolinadi."
                 : "Bu firma STIRi yozilgan kalit shu kompyuterda topilmadi. Firmaning Didox kabinetiga kira oladigan kalitni tanlang — tanlov eslab qolinadi.",
         };
@@ -170,7 +175,10 @@ public sealed class EImzoKeyForm : Form
         using var sub = new Font("Segoe UI", 9.25f);
         TextRenderer.DrawText(g, "ERI kalitni tanlang", title, new Rectangle(x, Px(15), r.Width - x - Px(16), Px(26)), Color.White,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        TextRenderer.DrawText(g, $"{firm.Name}  ·  STIR {firm.Tin}  ·  Didox'ga kirish", sub, new Rectangle(x, Px(41), r.Width - x - Px(16), Px(22)), SideMuted,
+        var subText = crmName is not null
+            ? $"CRM: {crmName}" + (firm.Tin.Length > 0 ? $"  ·  STIR {firm.Tin}" : "") + "  ·  Didox'ga kirish"
+            : $"{firm.Name}  ·  STIR {firm.Tin}  ·  Didox'ga kirish";
+        TextRenderer.DrawText(g, subText, sub, new Rectangle(x, Px(41), r.Width - x - Px(16), Px(22)), SideMuted,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }
 
@@ -191,6 +199,17 @@ public sealed class EImzoKeyForm : Form
     public static Task<EImzoCert?> PickAsync(IWin32Window? owner, DidoxContracts.Firm firm, IReadOnlyList<EImzoCert> certs)
     {
         using var f = new EImzoKeyForm(firm, certs);
+        var r = owner is null ? f.ShowDialog() : f.ShowDialog(owner);
+        return Task.FromResult(r == DialogResult.OK ? f.list.Selected : null);
+    }
+
+    /// <summary>
+    /// CRM firmasi uchun kalitni tanlatadi (STIR kalitdan olinadi): barcha kalitlar, taxmin qilingan firma kaliti
+    /// tepada va belgilangan. Bekor qilinsa null.
+    /// </summary>
+    public static Task<EImzoCert?> PickForCrmAsync(IWin32Window? owner, string crmName, string guessTin, IReadOnlyList<EImzoCert> certs)
+    {
+        using var f = new EImzoKeyForm(new DidoxContracts.Firm(guessTin, crmName), certs, crmName);
         var r = owner is null ? f.ShowDialog() : f.ShowDialog(owner);
         return Task.FromResult(r == DialogResult.OK ? f.list.Selected : null);
     }
@@ -247,7 +266,7 @@ public sealed class EImzoKeyForm : Form
             filtered = isFiltered;
             selected = keep is null ? -1 : items.IndexOf(keep);
             // Hech narsa tanlanmagan bo'lsa: birinchi kalit shu firmaniki bo'lsa (yoki qidiruvdan bitta qolgan bo'lsa) — o'sha
-            if (selected < 0 && Selectable(0) && (items[0].OrgTin == firmTin || items.Count == 1)) selected = 0;
+            if (selected < 0 && Selectable(0) && ((firmTin.Length > 0 && items[0].OrgTin == firmTin) || items.Count == 1)) selected = 0;
             hover = -1;
             AutoScrollMinSize = new Size(0, items.Count * (CardH + Gap) + Gap);
             AutoScrollPosition = Point.Empty;
@@ -359,7 +378,7 @@ public sealed class EImzoKeyForm : Form
                 if (r.Bottom < 0 || r.Top > ClientSize.Height) continue;
                 var c = items[i];
                 var expired = c.IsExpired(now);
-                var own = !expired && c.OrgTin == firmTin;
+                var own = !expired && firmTin.Length > 0 && c.OrgTin == firmTin;
                 var sel = i == selected;
 
                 // karta foni va chegarasi

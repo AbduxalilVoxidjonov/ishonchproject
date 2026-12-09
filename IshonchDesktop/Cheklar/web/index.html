@@ -90,6 +90,7 @@
 
         <label class="switch"><input type="checkbox" id="skipExist" checked><i></i><span>Avval yuklanganlarni qayta yuklamaslik</span></label>
         <label class="switch"><input type="checkbox" id="skipEmpty" checked><i></i><span>Cheki yo'q oylarni o'tkazib yuborish</span></label>
+        <label class="switch"><input type="checkbox" id="withDidox" checked><i></i><span>Didox'dan kiruvchi va chiquvchi fakturalar reestrini ham yuklash (shu davr uchun, firma ERI kaliti bilan)</span></label>
       </div>
 
       <div class="actions">
@@ -162,7 +163,7 @@
       <div class="ik-firm">
         <span class="ik-firm-lbl">Firma</span>
         <span class="select-wrap"><select id="ikFirm"><option value="">Firmalar o'qilmoqda…</option></select></span>
-        <span class="muted" id="ikFirmHint">Jadval, 1C kirim fayli va saqlangan hisob — tanlangan firma bo'yicha</span>
+        <span class="muted" id="ikFirmHint">Jadval, kirim fayli va saqlangan hisob — tanlangan firma bo'yicha</span>
       </div>
       <div class="ik-grid">
         <div class="field"><span>Cheklar papkasi (yuklangan Excel fayllar)</span>
@@ -173,31 +174,19 @@
             </button>
           </div>
         </div>
-        <div class="field"><span>1C kirim fayli — ixtiyoriy, solishtirish uchun</span>
-          <div class="path-row">
-            <input type="text" id="ikKirim" spellcheck="false" placeholder="Tanlansa: har oy yonida kirim bilan solishtiriladi">
-            <button class="ghost" id="ikClearKirim" title="Kirim faylini olib tashlash">✕</button>
-            <button class="ghost" id="ikPickKirim" title="Faylni tanlash">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>
-            </button>
-            <button class="ghost" id="ikTemplate" title="1C kirim shablonini ochish">Shablon</button>
-          </div>
-        </div>
-        <div class="field ik-period"><span>Davr (oy)</span>
-          <div class="ik-months">
-            <input type="month" id="ikP1"><b>—</b><input type="month" id="ikP2">
+        <div class="field"><span>Kirim — Didox reestri (cheklar bilan birga yuklanadi, avtomatik solishtiriladi)</span>
+          <div class="ik-kirim-box">
+            <div class="ik-kirim-name" id="ikKirimName"></div>
+            <button class="ghost" id="ikSuppliers" title="Fakturadagi ta'minotchilar: qaysilari kirimga olinmasin (suv, kommunal to'lovlar…)">Ta'minotchilar</button>
           </div>
         </div>
         <div class="ik-btns">
-          <button class="go" id="ikCalc">
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>Hisoblash
-          </button>
           <button class="ghost" id="ikExport" disabled title="Natijani Excel faylga chiqarish">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Excel
           </button>
         </div>
       </div>
-      <div class="ik-status" id="ikStatus">Cheklar papkasini tanlab «Hisoblash»ni bosing. 1C kirim fayli qo'shilsa — har oy yonida solishtiriladi.</div>
+      <div class="ik-status" id="ikStatus">Jadval o'zi hisoblanadi: cheklar, Didox kiruvchi va chiquvchi fakturalari yuklangan barcha oylar bo'yicha.</div>
     </div>
 
     <div class="ik-stats" id="ikStats">
@@ -205,7 +194,7 @@
       <div class="stat s-gray"><b id="ikStLines">—</b><span>Chek qatorlari (davrda)</span></div>
       <div class="stat s-red k-only"><b id="ikStOver">—</b><span>Kirimdan oshib ketgan IKPU</span></div>
       <div class="stat s-red k-only"><b id="ikStOverQty">—</b><span>Jami oshgan miqdor</span></div>
-      <div class="stat s-amber k-only"><b id="ikStMiss">—</b><span>1C da yo'q IKPU</span></div>
+      <div class="stat s-red k-only"><b id="ikStMiss">—</b><span>Kirimda yo'q IKPU</span></div>
       <div class="stat s-violet"><b id="ikStMark">—</b><span>Markirovkali IKPU</span></div>
     </div>
 
@@ -213,7 +202,7 @@
       <div class="toolbar">
         <div class="search">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input type="text" id="ikSearch" placeholder="IKPU, tovar nomi yoki 1C kodi bo'yicha qidirish">
+          <input type="text" id="ikSearch" placeholder="IKPU yoki tovar nomi bo'yicha qidirish">
         </div>
         <span class="select-wrap ik-fm" title="Fiskal modul"><select id="ikFm"><option value="">Barchasi</option></select></span>
         <div class="tabs" id="ikKind" title="IKPU turi (cheklardagi markirovka kodi bo'yicha)">
@@ -221,15 +210,14 @@
           <button data-k="m">Markirovkali</button>
           <button data-k="u">Markirovkasiz</button>
         </div>
-        <div class="tabs k-only" id="ikFilter" title="1C kirim bilan solishtirish">
+        <div class="tabs k-only" id="ikFilter" title="Didox kirimi bilan solishtirish">
           <button data-f="all" class="on">Barchasi</button>
           <button data-f="over">Oshib ketgan</button>
-          <button data-f="missing">1C da yo'q</button>
+          <button data-f="missing">Kirimda yo'q</button>
         </div>
         <label class="ik-chk" title="Faqat tanlangan davrda sotilgan IKPU lar"><input type="checkbox" id="ikSoldOnly"> Faqat sotilganlar</label>
         <div class="ik-exp">
-          <button class="ghost sm" id="ikYearsOpen" title="Barcha yillarni oyma-oy ochish">▾ Oylar</button>
-          <button class="ghost sm" id="ikYearsClose" title="Yillarni jami ko'rinishga yig'ish">▸ Yillar</button>
+          <button class="ghost sm" id="ikFull" title="Jadvalni butun oynaga kattalashtirish (Esc — qaytish)">⛶ To'liq ekran</button>
         </div>
       </div>
       <div class="ik-wrap" id="ikWrap">
@@ -242,10 +230,10 @@
         <span class="muted" id="ikPgInfo"></span>
         <div class="ik-legend" id="ikLegend">
           <span><i class="lg sold"></i>Sotuv (sotuv − qaytarish)</span>
-          <span class="k-only"><i class="lg ok"></i>Limit</span>
-          <span class="k-only"><i class="lg zero"></i>0 — qo'yib bo'lmaydi</span>
-          <span class="k-only"><i class="lg bad"></i>oshib ketgan</span>
-          <span class="k-only"><i class="lg miss"></i>1C da yo'q</span>
+          <span class="k-only"><i class="lg ok"></i>Sotsa bo'lardi (bor edi + kirim)</span>
+          <span class="k-only"><i class="lg zero"></i>0 — sotishga tovar yo'q</span>
+          <span class="k-only"><i class="lg bad"></i>bor tovardan ko'p sotilgan</span>
+          <span class="k-only"><i class="lg miss"></i>Kirimda yo'q (kirimsiz sotilgan)</span>
           <span>Yil sarlavhasi — oyma-oy · qator — cheklari</span>
         </div>
         <span class="grow"></span>
@@ -277,12 +265,54 @@
       <div class="done-text" id="doneText"></div>
       <div class="stats done-stats" id="doneStats"></div>
       <div class="done-path" id="donePath"></div>
+      <div class="done-didox" id="doneDidox" hidden></div>
+      <button class="ghost done-sup" id="doneSup" hidden>Fakturadagi ta'minotchilarni tanlash</button>
       <button class="primary done-ok" id="doneOk">OK</button>
+    </div>
+  </div>
+
+  <div class="modal" id="supModal" hidden>
+    <div class="modal-box sup-box" role="dialog" aria-labelledby="supTitle">
+      <div class="modal-head">
+        <div><div class="modal-title" id="supTitle">Fakturadagi ta'minotchilar</div><div class="muted" id="supSub"></div></div>
+        <button class="icon-btn" id="supClose" title="Yopish">✕</button>
+      </div>
+      <div class="sup-tools">
+        <div class="search"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="text" id="supSearch" placeholder="Nomi yoki STIR bo'yicha qidirish"></div>
+        <span class="muted" id="supCount"></span>
+      </div>
+      <div class="modal-body sup-body">
+        <table class="ik-t sup-t">
+          <thead><tr><th class="c-off">Olinmasin</th><th>Ta'minotchi</th><th>STIR</th><th class="num">Fakturalar</th><th class="num">Qatorlar</th><th class="num">Summa (QQS bilan)</th></tr></thead>
+          <tbody id="supBody"></tbody>
+        </table>
+      </div>
+      <div class="sup-foot">
+        <span class="muted">Belgilanganlarning fakturalari kirimga qo'shilmaydi (suv, kommunal va boshqa to'lovlar). Saqlangach jadval o'zi qayta hisoblanadi.</span>
+        <button class="ghost" id="supCancel">Bekor qilish</button>
+        <button class="primary" id="supSave">Saqlash</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="edModal" hidden>
+    <div class="modal-box ed-box" role="dialog" aria-labelledby="edTitle">
+      <div class="modal-head">
+        <div><div class="modal-title" id="edTitle">Chekni tahrirlash</div><div class="muted" id="edSub"></div></div>
+        <button class="icon-btn" id="edClose" title="Yopish">✕</button>
+      </div>
+      <div class="modal-body ed-body" id="edBody"></div>
+      <div class="sup-foot" id="edFoot" hidden>
+        <span class="muted">Fakturada chiqqanni o'zgartirib bo'lmaydi — faqat chek tahrirlanadi. Captcha'ni o'zingiz kiritib, yuborishni o'zingiz bosasiz.</span>
+        <button class="ghost" id="edCancel">Bekor qilish</button>
+        <button class="primary" id="edSend" disabled>Tahrirni yuborish</button>
+      </div>
     </div>
   </div>
 
   <div class="toast" id="toast"></div>
   <script src="app.js"></script>
   <script src="ikpu.js"></script>
+  <script src="chekedit.js"></script>
 </body>
 </html>

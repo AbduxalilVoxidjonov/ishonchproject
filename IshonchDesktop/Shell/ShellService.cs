@@ -22,7 +22,7 @@ namespace IshonchDesktop.Shell;
 /// hisobotlar, tekshiruvlar, akt sverka, AI, Telegram, eslatmalar, MCP. Windows da — <see cref="ShellHost"/> (WebView2),
 /// macOS da — IshonchMac (WKWebView) ichida ishlaydi. Platforma faqat quyidagi abstrakt metodlarni beradi.
 /// </summary>
-public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDisposable
+public abstract partial class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDisposable
 {
     protected readonly BaseStore store;
     protected readonly Settings settings;
@@ -59,6 +59,24 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
     {
         minuteTimer = new System.Threading.Timer(_ => RunOnUi(MinuteTick), null, 60_000, 60_000);
         StartMcp();
+        // COM ni oldindan tayyorlash: 1C platformasi topiladi, tanlangan baza ulanadi — birinchi so'rovda kutib o'tirilmaydi
+        if (ComSupported)
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(1500);
+                    ComStatus();
+                    await OnUi(async () =>
+                    {
+                        if (selectedId is int sid && FindBase(sid) is { } b && Prefs(b)?.User is { Length: > 0 } && Password(b) is not null
+                            && Prefs(b)?.Mode != "odata" && Prefs(b)?.Mode != "web")
+                            await Connect(b).Reports.PlanAsync();
+                        return true;
+                    });
+                }
+                catch (Exception e) { Log.Error("COM ni oldindan tayyorlash", e); }
+            });
         if (settings.KnowledgePath.Length > 0)
             _ = Task.Run(async () =>
             {
@@ -130,7 +148,7 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
         public AccountingReports Reports => reports;
         public ComWorkerRunner? Runner => runner;
         public string Mode => mode;
-        public void Dispose() { runner?.Dispose(); client.Dispose(); }
+        public void Dispose() { if (runner is not null && !Unmarked.UnmarkedComRunner.Forget(runner)) runner.Dispose(); client.Dispose(); }
     }
 
     /// <summary>Har baza uchun bitta ulanish (login/parol/rejim o'zgarsa yangilanadi).</summary>
@@ -177,6 +195,25 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
             : null;
         settings.Save();
         DropClient(b);
+    }
+
+    public int ApplyCommonLogin(IReadOnlyList<int> ids, string user, string password)
+    {
+        var n = 0;
+        foreach (var id in ids.Distinct())
+        {
+            if (FindBase(id) is not { } b) continue;
+            var p = Prefs(b) ?? (settings.OneCByBase[b.ProfileKey] = new OneCPrefs());
+            p.User = user;
+            p.Mode = "com";
+            sessionPasswords[b.ProfileKey] = password;
+            p.PasswordProtected = Protect(password, Entropy);
+            DropClient(b);
+            n++;
+        }
+        settings.Save();
+        journal.Append("settings", "", $"Umumiy 1C login {n} ta bazaga qo'llandi (COM)", "done");
+        return n;
     }
 
     void DropClient(BaseEntry b)
@@ -233,7 +270,7 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
     static int MaxOpenCom => GC.GetGCMemoryInfo().TotalAvailableMemoryBytes < 6L * 1024 * 1024 * 1024 ? 2 : 4;
 
     /// <summary>Bo'sh turgan COM ulanish shuncha vaqtdan keyin yopiladi (1C litsenziyasi bo'shaydi).</summary>
-    static readonly TimeSpan ComIdle = TimeSpan.FromMinutes(10);
+    static readonly TimeSpan ComIdle = TimeSpan.FromHours(6);
 
     System.Threading.Timer? minuteTimer;
 
@@ -656,7 +693,6 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
         batchCts = cts;
         var details = new List<(string, CheckReport)>();
         var byKey = ready.ToDictionary(b => b.ProfileKey);
-        var selectedKey = selectedId is int sid ? FindBase(sid)?.ProfileKey : null;
         var started = DateTime.Now;
         try
         {
@@ -671,8 +707,7 @@ public abstract class ShellService : IShellActions, IshonchCore.Ai.IMcpHost, IDi
                 }
                 finally
                 {
-                    // Ko'p 1C ulanishi (va litsenziya) ochiq qolmasin — tanlangan bazadan boshqasi yopiladi
-                    if (key != selectedKey) DropClient(b);
+                    // Ulanish ochiq qoladi: bir marta ulanib, hamma bo'limda ishlatiladi (bo'sh tursa idle-timer uzadi)
                 }
             }, new Progress<BatchCheckRow>(row => Post("checks.progress", row)), parallel: 2, perBase: TimeSpan.FromMinutes(5), ct: cts.Token);
             lastBatch = rows;

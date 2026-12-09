@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  Boxes, Calculator, Database, FileSpreadsheet, FileText, FileSignature, Globe, PackageOpen,
+  Building2, Calculator, Database, FileSpreadsheet, FileText, FileSignature, Globe, PackageOpen,
   Receipt, ScanSearch, Scale, Tag, Zap,
 } from 'lucide-react';
 import type { AppTarget, BaseAction } from './types';
@@ -68,10 +68,6 @@ const allActions: ActionDef[] = [
     icon: Scale, run: { kind: 'base', action: 'debtor', group: 'accounting' },
   },
   {
-    key: 'material', title: 'Material hisobot (MXIK)', description: '«Материальный отчет (old)» ni IKPU kodi bilan oyma-oy Excelga yuklaydi.',
-    icon: Boxes, run: { kind: 'base', action: 'material', group: 'accounting' },
-  },
-  {
     key: 'doverennost', title: 'Dovernis yaratish', description: 'Excel\'dan «Доверенности» hujjatlari: oxirgisidan nusxa, «Записать».',
     icon: Receipt, run: { kind: 'base', action: 'doverennost', group: 'accounting' }, writes: true,
   },
@@ -97,6 +93,16 @@ const allActions: ActionDef[] = [
     key: 'cheklar', title: 'Soliqdan cheklarni yuklash',
     description: 'my.soliq.uz: fiskal modullar cheklarini oyma-oy Excelga yuklash, IKPU bo\'yicha sotuv va 1C kirimi bilan solishtirish.',
     icon: FileSpreadsheet, run: { kind: 'app', target: 'cheklar' },
+  },
+  {
+    key: 'soliqCabinet', title: 'Soliq kabineti',
+    description: "my.soliq.uz (ERI kalit bilan, faqat o'qish): qarz va ortiqcha to'lov, to'lovlar, solishtirma dalolatnoma, fakturalar, kassalar, korxona ma'lumotlari.",
+    icon: Building2, run: { kind: 'app', target: 'soliqCabinet' },
+  },
+  {
+    key: 'ijara', title: 'Ijara',
+    description: "ijara.soliq.uz (ERI kalit bilan, faqat o'qish): kiruvchi va chiquvchi ijara shartnomalari, tanlanganlarning Guvohnomasini (PDF) papkaga yuklash.",
+    icon: FileSignature, run: { kind: 'app', target: 'ijara' },
   },
   {
     key: 'unmarkedCom', title: 'COM orqali markirovkasiz',

@@ -43,6 +43,8 @@ public sealed class SoliqChecksApi : IDisposable
         h.TryAddWithoutValidation("Origin", Base);
         h.TryAddWithoutValidation("Referer", Base + "/remotes-services/online-and-virtual-cashbox/checks-info");
         h.TryAddWithoutValidation("Accept", "application/json, text/plain, */*");
+        // ba'zi xizmatlar (factura-api) Accept-Language siz 400 qaytaradi; brauzer uni doim yuboradi
+        h.TryAddWithoutValidation("Accept-Language", "uz");
     }
 
     public bool LoggedIn => http.DefaultRequestHeaders.Authorization is not null;
@@ -144,6 +146,53 @@ public sealed class SoliqChecksApi : IDisposable
         }
     }
 
+    /// <summary>
+    /// «Soliq kabineti» uchun: my.soliq.uz ichki API'sidan JSON o'qish (faqat ma'lumot oladigan manzillar).
+    /// <paramref name="path"/> — «/api/…» dan keyingi qism. POST faqat ro'yxat so'rovlari (filtrli qidiruv) uchun ishlatiladi.
+    /// </summary>
+    public async Task<JsonNode?> JsonAsync(string path, CancellationToken ct, object? postBody = null, string? language = null)
+    {
+        var url = path.StartsWith("https://", StringComparison.Ordinal) ? path : Api + (path.StartsWith('/') ? path : "/" + path);
+        for (var attempt = 0; ; attempt++)
+        {
+            using var req = new HttpRequestMessage(postBody is null ? HttpMethod.Get : HttpMethod.Post, url);
+            if (postBody is not null) req.Content = new StringContent(JsonSerializer.Serialize(postBody), Encoding.UTF8, "application/json");
+            if (language is not null) { req.Headers.Remove("Accept-Language"); req.Headers.TryAddWithoutValidation("Accept-Language", language); }
+            HttpResponseMessage r;
+            try { r = await http.SendAsync(req, ct); }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested && attempt < 2)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2 * (attempt + 1)), ct);
+                continue;
+            }
+            using (r)
+            {
+                if (r.StatusCode == HttpStatusCode.Unauthorized)
+                {
+                    if (attempt < 1 && await RefreshAsync(ct)) continue;
+                    throw new SoliqChecksException("Sessiya muddati tugadi (401). Qayta kiring.");
+                }
+                var text = await r.Content.ReadAsStringAsync(ct);
+                if (!r.IsSuccessStatusCode)
+                {
+                    string? reason = null;
+                    try { var j = JsonNode.Parse(text); reason = (j?["reason"] ?? j?["message"] ?? j?["error"])?.ToString(); } catch (JsonException) { }
+                    throw new SoliqChecksException($"HTTP {(int)r.StatusCode}" + (string.IsNullOrWhiteSpace(reason) ? "" : ": " + reason));
+                }
+                try { return text.Length == 0 ? null : JsonNode.Parse(text); }
+                catch (JsonException) { throw new SoliqChecksException("Javob JSON emas"); }
+            }
+        }
+    }
+
+    /// <summary>Fayl (PDF va h.k.) yuklab olish — «Ijara» bo'limi uchun: 401 bo'lsa sessiya yangilanadi, javob baytlari qaytadi.</summary>
+    public async Task<byte[]> BytesAsync(string url, CancellationToken ct)
+    {
+        using var r = await GetAsync(url, ct, "application/pdf,*/*");
+        if (!r.IsSuccessStatusCode) throw new SoliqChecksException($"HTTP {(int)r.StatusCode}");
+        return await r.Content.ReadAsByteArrayAsync(ct);
+    }
+
     static string Q(IEnumerable<(string, string)> p) => string.Join("&", p.Select(x => x.Item1 + "=" + Uri.EscapeDataString(x.Item2)));
 
     // ---- ma'lumot ---------------------------------------------------------------------------------
@@ -193,6 +242,88 @@ public sealed class SoliqChecksApi : IDisposable
             throw new SoliqChecksException($"Excel olinmadi (HTTP {(int)r.StatusCode}).");
         return bytes;
     }
+
+    // ---- chekni tahrirlash (my.soliq.uz «Cheklar → Tahrirlash» bilan bir xil so'rovlar) ----------------------
+
+    /// <summary>Chek identifikatori: FM (14 belgi) + chek raqami 16 xonagacha nol bilan.</summary>
+    public static string PaymentId(string terminal, string no) => terminal + no.Trim().PadLeft(16, '0');
+
+    /// <summary>
+    /// Kun, FM va chek raqami bo'yicha chek (qatorlari — «details»). Topilmasa null.
+    /// «paymentId» parametri bilan so'ralsa my.soliq.uz «data: null» qaytaradi — shuning uchun kunning cheklari olinib,
+    /// ichidan «paymentNo» / «paymentId» bo'yicha tanlanadi.
+    /// </summary>
+    public async Task<JsonObject?> FindChequeAsync(string tin, string terminal, string no, DateOnly day, CancellationToken ct)
+    {
+        var pid = PaymentId(terminal, no);
+        var num = no.Trim().TrimStart('0');
+        foreach (var sub in new[] { "SALE", "REFUND", "DEPOSIT", "LOAN" })
+        {
+            for (var page = 0; page < 50; page++)
+            {
+                var p = Params(terminal, sub, day, day);
+                p.Add(("page", page.ToString(CultureInfo.InvariantCulture))); p.Add(("size", "200"));
+                using var r = await GetAsync(Edit + "/check-edit/get-cheques?" + Q(p), ct);
+                JsonNode? j;
+                try { j = JsonNode.Parse(await r.Content.ReadAsStringAsync(ct)); } catch (JsonException) { break; }
+                var d = j?["data"];
+                var list = d?["content"] as JsonArray ?? [];
+                var hit = list.OfType<JsonObject>().FirstOrDefault(c => c["paymentId"]?.ToString() == pid
+                    || (c["terminalId"]?.ToString() == terminal && (c["paymentNo"]?.ToString() ?? "").TrimStart('0') == num));
+                if (hit is not null) return (JsonObject)hit.DeepClone();
+                var pages = int.TryParse(d?["totalPages"]?.ToString(), out var tp) ? tp : 0;
+                if (list.Count == 0 || page + 1 >= pages) break;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Yangi captcha: (guid, PNG base64).</summary>
+    public async Task<(string Guid, string Png)> CaptchaAsync(CancellationToken ct)
+    {
+        var j = await JsonAsync("/cashregister-edit-api/home/get-captcha", ct);
+        var d = (j?["data"]?["captcha"] is not null ? j["data"] : j?["data"]?["data"]) ?? j;
+        var g = d?["guid"]?.ToString() ?? "";
+        var img = d?["captcha"]?.ToString() ?? "";
+        if (g.Length == 0 || img.Length == 0) throw new SoliqChecksException("Captcha olinmadi");
+        return (g, img);
+    }
+
+    /// <summary>Asoslovchi hujjat (zip) yuklanadi; qaytaradi: fayl guid (set-payment dagi «attachedFile»).</summary>
+    public async Task<string> UploadZipAsync(byte[] zip, string fileName, string tin, CancellationToken ct)
+    {
+        var body = new
+        {
+            lang = "ru", docType = "application/zip", pinCode = "123456",
+            repositoryId = Guid.NewGuid().ToString()[..32].Replace('-', 'b'),
+            docDate = DateTime.Now.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture),
+            interactiveId = 59, tin, docNum = "docNum", fileName, contentType = "application/zip", file = Convert.ToBase64String(zip),
+        };
+        var j = await JsonAsync("/general-api/file/repository-set-file", ct, body);
+        var g = (j?["fileGuid"] ?? j?["data"]?["fileGuid"])?.ToString() ?? "";
+        if (g.Length == 0)
+        {
+            var raw = j?.ToJsonString() ?? "(bo'sh javob)";
+            throw new SoliqChecksException("Zip fayl yuklanmadi — javob: " + (raw.Length > 400 ? raw[..400] + "…" : raw));
+        }
+        return g;
+    }
+
+    /// <summary>Tahrirlangan chekni yuboradi. Muvaffaqiyatsiz bo'lsa — sababi bilan xatolik.</summary>
+    public async Task SetPaymentAsync(JsonObject payload, CancellationToken ct)
+    {
+        var j = await JsonAsync("/cashregister-edit-api/check-edit/set-payment", ct, payload);
+        if (j?["success"]?.GetValue<bool>() == true) return;
+        var msg = j?["message"] ?? j?["reason"] ?? j?["error"];
+        var text = msg is JsonObject mo ? (mo["name_uz_latn"] ?? mo["textLat"] ?? mo["name_ru"] ?? mo["textRu"])?.ToString() : msg?.ToString();
+        if (string.IsNullOrWhiteSpace(text)) { var raw = j?.ToJsonString() ?? "(bo'sh javob)"; text = raw.Length > 400 ? raw[..400] + "…" : raw; }
+        throw new SoliqChecksException("Soliq tahrirni qabul qilmadi: " + text);
+    }
+
+    /// <summary>Firma «savatidagi» MXIK (o'lchov birliklari bilan) — tasnif.soliq.uz.</summary>
+    public Task<JsonNode?> MxikAsync(string tin, string mxik, CancellationToken ct) =>
+        JsonAsync("https://tasnif.soliq.uz/api/cl-api/integration-mxik/company/get/basket-products?" +
+            Q([("tin", tin), ("lang", "uz_latn"), ("mxik", mxik), ("page", "0"), ("size", "10")]), ct);
 
     public void Dispose() => http.Dispose();
 }

@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -767,6 +767,24 @@ Console.WriteLine("CRM shartnoma PDF shabloni (OCR)");
     Check(Pick("300000001", keys, "77AA00") == "77AA01", "ERI kalit: eslab qolingan kalit muddati o'tgan bo'lsa — firmaning amaldagi kaliti");
     var ordered = IshonchDesktop.Crm.DidoxContracts.OrderForPicker("300000001", keys, kNow);
     Check(ordered[0].Serial == "77AA01" && ordered[^1].Serial == "77AA00", "ERI kalit: ro'yxatda firma kaliti tepada, muddati o'tgani oxirida");
+    // CRM firmasi: STIR kalitdan — 1C bazalarida bo'lmasa ham kalitdagi tashkilot nomi bo'yicha belgilanadi
+    {
+        string G(string name, params IshonchDesktop.Crm.DidoxContracts.Firm[] found) => IshonchDesktop.Crm.DidoxContracts.GuessTin(name, keys, found, kNow);
+        Check(G("GAMMA MCHJ") == "300000002" && G("ALFA, BETA") == "300000001", "CRM firma: 1C ro'yxatida yo'q — kalitdagi nom bo'yicha STIR");
+        Check(G("BOSHQA NOM", new IshonchDesktop.Crm.DidoxContracts.Firm("300000002", "GAMMA")) == "300000002", "CRM firma: 1C ro'yxatidan topilgani (kaliti bor) — o'sha");
+        Check(G("NOMALUM FIRMA") == "", "CRM firma: mos kalit yo'q — hech biri belgilanmaydi (o'zi tanlaydi)");
+        var oldFk = IshonchDesktop.Crm.DidoxContracts.FirmKeysFile;
+        IshonchDesktop.Crm.DidoxContracts.FirmKeysFile = Path.Combine(Path.GetTempPath(), "ish-fk-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            Check(IshonchDesktop.Crm.DidoxContracts.RememberedTin("Gamma MCHJ") is null, "CRM firma: eslab qolinmagan — kalitlar ro'yxati chiqadi");
+            IshonchDesktop.Crm.DidoxContracts.RememberTin("«GAMMA» MCHJ", "300000002");
+            Check(IshonchDesktop.Crm.DidoxContracts.RememberedTin("GAMMA MCHJ") == "300000002", "CRM firma: tanlangan kalit STIRi nom uchun eslab qolindi");
+            IshonchDesktop.Crm.DidoxContracts.RememberTin("GAMMA MCHJ", null);
+            Check(IshonchDesktop.Crm.DidoxContracts.RememberedTin("GAMMA MCHJ") is null, "CRM firma: kirib bo'lmasa — tanlov unutiladi");
+        }
+        finally { try { File.Delete(IshonchDesktop.Crm.DidoxContracts.FirmKeysFile); } catch { } IshonchDesktop.Crm.DidoxContracts.FirmKeysFile = oldFk; }
+    }
     Check(IshonchDesktop.Crm.EImzoKeyForm.Filter(keys, "gamma").Single().Serial == "77AA02" && IshonchDesktop.Crm.EImzoKeyForm.Filter(keys, "300000001 alfa").Count() == 2
         && IshonchDesktop.Crm.EImzoKeyForm.Filter(keys, "valiyev").Single().Serial == "77AA03" && IshonchDesktop.Crm.EImzoKeyForm.Filter(keys, "").Count() == 4,
         "ERI kalit: ro'yxatda qidiruv (nom, STIR, F.I.Sh)");
@@ -1066,7 +1084,7 @@ Console.WriteLine("Telegram bot (xatolar):");
     }
 }
 
-Console.WriteLine("Soliqdan cheklar: IKPU bo'yicha sotuv va 1C kirimi bilan solishtirish");
+Console.WriteLine("Soliqdan cheklar: IKPU bo'yicha sotuv va Didox kirimi bilan solishtirish");
 {
     var dir = Path.Combine(tmp, "cheklar");
     var fmDir = Path.Combine(dir, "FIRMA (300000001)", "VG1 (Faol)", "2026");
@@ -1102,37 +1120,53 @@ Console.WriteLine("Soliqdan cheklar: IKPU bo'yicha sotuv va 1C kirimi bilan soli
         "faqat sotuv: IKPU × oy (yanvar 3−1=2, fevral 4)");
     Check(only.Summary.Sold == 2 && only.Rows.All(r => !r.Missing && r.OverMonths.Count == 0), "kirimsiz — oshgan/yo'q belgilanmaydi");
 
-    // 1C kirim: shablon ko'rinishi (oydagi kirim)
-    var k = new IshonchCore.Office.XlsxSheet("Kirim");
-    k.Add(true, "IKPU", "Tovar nomi", "Oy", "Kirim miqdori", "1C kodi");
-    k.Add(false, A, "Uyali telefonlar", new DateOnly(2026, 1, 1), 5, "00-1");
-    var kirimPath = Path.Combine(tmp, "kirim.xlsx");
-    File.WriteAllBytes(kirimPath, IshonchCore.Office.XlsxWriter.Write([k]));
-    var kirim = IkpuLimit.LoadKirim(kirimPath);
-    Check(kirim.Format == "shablon" && kirim.Items[A].K["2026-01"] == 5 && kirim.Items[A].Codes.Contains("00-1"), "1C kirim shabloni o'qildi");
+    // Oyma-oy kirim (hisob mantig'i; fayl o'qish — pastda Didox reestri)
+    var ka = new KirimItem { Name = "Uyali telefonlar" };
+    ka.K["2026-01"] = 5;
+    var kirim = new KirimData(new Dictionary<string, KirimItem> { [A] = ka }, "oyma-oy", "", true);
     var cmp = IkpuLimit.Compute(kirim, sales, "2026-01", "2026-02");
     var ca = cmp.Rows.Single(r => r.Ikpu == A);
     Check(ca.Q[0] == 3 && ca.Q[1] == -1 && ca.Lim[0] == -1 && ca.OverMonths.SequenceEqual(["2026-02"]) && ca.Over == 1,
         "solishtirish: yanvar qoldiq 3, fevral −1 (oshgan), yanvar limiti keyingi oyni hisobga oladi");
-    Check(cmp.Rows.Single(r => r.Ikpu == B).Missing && cmp.Summary.Missing == 1 && cmp.Summary.Over == 1, "1C da yo'q IKPU ajratildi");
+    Check(cmp.Rows.Single(r => r.Ikpu == B).Missing && cmp.Summary.Missing == 1 && cmp.Summary.Over == 1, "kirimda yo'q IKPU ajratildi");
+    var cmp3 = IkpuLimit.Compute(kirim, sales, "2026-01", "2026-03").Rows.Single(r => r.Ikpu == A);
+    Check(cmp3.Q[1] == -1 && cmp3.Q[2] == 0 && cmp3.OverMonths.SequenceEqual(["2026-02"]), "minus faqat o'z oyida: fevral −1, mart 0 dan boshlanadi");
 
-    // Jamlanma ko'rinish: oylar ustunlari, qiymat — oy oxirigacha jami kirim
-    var w = new IshonchCore.Office.XlsxSheet("SWOD");
-    w.Add(true, "IKPU", "Наименование", new DateOnly(2026, 1, 31), new DateOnly(2026, 2, 28));
-    w.Add(false, B, "Shkaf", 10, 15);
-    var widePath = Path.Combine(tmp, "swod.xlsx");
-    File.WriteAllBytes(widePath, IshonchCore.Office.XlsxWriter.Write([w]));
-    var wide = IkpuLimit.LoadKirim(widePath);
-    Check(wide.Format == "jamlanma" && wide.Items[B].K["2026-01"] == 10 && wide.Items[B].K["2026-02"] == 5 && wide.Items[B].Name == "Shkaf",
-        "jamlanma: jami kirim oyma-oy kirimga aylantirildi");
+    // 1C qoldig'i: birinchi oy boshidagi qoldiq kirimga qo'shiladi, oyma-oy qoldiq harakatsiz oyda oldingisicha
+    var stock = IkpuStock.Parse(
+        new IshonchCore.OneC.Com.QueryTable(["Икпу", "Кол"], [[A, 1m], [B, 5m], ["", 9m], ["8517001001000000", 0m]]),
+        new IshonchCore.OneC.Com.QueryTable(["Икпу", "Период", "Кол"], [[A, new DateTime(2026, 2, 1), 7m]]));
+    Check(stock.Open.Count == 2 && stock.Open[A] == 1 && stock.End[A]["2026-02"] == 7, "1C qoldiqlari o'qildi (IKPU siz va nol qoldiq tashlandi)");
+    Check(IkpuLimit.Span(kirim, sales) == ("2026-01", "2026-02"), "1C qoldig'i olinadigan oylar oralig'i");
+    var withStock = IkpuLimit.Compute(kirim, sales, "2026-01", "2026-02", stock);
+    var sa = withStock.Rows.Single(r => r.Ikpu == A);
+    var sb = withStock.Rows.Single(r => r.Ikpu == B);
+    Check(sa.Open == 1 && sa.Q[0] == 4 && sa.Q[1] == 0 && sa.OverMonths.Count == 0 && sa.Ost!.SequenceEqual([1.0, 7.0]),
+        "1C qoldig'i bilan: yanvar 1+5−2=4, fevral 0 — oshmagan; 1C oy oxiri qoldig'i [1, 7]");
+    Check(!sb.Missing && sb.Q[0] == 3 && withStock.Summary.Missing == 0 && withStock.Summary.StockNote!.StartsWith("2 ta IKPU"),
+        "reestrda yo'q, lekin 1C da qoldig'i bor tovar kirimsiz emas");
+    var onlyStock = IkpuLimit.Compute(null, sales, stock: stock);
+    Check(onlyStock.HasKirim && !onlyStock.Rows.Single(r => r.Ikpu == B).Missing, "reestrsiz — faqat 1C qoldig'i bilan solishtiriladi");
 
     var xlsx = IkpuLimit.Export(cmp, sales, "FIRMA");
     Check(xlsx.Length > 0 && xlsx[0] == (byte)'P', "Excel hisobot yozildi");
-    var tplPath = Path.Combine(tmp, "shablon.xlsx");
-    File.WriteAllBytes(tplPath, IkpuLimit.Template());
-    Check(IkpuLimit.LoadKirim(tplPath).Items.Count == 2, "shablon o'zi 1C kirim fayli sifatida o'qiladi");
+    var notDidox = new IshonchCore.Office.XlsxSheet("Kirim");
+    notDidox.Add(true, "IKPU", "Tovar nomi", "Oy", "Kirim miqdori");
+    notDidox.Add(false, A, "Uyali telefonlar", new DateOnly(2026, 1, 1), 5);
+    var notDidoxPath = Path.Combine(tmp, "kirim.xlsx");
+    File.WriteAllBytes(notDidoxPath, IshonchCore.Office.XlsxWriter.Write([notDidox]));
+    try { IkpuLimit.LoadKirim(notDidoxPath); Check(false, "Didox bo'lmagan kirim fayli rad etiladi"); }
+    catch (IkpuLimitException e) { Check(e.Message.Contains("Didox reestri emas"), "Didox bo'lmagan kirim fayli rad etiladi"); }
     Check(CheklarHost.MonthRanges(new DateOnly(2026, 1, 15), new DateOnly(2026, 3, 10)).Select(x => $"{x.From:dd.MM}-{x.To:dd.MM}").SequenceEqual(["15.01-31.01", "01.02-28.02", "01.03-10.03"]),
         "davr oylarga bo'linadi");
+    var early = Path.Combine(tmp, "early", "VG1 (Faol)");
+    Directory.CreateDirectory(Path.Combine(early, "2024"));
+    Directory.CreateDirectory(Path.Combine(early, "2023"));
+    File.WriteAllBytes(Path.Combine(early, "2024", "01-Yanvar.xlsx"), []);
+    File.WriteAllBytes(Path.Combine(early, "2023", "03-Mart.xlsx"), []);
+    File.WriteAllBytes(Path.Combine(early, "2023", "11-Noyabr_Sotuv.xlsx"), []);
+    Check(CheklarHost.EarliestChecksMonth(Path.Combine(tmp, "early")) == new DateOnly(2023, 3, 1) && CheklarHost.EarliestChecksMonth(Path.Combine(tmp, "yoq")) is null,
+        "Didox reestr eng birinchi chek oyidan boshlanadi (2023-03)");
 
     // Fiskal modul bo'yicha, markirovka kodi ustuni, qo'lda belgilangan tur
     var dir2 = Path.Combine(tmp, "cheklar2", "F");
@@ -1157,6 +1191,122 @@ Console.WriteLine("Soliqdan cheklar: IKPU bo'yicha sotuv va 1C kirimi bilan soli
     var marked = IkpuLimit.WithKinds(eski, sales2);
     Check(marked.Rows.Single(r => r.Ikpu == B).Kind == "u" && marked.Summary.Marked == 1 && marked.At == fmRes.At, "saqlangan hisobda tur cheklardan qayta olinadi");
     Check(IkpuLimit.LinesFor(sales2, B, "2026-01", "2026-01", "2026-01", "VG2").Count == 1, "cheklar FM bo'yicha");
+
+    // Didox «Кенгайтирилган реестр»: kunma-kun kirim, markirovka kodlari (davom qatorlari), xizmat va imzolanmaganlar olinmaydi
+    var rs = new IshonchCore.Office.XlsxSheet("Лист1");
+    rs.Add(true, "РЕЕСТР ЭЛЕКТРОННЫХ ДОКУМЕНТОВ");
+    rs.Add(true, "Номер пп", "Вх/Исх", "Статус документа", "ID у роуминга", "ID Didox", "ID старой счет-фактуры", "Тип документа", "Подтип документа", "Номер документа",
+        "Дата документа", "Номер договора", "Дата договора", "ИНН контрагента", "Наименование контрагента", "Наименование товаров, услуг", "Комиссионер", "Маркировки", null, null,
+        "Код ИКПУ", "Наименование ИКПУ", "Отпуск лекрственных средств", "Серия", "Ед.Изм", "Кол-во", "Базовая цена", "Наценка", "Цена", "Сумма без НДС", "Ставка НДС",
+        "Сумма НДС", "Сумма с НДС", "Льгота", "Происхождение товара");
+    rs.Add(true, [.. Enumerable.Repeat<object?>(null, 16), "Тип товара", "Тип упаковки", "Коды маркировок"]);
+    object?[] RRow(int no, string status, string date, string ikpu, double qty, string origin, string code = "", string unit = "dona") =>
+        [no, "Вх", status, "r", "d", null, "Счет-фактура без акта", "Стандартный", $"N{no}", date, "", "", "300000002", "SOTUVCHI", "Tovar", "Нет",
+         code.Length > 0 ? "Бытовая техника" : null, code.Length > 0 ? "Потребительская" : null, code, ikpu, "IKPU nomi " + ikpu, null, null, unit, qty, null, null, 1000, 1000 * qty, 12, 120 * qty, 1120 * qty, null, origin];
+    rs.Add(false, RRow(1, "Подписан", "06.01.2026", B, 10, "Купля-продажа"));
+    rs.Add(false, RRow(2, "Подписан", "10.01.2026", A, 2, "Купля-продажа", "0104780000000001215abcdefghXYZ"));
+    rs.Add(false, [.. Enumerable.Repeat<object?>(null, 18), "0104780000000001215zzzzzzzzz"]);   // shu tovarning 2-kodi (birlashtirilgan kataklar)
+    rs.Add(false, RRow(3, "Ожидает вашей подписи", "02.01.2026", A, 50, "Купля-продажа"));
+    rs.Add(false, RRow(4, "Подписан", "02.01.2026", "10305011001000000", 1, "Оказание услуг", unit: "услуга (сум)"));
+    rs.Add(false, RRow(5, "Удален", "03.01.2026", B, 7, ""));
+    var regPath = Path.Combine(tmp, "extended_registry.xlsx");
+    File.WriteAllBytes(regPath, IshonchCore.Office.XlsxWriter.Write([rs]));
+    var reg = IkpuLimit.LoadKirim(regPath);
+    Check(reg.Format == IkpuLimit.DidoxFormat && reg.Items.Count == 2 && reg.Items[B].Days["2026-01-06"] == 10 && reg.Items[A].K["2026-01"] == 2,
+        "Didox reestr: faqat imzolangan tovarlar, xizmat va kutilayotgan/o'chirilgan olinmadi");
+    Check(reg.Items[A].Marks.Count == 2 && reg.Items[A].Name == "IKPU nomi " + A, "Didox reestr: davom qatoridagi markirovka kodi ham olindi");
+    Check(reg.Suppliers is [{ Key: "300000002", Tin: "300000002", Name: "SOTUVCHI", Docs: 2, Lines: 2 }], "Didox reestr: ta'minotchilar ro'yxati (faqat olingan tovar qatorlari)");
+    var regEx = IkpuLimit.LoadKirim(regPath, ["300000002"]);
+    Check(regEx.Items.Count == 0 && regEx.Suppliers!.Count == 1 && regEx.Note.Contains("olinmadi: 2 qator"),
+        "olinmaydigan ta'minotchi: fakturalari kirimga qo'shilmaydi, ro'yxatda qoladi");
+    var ann = IkpuLimit.Annotate(sales2, reg);
+    Check(ann.Lines.Single(l => l.Fm == "VG1" && l.Ikpu == B).Pre && !ann.Lines.Single(l => l.Fm == "VG2" && l.Ikpu == B).Pre,
+        "kirim sanasidan (06.01) oldingi chek belgilandi, keyingisi — yo'q");
+    Check(ann.Lines.Single(l => l.Ikpu == A).Kin == true && ann.Lines.Single(l => l.Ikpu == A).Pre, "chekdagi kod kirimda topildi (kripto-qismsiz ham)");
+    var dres = IkpuLimit.Compute(reg, ann, "2026-01", "2026-01");
+    var db = dres.Rows.Single(r => r.Ikpu == B);
+    var da = dres.Rows.Single(r => r.Ikpu == A);
+    Check(db.From == "2026-01-06" && db.DayOver == 2 && db.OverMonths.Contains("2026-01") && db.Q[0] == 5,
+        "kunma-kun: oy bo'yicha qoldiq bor, lekin kirimdan oldin 2 ta sotilgan — oshgan");
+    Check(da.MkKirim == 2 && da.MkIn == 1 && da.MkOut == 0 && dres.Summary.HasDays && dres.Summary.DayOver == 2, "markirovka kodlari solishtirildi");
+    Check(IkpuLimit.Export(dres, ann, "FIRMA").Length > 0, "Didox kirimi bilan Excel hisobot");
+
+    // Chiquvchi fakturalar (biz fakturada sotgan): faqat «Исх» qatorlari olinadi va qoldiqdan ayiriladi
+    var os = new IshonchCore.Office.XlsxSheet("Лист1");
+    os.Add(true, "РЕЕСТР ЭЛЕКТРОННЫХ ДОКУМЕНТОВ");
+    os.Add(true, [.. rs.Rows[1]]);
+    os.Add(true, [.. rs.Rows[2]]);
+    object?[] Out(object?[] r, string dir) { r[1] = dir; return r; }
+    os.Add(false, Out(RRow(1, "Подписан", "20.01.2026", B, 3, "Купля-продажа"), "Исх"));
+    os.Add(false, Out(RRow(2, "Подписан", "21.01.2026", B, 100, "Купля-продажа"), "Вх"));
+    os.Add(false, Out(RRow(3, "Подписан", "22.01.2026", "11111001001000000", 4, "Купля-продажа"), "Исх"));
+    var outPath = Path.Combine(tmp, "chiqim.xlsx");
+    File.WriteAllBytes(outPath, IshonchCore.Office.XlsxWriter.Write([os]));
+    var chq = IkpuLimit.LoadChiqim(outPath);
+    Check(IkpuLimit.ReestrIsOutgoing(outPath) == true && IkpuLimit.ReestrIsOutgoing(regPath) == false, "Didox'da tayyor reestr: kiruvchi/chiquvchi turi fayldan aniqlanadi");
+    Check(chq.Items.Count == 2 && chq.Items[B].K["2026-01"] == 3 && chq.Note.Contains("kiruvchi — 1"), "chiquvchi reestr: faqat «Исх» qatorlari olindi");
+    var cres = IkpuLimit.Compute(reg, ann, "2026-01", "2026-01", chiqim: chq);
+    var chB = cres.Rows.Single(r => r.Ikpu == B);
+    Check(chB.Q[0] == 2 && chB.Ch![0] == 3 && chB.TotCh == 3, "chiquvchi faktura qoldiqdan ayirildi: 10 − 5 (chek) − 3 (faktura) = 2");
+    Check(IkpuLimit.CanSell(chB, 0) == 7, "sotsa bo'lardi: oy boshida 0 + kirim 10 − faktura 3 = 7");
+    Check(cres.Rows.Single(r => r.Ikpu == "11111001001000000").Missing, "faqat fakturada sotilgan, kirimi yo'q IKPU — kirimda yo'q");
+
+    // Reestr bo'laklari: avval yuklangan davr qayta so'ralmaydi, yuklangan oyning o'zi keyinroq yangilanadi
+    {
+        static DateOnly Dd(string s) => ReestrParts.D(s);
+        var now = new DateTime(2026, 12, 20, 10, 0, 0);
+        var p0 = new ReestrPart("a.xlsx", "2023-01-01", "2026-12-08", new DateTime(2026, 12, 8, 10, 0, 0));
+        Check(ReestrParts.Missing([p0], Dd("2023-01-01"), Dd("2026-12-08"), new DateTime(2026, 12, 8, 15, 0, 0)).Count == 0,
+            "bo'laklar: shu kuni yuklangan davr qayta so'ralmaydi");
+        Check(ReestrParts.Missing([p0], Dd("2023-01-01"), Dd("2026-12-20"), now) is [(var mf, var mt)] && mf == Dd("2026-12-01") && mt == Dd("2026-12-20"),
+            "bo'laklar: keyinroq — faqat oxirgi yuklangan oy boshidan bugungacha");
+        Check(ReestrParts.Missing([p0], Dd("2022-06-01"), Dd("2026-11-30"), now) is [(var ef, var et)] && ef == Dd("2022-06-01") && et == Dd("2022-12-31"),
+            "bo'laklar: oldinroq davr — faqat yetishmagan boshi");
+        var added = ReestrParts.Add([p0], new ReestrPart("b.xlsx", "2026-12-01", "2026-12-20", now));
+        Check(added.Count == 2 && added[0] is { Path: "a.xlsx", To: "2026-11-30" } && added[1].From == "2026-12-01", "bo'laklar: yangi bo'lak eski bilan ustma-ust tushmaydi");
+        Check(ReestrParts.Coverage(added) == "2023-01-01|2026-12-20", "bo'laklar: umumiy davr");
+        // bitta faylni ikki bo'lakka bo'lib o'qish — har biridan o'z sanalari: jami o'zgarmaydi, ikki marta qo'shilmaydi
+        var merged = IkpuLimit.LoadParts([new ReestrPart(regPath, "2026-01-01", "2026-01-07", now), new ReestrPart(regPath, "2026-01-08", "2026-01-31", now)], null, false);
+        Check(merged.Items.Count == 2 && merged.Items[B].K["2026-01"] == 10 && merged.Items[A].K["2026-01"] == 2 && merged.Items[A].Marks.Count == 2,
+            "bo'laklar: bir nechta fayl birlashtirildi, faktura ikki marta qo'shilmadi");
+        var half = IkpuLimit.LoadParts([new ReestrPart(regPath, "2026-01-08", "2026-01-31", now)], null, false);
+        Check(half.Items.Count == 1 && half.Items.ContainsKey(A), "bo'laklar: fayldan faqat bo'lak sanalaridagi qatorlar olinadi");
+    }
+
+    // Cheklarni yuklash: tayyor oylar qayta so'ralmaydi
+    {
+        static DateOnly Dd(string s) => DateOnly.ParseExact(s, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var now = new DateTime(2026, 12, 8, 12, 0, 0);
+        Check(CheklarHost.WholePastMonth(Dd("2026-11-01"), Dd("2026-11-30"), now), "tugagan butun oy — «cheki yo'q» eslab qolinadi");
+        Check(!CheklarHost.WholePastMonth(Dd("2026-12-01"), Dd("2026-12-31"), now), "joriy oy — eslab qolinmaydi");
+        Check(!CheklarHost.WholePastMonth(Dd("2026-11-05"), Dd("2026-11-30"), now), "oyning bir qismi — eslab qolinmaydi");
+
+        var mdir = Path.Combine(tmp, "oylar");
+        Directory.CreateDirectory(mdir);
+        foreach (var f in new[] { "11-Noyabr.xlsx", "11-Noyabr_1.xlsx", "11-Noyabr_12.xlsx", "11-Noyabr_Sotuv.xlsx", "11-Noyabr_Sotuv_1.xlsx", "12-Dekabr.xlsx" })
+            File.WriteAllBytes(Path.Combine(mdir, f), [1]);
+        var mf = CheklarHost.MonthFiles(mdir, "11-Noyabr").Select(Path.GetFileName).Order(StringComparer.Ordinal).ToList();
+        Check(mf.SequenceEqual(["11-Noyabr.xlsx", "11-Noyabr_1.xlsx", "11-Noyabr_12.xlsx"]), "oy fayllari: bo'laklari bilan, boshqa tur («_Sotuv») olinmaydi");
+        Check(CheklarHost.MonthFiles(Path.Combine(tmp, "yoq-papka"), "01-Yanvar").Any() == false, "oy fayllari: papka yo'q — bo'sh");
+
+        var nov = Path.Combine(mdir, "11-Noyabr.xlsx");
+        File.SetLastWriteTime(nov, new DateTime(2026, 11, 20, 9, 0, 0));
+        Check(!CheklarHost.MonthFileComplete(nov, Dd("2026-11-01")), "oy ichida yuklangan fayl — qayta yuklanadi");
+        File.SetLastWriteTime(nov, new DateTime(2026, 12, 1, 0, 0, 0));
+        Check(CheklarHost.MonthFileComplete(nov, Dd("2026-11-01")), "oy tugagach yuklangan fayl — tayyor, qayta so'ralmaydi");
+
+        var marks = Path.Combine(mdir, CheklarHost.EmptyMarksFile);
+        Check(CheklarHost.LoadEmptyMarks(marks).Count == 0, "«cheki yo'q» belgisi: fayl yo'q — bo'sh");
+        File.WriteAllLines(marks, ["2026-10|1", "", "  2026-09|2  "]);
+        var ml = CheklarHost.LoadEmptyMarks(marks);
+        Check(ml.Count == 2 && ml.Contains("2026-10|1") && ml.Contains("2026-09|2"), "«cheki yo'q» belgilari o'qildi");
+    }
+    if (Environment.GetEnvironmentVariable("ISHONCH_DIDOX_REESTR") is { Length: > 0 } real && File.Exists(real))
+    {
+        var rk = IkpuLimit.LoadKirim(real);
+        Console.WriteLine($"    haqiqiy reestr: {rk.Items.Count} ta IKPU, {rk.Items.Values.Sum(i => i.Marks.Count)} ta kod — {rk.Note}");
+        Check(rk.Format == IkpuLimit.DidoxFormat && rk.Items.Count > 0, "haqiqiy Didox reestri o'qildi");
+    }
 
     // FM holati papka nomidan, kirilgan bo'lsa — my.soliq.uz ro'yxatidan
     Directory.CreateDirectory(Path.Combine(dir, "FIRMA (300000001)", "VG2 (Nofaol)", "2026"));
@@ -1194,7 +1344,7 @@ Console.WriteLine("Soliqdan cheklar: IKPU bo'yicha sotuv va 1C kirimi bilan soli
 
     // Oxirgi hisob diskda saqlanadi va qayta o'qiladi
     IkpuCache.Dir = tmp;
-    IkpuCache.Save("300000001", new IkpuCache.Data(cmp, sales, dir, kirimPath));
+    IkpuCache.Save("300000001", new IkpuCache.Data(cmp, sales, dir, notDidoxPath));
     Check(IkpuCache.Load("300000002") is null, "boshqa firmaning hisobi yo'q");
     var back2 = IkpuCache.Load("300000001")!;
     var cb = back2.Res.Rows.Single(r => r.Ikpu == A);

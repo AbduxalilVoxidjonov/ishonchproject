@@ -343,6 +343,106 @@ public sealed class ComAccountingData(IOneCQueryRunner runner) : IAccountingData
         return new PartyStatement(party, open, lines);
     }
 
+    public async Task<IReadOnlyList<SubcontoTurnover>> SubcontoTurnoversAsync(Period period, IReadOnlyList<string> prefixes, CancellationToken ct)
+    {
+        var reg = await RegisterAsync(ct);
+        var (cond, ps) = AccountCondition(prefixes);
+        var t = await runner.QueryAsync($"""
+            ВЫБРАТЬ
+                ЕСТЬNULL(Т.Счет.Код, "") КАК Код,
+                ЕСТЬNULL(Т.Счет.Наименование, "") КАК Наименование,
+                ПРЕДСТАВЛЕНИЕ(Т.Субконто1) КАК Субконто,
+                СУММА(Т.СуммаНачальныйОстатокДт) КАК НачДт,
+                СУММА(Т.СуммаНачальныйОстатокКт) КАК НачКт,
+                СУММА(Т.СуммаОборотДт) КАК ОбДт,
+                СУММА(Т.СуммаОборотКт) КАК ОбКт,
+                СУММА(Т.СуммаКонечныйОстатокДт) КАК КонДт,
+                СУММА(Т.СуммаКонечныйОстатокКт) КАК КонКт
+            ИЗ
+                РегистрБухгалтерии.{reg}.ОстаткиИОбороты(&Начало, &Конец, , , {cond}, , ) КАК Т
+            СГРУППИРОВАТЬ ПО
+                Т.Счет.Код,
+                Т.Счет.Наименование,
+                Т.Субконто1
+            """, [Date("Начало", Start(period.From)), Date("Конец", End(period.To)), .. ps], ct);
+        int code = t.Index("Код"), name = t.Index("Наименование"), sub = t.Index("Субконто"), od = t.Index("НачДт"), oc = t.Index("НачКт"),
+            td = t.Index("ОбДт"), tc = t.Index("ОбКт"), cd = t.Index("КонДт"), cc = t.Index("КонКт");
+        return t.Rows.Select(r => new SubcontoTurnover(Str(r[code]), Str(r[name]), Str(r[sub]), Dec(r[od]), Dec(r[oc]), Dec(r[td]), Dec(r[tc]), Dec(r[cd]), Dec(r[cc])))
+            .Where(x => x.OpenDr != 0 || x.OpenCr != 0 || x.TurnDr != 0 || x.TurnCr != 0 || x.CloseDr != 0 || x.CloseCr != 0)
+            .ToList();
+    }
+
+    public async Task<IReadOnlyList<MaterialTurnover>> MaterialTurnoversAsync(Period period, IReadOnlyList<string> prefixes, CancellationToken ct)
+    {
+        var reg = await RegisterAsync(ct);
+        var (cond, ps) = AccountCondition(prefixes);
+        var withQty = await HasQuantityAsync(reg, ct);
+        string Q(string f) => withQty ? $"СУММА(ЕСТЬNULL(Т.Количество{f}, 0))" : "0";
+        async Task<QueryTable> Run(bool withName) => await runner.QueryAsync($"""
+            ВЫБРАТЬ
+                ЕСТЬNULL(Т.Счет.Код, "") КАК Код,
+                ПРЕДСТАВЛЕНИЕ(Т.Субконто1) КАК Товар,
+                ЕСТЬNULL(ВЫРАЗИТЬ(Т.Субконто1 КАК Справочник.Номенклатура).КодИзКлассификатора, "") КАК Икпу,
+                {(withName ? "ЕСТЬNULL(ВЫРАЗИТЬ(Т.Субконто1 КАК Справочник.Номенклатура).НазваниеИзКлассификатора, \"\")" : "\"\"")} КАК ИкпуНом,
+                {Q("НачальныйОстатокДт")} - {Q("НачальныйОстатокКт")} КАК КолНач,
+                {Q("ОборотДт")} КАК КолПр,
+                {Q("ОборотКт")} КАК КолРасх,
+                {Q("КонечныйОстатокДт")} - {Q("КонечныйОстатокКт")} КАК КолКон,
+                СУММА(Т.СуммаНачальныйОстатокДт) - СУММА(Т.СуммаНачальныйОстатокКт) КАК СумНач,
+                СУММА(Т.СуммаОборотДт) КАК СумПр,
+                СУММА(Т.СуммаОборотКт) КАК СумРасх,
+                СУММА(Т.СуммаКонечныйОстатокДт) - СУММА(Т.СуммаКонечныйОстатокКт) КАК СумКон
+            ИЗ
+                РегистрБухгалтерии.{reg}.ОстаткиИОбороты(&Начало, &Конец, , , {cond}, , ) КАК Т
+            ГДЕ
+                Т.Субконто1 ССЫЛКА Справочник.Номенклатура
+            СГРУППИРОВАТЬ ПО
+                Т.Счет.Код,
+                Т.Субконто1
+            """, [Date("Начало", Start(period.From)), Date("Конец", End(period.To)), .. ps], ct);
+        QueryTable t;
+        try { t = await Run(true); }
+        catch (Exception e) when (e is not OperationCanceledException) { t = await Run(false); }
+        int code = t.Index("Код"), item = t.Index("Товар"), ik = t.Index("Икпу"), ikn = t.Index("ИкпуНом"),
+            qn = t.Index("КолНач"), qp = t.Index("КолПр"), qr = t.Index("КолРасх"), qk = t.Index("КолКон"),
+            sn = t.Index("СумНач"), sp = t.Index("СумПр"), sr = t.Index("СумРасх"), sk = t.Index("СумКон");
+        return t.Rows.Select(r => new MaterialTurnover(Str(r[code]), Str(r[item]), Str(r[ik]), Str(r[ikn]),
+                Dec(r[qn]), Dec(r[qp]), Dec(r[qr]), Dec(r[qk]), Dec(r[sn]), Dec(r[sp]), Dec(r[sr]), Dec(r[sk])))
+            .Where(x => x.OpenQty != 0 || x.InQty != 0 || x.OutQty != 0 || x.CloseQty != 0 || x.OpenSum != 0 || x.InSum != 0 || x.OutSum != 0 || x.CloseSum != 0)
+            .OrderBy(x => x.Account, StringComparer.Ordinal).ThenBy(x => x.Item, StringComparer.CurrentCulture).ToList();
+    }
+
+    public async Task<IReadOnlyList<CounterpartyTurnover>> CounterpartyTurnoversAsync(Period period, IReadOnlyList<string> prefixes, CancellationToken ct)
+    {
+        var reg = await RegisterAsync(ct);
+        var (cond, ps) = AccountCondition(prefixes);
+        async Task<QueryTable> Run(bool withInn) => await runner.QueryAsync($"""
+            ВЫБРАТЬ
+                ЕСТЬNULL(Т.Счет.Код, "") КАК Код,
+                ПРЕДСТАВЛЕНИЕ(Т.Субконто1) КАК Контрагент,
+                {(withInn ? "ЕСТЬNULL(Т.Субконто1.ИНН, \"\")" : "\"\"")} КАК ИНН,
+                СУММА(Т.СуммаНачальныйОстатокДт) КАК НачДт,
+                СУММА(Т.СуммаНачальныйОстатокКт) КАК НачКт,
+                СУММА(Т.СуммаОборотДт) КАК ОбДт,
+                СУММА(Т.СуммаОборотКт) КАК ОбКт,
+                СУММА(Т.СуммаКонечныйОстатокДт) КАК КонДт,
+                СУММА(Т.СуммаКонечныйОстатокКт) КАК КонКт
+            ИЗ
+                РегистрБухгалтерии.{reg}.ОстаткиИОбороты(&Начало, &Конец, , , {cond}, , ) КАК Т
+            СГРУППИРОВАТЬ ПО
+                Т.Счет.Код,
+                Т.Субконто1{(withInn ? ", Т.Субконто1.ИНН" : "")}
+            """, [Date("Начало", Start(period.From)), Date("Конец", End(period.To)), .. ps], ct);
+        QueryTable t;
+        try { t = await Run(true); }
+        catch (Exception e) when (e is not OperationCanceledException) { t = await Run(false); }
+        int code = t.Index("Код"), party = t.Index("Контрагент"), inn = t.Index("ИНН"), od = t.Index("НачДт"), oc = t.Index("НачКт"),
+            td = t.Index("ОбДт"), tc = t.Index("ОбКт"), cd = t.Index("КонДт"), cc = t.Index("КонКт");
+        return t.Rows.Select(r => new CounterpartyTurnover(Str(r[code]), Str(r[party]), Str(r[inn]), Dec(r[od]), Dec(r[oc]), Dec(r[td]), Dec(r[tc]), Dec(r[cd]), Dec(r[cc])))
+            .Where(x => x.OpenDr != 0 || x.OpenCr != 0 || x.TurnDr != 0 || x.TurnCr != 0 || x.CloseDr != 0 || x.CloseCr != 0)
+            .OrderBy(x => x.Account, StringComparer.Ordinal).ThenBy(x => x.Party, StringComparer.CurrentCulture).ToList();
+    }
+
     static DateTime Start(DateOnly d) => d.ToDateTime(TimeOnly.MinValue);
     static DateTime End(DateOnly d) => d.ToDateTime(new TimeOnly(23, 59, 59));
 

@@ -2,7 +2,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const S = { since: 0, terms: [], termSig: "", selected: new Set(), filter: "all", q: "",
-              keysSig: "", wasBusy: "", subsBuilt: false, outTouched: false };
+              keysSig: "", wasBusy: "", subsBuilt: false, outTouched: false, didoxInit: false };
 
   // ---------- C# ko'prigi
   const wv = window.chrome && window.chrome.webview;
@@ -161,7 +161,7 @@
     if (!a || !b) return toast("Sanani KK.OO.YYYY ko'rinishida to'g'ri kiriting", "err");
     if (a > b) return toast("Boshlanish sanasi tugash sanasidan katta", "err");
     api("start", { d1: toIso(a), d2: toIso(b), subs, terms: [...S.selected], out: $("outDir").value,
-                   skipExist: $("skipExist").checked, skipEmpty: $("skipEmpty").checked }).catch(() => {});
+                   skipExist: $("skipExist").checked, skipEmpty: $("skipEmpty").checked, didox: $("withDidox").checked }).catch(() => {});
   };
   $("stopBtn").onclick = () => api("stop").then(() => { S.stopped = true; toast("To'xtatilmoqda…"); }).catch(() => {});
   $("startBtn").addEventListener("click", () => S.stopped = false);
@@ -177,11 +177,59 @@
     $("doneStats").innerHTML = [["Saqlandi", st.saved, "s-green"], ["Cheki yo'q", st.empty, "s-gray"], ["Avval bor", st.exist, "s-blue"], ["Xatolik", st.err, "s-red"]]
       .map(([t, v, c]) => `<div class="stat ${c}"><b>${v}</b><span>${t}</span></div>`).join("");
     $("donePath").textContent = s.outDir || "";
+    // cheklar bilan birga yuklangan Didox reestri
+    const dd = s.dlDidox, box2 = $("doneDidox");
+    box2.hidden = !dd;
+    if (dd) { box2.className = "done-didox" + (dd.ok ? "" : " bad"); box2.textContent = (dd.ok ? "Didox reestr: " : "Didox reestr yuklanmadi: ") + dd.text; }
+    $("doneSup").hidden = !(dd && dd.ok && dd.suppliers > 0);
+    S.doneTin = dd && dd.tin;
     $("doneModal").hidden = false;
     $("doneOk").focus();
   }
   const closeDone = () => $("doneModal").hidden = true;
   $("doneOk").onclick = closeDone;
+  $("doneSup").onclick = () => { closeDone(); openSuppliers(S.doneTin); };
+
+  // ---------- fakturadagi ta'minotchilar: qaysilari kirimga olinmasin (suv, kommunal to'lovlar…)
+  const SUP = { list: [], off: new Set(), tin: "", q: "" };
+  const money = (v) => (Math.round(v || 0)).toLocaleString("ru-RU").replace(/,/g, " ");
+  async function openSuppliers(tin) {
+    let j;
+    try { j = await api("ikpu.suppliers", { tin: tin || "" }); } catch (_) { return; }
+    SUP.list = j.list || []; SUP.tin = j.tin; SUP.q = "";
+    SUP.off = new Set(SUP.list.filter((x) => x.off).map((x) => x.key));
+    const per = (j.period || "").split("|").map((d) => d.split("-").reverse().join(".")).join(" — ");
+    $("supSub").textContent = `STIR ${j.tin}` + (per ? ` · reestr davri ${per}` : "") + ` · ${SUP.list.length} ta ta'minotchi`;
+    $("supSearch").value = "";
+    renderSup();
+    $("supModal").hidden = false;
+    $("supSearch").focus();
+  }
+  function renderSup() {
+    const q = SUP.q.toLowerCase();
+    const vis = SUP.list.filter((x) => !q || (x.name + " " + x.tin).toLowerCase().includes(q));
+    $("supBody").innerHTML = vis.length ? vis.map((x) => `
+      <tr data-k="${esc(x.key)}" class="${SUP.off.has(x.key) ? "off" : ""}">
+        <td class="c-off"><label class="check" style="margin:0;justify-content:center"><input type="checkbox" ${SUP.off.has(x.key) ? "checked" : ""}><i></i></label></td>
+        <td>${esc(x.name || "—")}</td><td>${esc(x.tin || "—")}</td>
+        <td class="num">${x.docs}</td><td class="num">${x.lines}</td><td class="num">${money(x.sum)}</td>
+      </tr>`).join("") : `<tr><td colspan="6" class="empty">Hech narsa topilmadi</td></tr>`;
+    $("supCount").textContent = `Olinmaydi: ${SUP.off.size} ta`;
+  }
+  $("supSearch").oninput = (e) => { SUP.q = e.target.value.trim(); renderSup(); };
+  $("supBody").onclick = (e) => {
+    const tr = e.target.closest("tr[data-k]"); if (!tr) return;
+    e.preventDefault();
+    const k = tr.dataset.k;
+    SUP.off.has(k) ? SUP.off.delete(k) : SUP.off.add(k);
+    renderSup();
+  };
+  const closeSup = () => $("supModal").hidden = true;
+  $("supClose").onclick = closeSup;
+  $("supCancel").onclick = closeSup;
+  $("supSave").onclick = () => api("ikpu.exclude", { tin: SUP.tin, keys: [...SUP.off] })
+    .then(() => { closeSup(); toast(`Saqlandi: ${SUP.off.size} ta ta'minotchi kirimga olinmaydi — qayta hisoblanmoqda`, "ok"); }).catch(() => {});
+  document.addEventListener("keydown", (e) => { if (!$("supModal").hidden && e.key === "Escape") { e.preventDefault(); closeSup(); } });
   document.addEventListener("keydown", (e) => { if (!$("doneModal").hidden && (e.key === "Enter" || e.key === "Escape")) { e.preventDefault(); closeDone(); } });
 
   // ---------- holat
@@ -193,6 +241,7 @@
       S.subsBuilt = true;
     }
     if (!S.outTouched && document.activeElement !== $("outDir")) $("outDir").value = s.outDir;
+    if (!S.didoxInit) { $("withDidox").checked = s.withDidox !== false; S.didoxInit = true; }
 
     const sig = s.keys.map((k) => k.title).join("|");
     if (sig !== S.keysSig) {
@@ -258,6 +307,6 @@
     } catch (e) { $("status").textContent = "Dastur bilan aloqa yo'q…"; }
     setTimeout(poll, S.wasBusy ? 500 : 900);
   }
-  window.App = { api, toast, esc, hostRpc };
+  window.App = { api, toast, esc, hostRpc, openSuppliers };
   poll().then(() => api("keys").catch(() => {}));
 })();

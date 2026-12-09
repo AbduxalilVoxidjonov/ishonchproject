@@ -15,7 +15,9 @@ import { UnsellablePage } from './pages/UnsellablePage';
 import { EposReceiptsPage } from './pages/EposReceiptsPage';
 import { JournalPage } from './pages/JournalPage';
 import { TodayPage } from './pages/TodayPage';
-import { reportKindIds, type ReportTabId } from './lib/reportKinds';
+import { DocJobPage } from './pages/DocJobPage';
+import { MultiOsvPage } from './pages/MultiOsvPage';
+import { ownPageKinds, reportKindIds, type ReportTabId } from './lib/reportKinds';
 import { directionOf, general, type Direction, type DirectionItem } from './lib/directions';
 import { BasePickerDialog } from './components/BaseSwitcher';
 import { DirectionTabs } from './components/DirectionTabs';
@@ -194,13 +196,9 @@ export default function App() {
     <div className="flex h-full">
       <Sidebar
         section={section}
+        report={report}
         onSection={setSection}
-        activeDirection={full ? directionOf(section, report)?.id ?? null : null}
-        // Yo'nalishga birinchi kirilganda — baza tanlash oynasi; bazasi bor bo'lsa — to'g'ridan-to'g'ri o'z bazasi bilan ochiladi
-        // Baza hali tanlanmagan bo'lsa — avval baza; aks holda yo'nalish shu baza bilan ochiladi (almashtirish — alohida band)
-        onDirection={(d) => (d.id === general.id || dirBase ? openDirection(d) : setPendingDir(d))}
-        dirBase={dirBase}
-        onPickDirBase={() => setSwitching(true)}
+        onReport={openReport}
         onTool={(a) => void run(a)}
         version={state.app.version}
         dark={dark}
@@ -246,7 +244,15 @@ export default function App() {
             />
           )}
           {section === 'today' && <TodayPage selected={selected} onPickBase={() => setSection('bases')} onOpenSettings={() => setSection('help')} onNotify={toast} />}
-          {section === 'reports' && (
+          {section === 'reports' && report === 'multiOsv' && <MultiOsvPage kind="osv" onNotify={toast} />}
+          {section === 'reports' && report === 'vedomost' && <MultiOsvPage kind="vedomost" onNotify={toast} />}
+          {section === 'reports' && report === 'materialCom' && <MultiOsvPage kind="material" onNotify={toast} />}
+          {section === 'reports' && report === 'dtkt' && <MultiOsvPage kind="dtkt" onNotify={toast} />}
+          {section === 'reports' && (report === 'bankPost' || report === 'purchaseFill') && (
+            <DocJobPage kind={report} selected={pageBase}
+              onOpenConnection={() => { const b = pageBase; setSection('help'); if (b) setConnFocus(b.id); }} onCopy={(t) => void copy(t)} onNotify={toast} />
+          )}
+          {section === 'reports' && !ownPageKinds.includes(report) && (
             <ReportsPage kind={report} selected={pageBase}
               onOpenConnection={() => { const b = pageBase; setSection('help'); if (b) setConnFocus(b.id); }} onCopy={(t) => void copy(t)} onNotify={toast} />
           )}

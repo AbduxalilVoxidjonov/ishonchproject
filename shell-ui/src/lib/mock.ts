@@ -99,6 +99,25 @@ export function createMock(): Bridge {
   let comRegistered = false;
   const comStatus = () => `1C 8.3.25.1374 (64-bit) o'rnatilgan. Jami 2 ta platforma topildi. ${comRegistered ? 'COM ro\'yxatdan o\'tgan (64-bit)' : 'COM ro\'yxatdan o\'tmagan — muammo emas: comcntr.dll to\'g\'ridan-to\'g\'ri yuklanadi (administrator kerak emas)'}.`;
 
+  /** Bank o'tkazish / Kirim to'ldirish namunaviy natijasi (bajarishda «Tayyor» → «O'tkazildi»). */
+  const docJobSample = (title: string, write: boolean, docs: [string, string, number, string, string][]) => ({
+    title: `${title} — ${write ? 'natija' : 'tekshiruv'}`,
+    subtitle: write ? `${docs.filter((d) => d[3] === 'ready').length} ta o'tkazildi` : `${docs.filter((d) => d[3] === 'ready').length} ta tayyor, ${docs.filter((d) => d[3] !== 'ready').length} ta qo'lda`,
+    columns: [{ key: 'date', title: 'Sana', kind: 'date' }, { key: 'number', title: '№', kind: 'text' }, { key: 'kind', title: 'Turi', kind: 'text' },
+      { key: 'party', title: 'Kontragent', kind: 'text' }, { key: 'amount', title: 'Summa', kind: 'money' }, { key: 'status', title: 'Holat', kind: 'text' },
+      { key: 'detail', title: 'Nima qilinadi / sabab', kind: 'text' }, { key: 'text', title: 'Izoh', kind: 'text' }],
+    rows: docs.map(([kind, party, amount, st, detail], i) => {
+      const status = write && st === 'ready' ? 'posted' : st;
+      return {
+        date: `2026-11-${String(3 + i).padStart(2, '0')}`, number: String(120 + i), kind, party, amount,
+        status: { ready: 'Tayyor', posted: "O'tkazildi", manual: "Qo'lda" }[status], detail, text: '',
+        _id: `00000000-0000-0000-0000-00000000000${i}`, _ready: status === 'ready', ...(status === 'manual' ? { _tone: 'warn' } : {}),
+      };
+    }),
+    totals: null,
+    notes: ["Sinov rejimi — namunaviy ma'lumot."],
+  });
+
   const methods: Record<string, (a: Record<string, unknown>) => unknown> = {
     'onec.get': (a) => {
       const b = state.bases.find((x) => x.id === Number(a.id))!;
@@ -292,6 +311,34 @@ export function createMock(): Bridge {
       notes: ['2 ta to\'lov: 1 kirim, 1 chiqim. Kodlash: Windows-1251.', '1 ta to\'lovning kontragenti 1C da INN bo\'yicha topilmadi (sariq qatorlar).',
         'Bu oldindan ko\'rish: 1C ga hali hech narsa yozilmadi. «1C da qoralama yaratish» — kontragenti topilganlar uchun o\'tkazilmagan hujjatlar.', 'Sinov rejimi — namunaviy ma\'lumot.'],
     }),
+    'multiOsv.bases': () => state.bases.slice(0, 6).map((b) => ({ id: b.id, firm: b.firm, db: b.db })),
+    'multiOsv.cancel': () => null,
+    'multiOsv.run': (a) => {
+      const ids = a.ids as number[];
+      const rows = ids.map((id, i) => {
+        const b = state.bases.find((x) => x.id === id)!;
+        const ok = i % 4 !== 3;
+        const r = { id, firm: b.firm, db: b.db, status: ok ? 'ok' : 'failed', rows: ok ? 12 + i : 0, closeDr: ok ? 15400000 + i * 1000 : null, closeCr: ok ? 0 : null,
+          error: ok ? null : '1C ga ulanib bo\'lmadi: litsenziya yo\'q', seconds: 8 + i };
+        emit('multiOsv.progress', r);
+        return r;
+      });
+      return { rows, file: { path: `C:\Users\Hujjatlar\Ishonch\Hisobotlar\ОСВ ${a.account}.xlsx`, name: `ОСВ ${a.account} (${ids.length} firma).xlsx`, sentToTelegram: false } };
+    },
+    'bankPost.rules': () => { notice('Sinov rejimi: qoidalar fayli Bloknotda ochiladi'); return null; },
+    'automation.cancel': () => null,
+    'purchase.warehouses': () => ['Основной склад', 'Markirovka', 'Bez markirovka', 'Mebel'],
+    'bankPost.run': (a) => docJobSample("Bank o'tkazish", !!a.ids, [
+      ['Kirim', 'Uzcard SmartVista', 1250000, 'ready', "qoida «smartvista»; Вид операции: «Оплата от покупателя» → «Поступления от продаж по платежным картам…»; Счет расчетов: «» → «5720»"],
+      ['Chiqim', 'Услуга банка', 15000, 'ready', 'qoida «комиссия за»; Статья ДДС: «» → «Расходы на услуги банков»'],
+      ['Chiqim', 'Green Market', 3400000, 'ready', 'namuna 112 (14.10.2026): ДоговорКонтрагента=Основной договор, СтатьяДвиженияДенежныхСредств=Оплата поставщикам'],
+      ['Kirim', 'Янги Хамкор', 800000, 'manual', "bu kontragentning oldingi o'tkazilgan hujjati yo'q — namuna topilmadi"],
+    ]),
+    'purchase.run': (a) => docJobSample("Kirim to'ldirish", !!a.ids, [
+      ['Kirim', 'Green Market', 5600000, 'ready', `tovar (4 qator, markirovkali) → sklad «${String(a.marked) || 'Markirovka'}»; bo'linma «${String(a.division)}»`],
+      ['Kirim', 'Mebel Lux', 2100000, 'ready', `tovar (2 qator, mebel) → sklad «${String(a.furniture) || String(a.unmarked)}»`],
+      ['Kirim', 'IT Servis', 900000, 'manual', "bu kontragentning oxirgi 3 oyda o'tkazilgan xizmatli kirimi yo'q — hisoblarni qo'lda kiriting"],
+    ]),
     'state.get': () => structuredClone(state),
     'base.select': (a) => { state.selectedId = Number(a.id); return null; },
     'base.unselect': () => { state.selectedId = null; return null; },
