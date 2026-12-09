@@ -31,8 +31,6 @@ Chek qatori: `classCode` (IKPU, 17 raqam), `packageCode`, `name`, `price` (tiyin
 
 ## Ishonch dagi oqim (tugma 1C panelida)
 
-Batafsil va to'liq qo'llanma: `fiskal/EPOS fiskallash integratsiya.md`.
-
 Asosiy oqim: Markirovka panelidagi **E-POS orqali sotish** tugmasi (faqat Ishonch dasturida ko'rinadi) tayyor chekni dastur oynasiga uzatadi. Quyidagi bandlar shu oyna ichidagi amallar.
 
 ## Oyna ichidagi amallar
