@@ -250,7 +250,7 @@ public sealed class UzposClient : IDisposable
     /// <summary>
     /// Qaytarish (vozvrat) cheki: sotuvdagi qatorlar aynan shu holida va asl chek ma'lumoti (refundInfo: terminalId, receiptSeq,
     /// dateTime, fiscalSign — sotuv javobidan). HAQIQIY fiskal hujjat yaratadi. Noto'g'ri refundInfo bo'lsa fiskal modul rad etadi
-    /// (chek yaratilmaydi). Hujjat: fiskal/EPOS fiskallash integratsiya.md, 12-bo'lim.
+    /// (chek yaratilmaydi).
     /// </summary>
     public async Task<SaleResult> RefundAsync(IReadOnlyList<SaleItem> items, long cashTiyin, long cardTiyin, SaleResult original,
         string? externalId, bool confirmRealFiscalReceipt)
