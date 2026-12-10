@@ -96,6 +96,10 @@ export function createMock(): Bridge {
   };
   const creds = new Map<number, { user: string; password: string | null; remember: boolean; mode: 'auto' | 'com' | 'odata' | 'web'; comServer: string; comBase: string }>(
     [[1, { user: 'Абдуллаев Ш.', password: 'x', remember: true, mode: 'auto', comServer: '', comBase: '' }]]);
+  const mockKeys = [
+    { serial: 'ABC123', title: '308808782 — STEP TOWARDS A BRIGHTER FUTURE MCHJ', file: 'DS308808782', expired: false, hasPassword: true, active: true },
+    { serial: 'DEF456', title: '307500210 — BIG WORLD RETAIL MCHJ', file: 'DS307500210', expired: false, hasPassword: false, active: false },
+  ];
   let comRegistered = false;
   const comStatus = () => `1C 8.3.25.1374 (64-bit) o'rnatilgan. Jami 2 ta platforma topildi. ${comRegistered ? 'COM ro\'yxatdan o\'tgan (64-bit)' : 'COM ro\'yxatdan o\'tmagan — muammo emas: comcntr.dll to\'g\'ridan-to\'g\'ri yuklanadi (administrator kerak emas)'}.`;
 
@@ -366,6 +370,10 @@ export function createMock(): Bridge {
       notice(a.token ? 'Sinov rejimi: yangilash paroli saqlandi' : 'Sinov rejimi: yangilash paroli o\'chirildi');
       return null;
     },
+    'keys.list': () => ({ keys: mockKeys.map((k) => ({ ...k })), error: '' }),
+    'keys.save': (a) => { const k = mockKeys.find((x) => x.serial === a.serial); if (k) k.hasPassword = true; notice('Sinov rejimi: kalit paroli saqlandi'); return null; },
+    'keys.active': (a) => { const k = mockKeys.find((x) => x.serial === a.serial); if (k) k.active = !!a.active; return null; },
+    'keys.remove': (a) => { const k = mockKeys.find((x) => x.serial === a.serial); if (k) k.hasPassword = false; return null; },
     'update.install': () => { notice('Sinov rejimi: yangilanish o\'rnatiladi'); return null; },
     'help.run': (a) => { notice(`Sinov rejimi: yordam — ${a.action}`); return null; },
     'clipboard.copy': () => null,

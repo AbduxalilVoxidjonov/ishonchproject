@@ -116,6 +116,21 @@ export interface OneCInfo {
 /** C#: ShellProtocol.OneCModes */
 export type OneCMode = 'auto' | 'com' | 'odata' | 'web';
 
+export interface KeyPasswordInfo {
+  serial: string;
+  title: string;
+  file: string;
+  expired: boolean;
+  hasPassword: boolean;
+  /** «Doim ishlatiladi»: olingan bo'lsa kalit dasturning boshqa joylarida ko'rinmaydi. */
+  active: boolean;
+}
+
+export interface KeyPasswords {
+  keys: KeyPasswordInfo[];
+  error: string;
+}
+
 export interface OneCTest {
   ok: boolean;
   message: string;

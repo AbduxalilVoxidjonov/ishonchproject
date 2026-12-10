@@ -95,6 +95,34 @@ public sealed class SoliqCabinetHost : IDisposable
                         if (old?.LoggedIn == true) OldRun(ct => OldLoadAsync(ct));
                     }
                     return Ok();
+                case "autoGet": return new { ok = true, auto = KabinetAuto.Snapshot() };
+                case "autoSave":
+                    {
+                        var times = msg.TryGetProperty("times", out var tj) && tj.ValueKind == JsonValueKind.Array ? tj.EnumerateArray().Select(x => x.GetString() ?? "") : [];
+                        KabinetAuto.SetEnabled(msg.TryGetProperty("enabled", out var en) && en.ValueKind == JsonValueKind.True, times, !msg.TryGetProperty("remember", out var rm) || rm.ValueKind != JsonValueKind.False);
+                        return Ok();
+                    }
+                case "autoFirm":
+                    {
+                        var serial = S(msg, "serial");
+                        EImzoCert c;
+                        lock (gate) c = keys.FirstOrDefault(k => k.Serial == serial) ?? throw new InvalidOperationException("Kalit topilmadi — kalitlar ro'yxatini yangilang");
+                        string? pw = msg.TryGetProperty("password", out var pj) && pj.ValueKind == JsonValueKind.String ? pj.GetString() : null;
+                        KabinetAuto.SetFirm(c, KeyTitle(c), !msg.TryGetProperty("on", out var onj) || onj.ValueKind != JsonValueKind.False, pw);
+                        return Ok();
+                    }
+                case "autoRemove": KabinetAuto.RemoveFirm(S(msg, "serial")); return Ok();
+                case "autoRun":
+                    {
+                        var serials = new List<string>();
+                        if (msg.TryGetProperty("serial", out var sj) && sj.ValueKind == JsonValueKind.String) serials.Add(sj.GetString() ?? "");
+                        if (msg.TryGetProperty("serials", out var sa) && sa.ValueKind == JsonValueKind.Array) serials.AddRange(sa.EnumerateArray().Select(x => x.GetString() ?? ""));
+                        if (serials.Count == 0 && !KabinetAuto.Get().Firms.Any(f => f.On && f.Pw.Length > 0)) return Fail("Parol saqlangan firma yo'q — «Avto-yangilash» oynasida firma va kalit parolini qo'shing");
+                        if (!KabinetAuto.RunNow(serials)) return Fail("Avtomatik yangilash allaqachon ketmoqda");
+                        return Ok();
+                    }
+                case "actAll": return ActAll();
+                case "autoStop": KabinetAuto.Cancel(); return Ok();
                 case "oldView": return await OldViewAsync(S(msg, "path"));
                 case "oldExport": return await OldExportAsync(S(msg, "id"), S(msg, "name"));
                 default: return Fail("noma'lum so'rov");
@@ -105,6 +133,25 @@ public sealed class SoliqCabinetHost : IDisposable
             return Fail(e.Message);
         }
         finally { await Task.CompletedTask; }
+    }
+
+    /// <summary>Barcha saqlangan firmalar (va hozir kirilgan firma) solishtirma dalolatnomasi — keshdan; olinmaganlari has=false.</summary>
+    object ActAll()
+    {
+        int y;
+        (string Name, string Tin)? u;
+        lock (gate) { y = year; u = user; }
+        var list = KabinetAuto.Get().Firms.Select(f => (f.Serial, f.Title, f.Tin, HasPw: f.Pw.Length > 0)).ToList();
+        if (u is { } cu && cu.Tin.Length > 0 && !list.Any(f => f.Tin == cu.Tin)) list.Add(("", cu.Name, cu.Tin, false));
+        return new
+        {
+            ok = true, year = y,
+            firms = list.Select(f =>
+            {
+                var e = f.Tin.Length > 0 ? KabinetCache.Load(f.Tin).Get($"act:{y}") : null;
+                return new { serial = f.Serial, title = f.Title, tin = f.Tin, file = KabinetAuto.Get().Firms.FirstOrDefault(x => x.Serial == f.Serial && f.Serial.Length > 0)?.File ?? "", hasPw = f.HasPw, has = e is not null, at = e is null ? null : Stamp(e.At), data = e?.Data() };
+            }).ToList(),
+        };
     }
 
     static object Ok() => new { ok = true };
@@ -125,18 +172,19 @@ public sealed class SoliqCabinetHost : IDisposable
                 {
                     var t = KeyTitle(k);
                     seen[t] = seen.GetValueOrDefault(t) + 1;
-                    return new { i, title = seen[t] == 1 ? t : $"{t} ({seen[t]})", expired = k.IsExpired(now) };
+                    return new { i, serial = k.Serial, file = k.Name, title = seen[t] == 1 ? t : $"{t} ({seen[t]})", expired = k.IsExpired(now) };
                 }),
                 login, cur = curKey, user = user is { } u ? new { name = u.Name, tin = u.Tin } : null,
                 // kirish ketayotganda keshdagi ma'lumot ko'rsatiladi
                 preview = login == "progress" && sections.Count > 0,
                 busy = busyKind.Length > 0, busyKind, status, error = lastError, ver, year,
+                auto = new { running = KabinetAuto.Running, firms = KabinetAuto.Get().Firms.Count },
                 old = new { login = oldLogin, busy = oldBusy, status = oldStatus, error = oldError, year = oldYear, captcha = oldCaptcha, captchaError = oldCaptchaError },
             };
         }
     }
 
-    static string KeyTitle(EImzoCert c)
+    internal static string KeyTitle(EImzoCert c)
     {
         static string N(string s) => string.Join(' ', s.ToUpperInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         var org = N(c.Org);
@@ -195,12 +243,20 @@ public sealed class SoliqCabinetHost : IDisposable
                 lock (gate) user = (cert.Org.Length > 0 ? cert.Org : cert.Person, tin0);
                 Preload(tin0);
             }
-            status = "E-IMZO oynasida kalit parolini kiriting...";
             api?.Dispose();
             api = new SoliqChecksApi(m => status = m);
-            JsonObject acc;
-            try { acc = await api.LoginAsync(cert, ct); }
-            catch { lock (gate) login = "out"; throw; }
+            JsonObject? acc = null;
+            if (tin0.Length > 0)
+            {
+                status = "Saqlangan sessiya tekshirilmoqda...";
+                acc = await api.TryRestoreAsync(tin0, ct);
+            }
+            if (acc is null)
+            {
+                status = "E-IMZO oynasida kalit parolini kiriting...";
+                try { acc = await api.LoginAsync(cert, ct); }
+                catch { lock (gate) login = "out"; throw; }
+            }
             var name = (acc["companyName"] ?? acc["name"] ?? acc["fullName"])?.ToString() is { Length: > 0 } nm ? nm : cert.Org;
             var tin = acc["tin"]?.ToString() is { Length: > 0 } tn ? tn : cert.OrgTin.Length > 0 ? cert.OrgTin : cert.Pinfl;
             lock (gate) { user = (name, tin); login = "in"; this.cert = cert; }
@@ -243,7 +299,7 @@ public sealed class SoliqCabinetHost : IDisposable
         if (c is null) return;
         foreach (var k in new[] { "debt", "taxes", "profile", "facturas", "edocs", "autocameral", "terminals", "branches", "certificates", "accounts" })
             if (tin is not null && c.Get(k) is { } e) PutEntry(k, e);
-        foreach (var (k, ck) in new[] { ("payments", $"payments:{year}"), ("reports", $"reports:{oldYear}") })
+        foreach (var (k, ck) in new[] { ("payments", $"payments:{year}"), ("act", $"act:{year}"), ("reports", $"reports:{oldYear}") })
         {
             if (c.Get(ck) is { } e) PutEntry(k, e);
             else lock (gate) { sections.Remove(k); ver++; }
@@ -384,6 +440,7 @@ public sealed class SoliqCabinetHost : IDisposable
             case "certificates": await Cached("certificates", "certificates", (a, c) => First(a, c, "/certificate-api/yur/certificates?page=1&size=50", "/certificate-api/yur/certificates"), force, ct, maxAge: Day); break;
             case "accounts": await Cached("accounts", "accounts", (a, c) => a.JsonAsync("/payment-api/payments/senderaccount", c, new { lang = "uz_latn" }), force, ct, maxAge: Day); break;
             case "payments": await LoadPaymentsAsync(force, ct); break;
+            case "act": await LoadActAsync(force, ct); break;
             default: throw new InvalidOperationException("Noma'lum bo'lim: " + key);
         }
     }
@@ -395,8 +452,65 @@ public sealed class SoliqCabinetHost : IDisposable
     {
         if (setStatus) status = $"{year} yil ma'lumotlari olinmoqda...";
         // solishtirma dalolatnoma (np25) avtomatik so'ralmaydi: har chaqiruv soliq tomonida yangi so'rov yozuvini yaratadi
-        await LoadPaymentsAsync(force, ct);
+        await Task.WhenAll(LoadPaymentsAsync(force, ct), LoadActAsync(force, ct));
         lock (gate) { loadedAt = DateTime.Now; ver++; }
+    }
+
+    /// <summary>Solishtirma dalolatnoma / shaxsiy hisobvaraq (KLS) bo'yicha ko'riladigan soliq turlari kodlari.</summary>
+    public static readonly int[] ActCodes = [1, 32, 36, 46, 44, 53, 52, 101, 29, 137, 138, 130, 181, 199];
+
+    /// <summary>
+    /// Hududlar va soliq turlari bo'yicha shaxsiy hisobvaraq (my.soliq.uz «Solishtirma dalolatnomasi»): har (hudud, tuman, soliq turi)
+    /// uchun yil bo'yicha operatsiyalar. Faqat ActCodes dagi turlar; ma'lumoti yo'q turlar o'tkazib yuboriladi.
+    /// </summary>
+    Task<bool> LoadActAsync(bool force, CancellationToken ct)
+    {
+        var y = year;
+        return Cached("act", $"act:{y}", async (a, c) =>
+        {
+            var na2 = await a.JsonAsync("/kls-api/yur-kls/na2", c) as JsonArray ?? [];
+            var seen = new HashSet<string>();
+            var groups = new JsonArray();
+            foreach (var n in na2)
+            {
+                if (!int.TryParse(n?["ns10Code"]?.ToString(), out var r10) || !int.TryParse(n?["ns11Code"]?.ToString(), out var r11) || !int.TryParse(n?["code"]?.ToString(), out var code)) continue;
+                if (!ActCodes.Contains(code) || !seen.Add($"{r10}/{r11}/{code}")) continue;
+                JsonNode? j;
+                try { j = await a.JsonAsync("/kls-api/yur-kls/full", c, new { ns10Code = r10, ns11Code = r11, unit = 1, year = y, na2Code = code }); }
+                catch (SoliqChecksException e) when (!e.Message.Contains("401")) { continue; } // «Bu tumanda ma'lumot yo'q»
+                if (j?["data"] is not JsonArray rows || rows.Count == 0) continue;
+                groups.Add(new JsonObject
+                {
+                    ["ns10Code"] = r10, ["ns11Code"] = r11, ["na2Code"] = code,
+                    ["na2Name"] = n?["name"]?.DeepClone(), ["rows"] = rows.DeepClone(),
+                });
+            }
+            return new JsonObject { ["year"] = y, ["groups"] = groups };
+        }, force, ct, maxAge: force ? null : TimeSpan.FromHours(1));
+    }
+
+    /// <summary>
+    /// Avtomatik yangilash (oynasiz): kalit bilan kiradi (saqlangan parol E-IMZO oynasiga o'zi kiritiladi), barcha bo'limlarni
+    /// belgisiga qarab yangilaydi va keshga yozadi. Tugagach sessiya yopiladi.
+    /// </summary>
+    public async Task AutoRefreshAsync(EImzoCert cert, Action<string> progress, CancellationToken ct)
+    {
+        api = new SoliqChecksApi(progress);
+        var tin0 = cert.OrgTin.Length > 0 ? cert.OrgTin : cert.Pinfl;
+        JsonObject? acc = null;
+        if (tin0.Length > 0) { progress("Saqlangan sessiya tekshirilmoqda..."); acc = await api.TryRestoreAsync(tin0, ct); }
+        if (acc is null)
+        {
+            api.SessionTin = tin0;
+            acc = await api.LoginAsync(cert, ct);
+        }
+        var tin = acc["tin"]?.ToString() is { Length: > 0 } tn ? tn : cert.OrgTin.Length > 0 ? cert.OrgTin : cert.Pinfl;
+        var name = (acc["companyName"] ?? acc["name"] ?? acc["fullName"])?.ToString() is { Length: > 0 } nm ? nm : cert.Org;
+        lock (gate) { user = (name, tin); login = "in"; }
+        cache = KabinetCache.Load(tin);
+        progress("Ma'lumotlar olinmoqda...");
+        await LoadAllAsync(ct, force: false);
+        Log.Write($"kabinet-avto: {tin} yangilandi");
     }
 
     Task<bool> LoadPaymentsAsync(bool force, CancellationToken ct)

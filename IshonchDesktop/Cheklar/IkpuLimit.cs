@@ -10,8 +10,12 @@ namespace IshonchDesktop.Cheklar;
 /// Kirimdagi bitta IKPU: nomi, 1C kodlari, oyma-oy kirim (oy → shu oydagi kirim miqdori). Didox reestridan o'qilganda —
 /// kunma-kun kirim (Days: «yyyy-MM-dd» → miqdor; shu sanadan boshlab sotish mumkin) va kelgan markirovka kodlari (Marks).
 /// </summary>
+/// <summary>Faktura (Didox) bo'yicha bitta hujjat qatori: sana, hujjat №, kontragent, shu IKPU dan miqdor.</summary>
+public sealed record FakDoc(string Day, string No, string Partner, double Q);
+
 public sealed class KirimItem
 {
+    public List<FakDoc> Docs { get; } = [];
     public string Name { get; set; } = "";
     public SortedSet<string> Codes { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, double> K { get; } = new(StringComparer.Ordinal);
@@ -47,7 +51,8 @@ public sealed record IkpuRow(
     bool Missing, IReadOnlyList<string> Fms,
     string Kind = "u", Dictionary<string, double[]>? ByFm = null, Dictionary<string, int[]>? ByFmN = null,
     string From = "", double DayOver = 0, IReadOnlyDictionary<string, double>? Days = null, int MkKirim = 0, int MkIn = 0, int MkOut = 0,
-    double Open = 0, double[]? Ost = null, double[]? Ch = null, double TotCh = 0, IReadOnlyDictionary<string, double>? ChDays = null);
+    double Open = 0, double[]? Ost = null, double[]? Ch = null, double TotCh = 0, IReadOnlyDictionary<string, double>? ChDays = null,
+    IReadOnlyList<FakDoc>? ChDocs = null, IReadOnlyList<FakDoc>? KDocs = null);
 
 public sealed record IkpuResult(
     IReadOnlyList<string> Months, IReadOnlyList<string> MonthTitles, string AllFrom, string AllTo, string P1, string P2,
@@ -74,6 +79,8 @@ public static class IkpuLimit
     public static readonly string[] MonthsUz =
         ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul", "Avgust", "Sentyabr", "Oktyabr", "Noyabr", "Dekabr"];
     const double Eps = 1e-9;
+    /// <summary>Yaxlitlash xatosi (0,001 gacha) oshish hisoblanmaydi — «+0» qizil bo'lib qolmasin.</summary>
+    internal const double Tol = 0.0015;
     static readonly Regex IkpuRe = new(@"^\d{17}$", RegexOptions.CultureInvariant);
 
     // ---------------------------------------------------------------- yordamchilar
@@ -217,6 +224,7 @@ public static class IkpuLimit
                 m.Marks.UnionWith(it.Marks);
                 foreach (var (k, v) in it.K) m.K[k] = m.K.GetValueOrDefault(k) + v;
                 foreach (var (k, v) in it.Days) m.Days[k] = m.Days.GetValueOrDefault(k) + v;
+                m.Docs.AddRange(it.Docs);
             }
         var sup = got.SelectMany(g => g.Suppliers ?? []).GroupBy(x => x.Key, StringComparer.Ordinal)
             .Select(g => new KirimSupplier(g.Key, g.First().Tin, g.FirstOrDefault(x => x.Name.Length > 0)?.Name ?? "", g.Sum(x => x.Docs), g.Sum(x => x.Lines), Math.Round(g.Sum(x => x.Sum), 2)))
@@ -378,6 +386,7 @@ public static class IkpuLimit
             var mo = day[..7];
             it.K[mo] = it.K.GetValueOrDefault(mo) + q;
             it.Days[day] = it.Days.GetValueOrDefault(day) + q;
+            AddDoc(it.Docs, new FakDoc(day, Str(At(row, cNo)), pName.Length > 0 ? pName : pTin, q));
             var nm = Str(At(row, cIkName));
             if (nm.Length == 0) nm = Str(At(row, cName));
             if (nm.Length > 0 && it.Name.Length == 0) it.Name = string.Join(' ', nm.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
@@ -393,6 +402,14 @@ public static class IkpuLimit
         var suppliers = sup.Select(kv => new KirimSupplier(kv.Key, kv.Value.Tin, kv.Value.Name, kv.Value.Docs.Count, kv.Value.Lines, Math.Round(kv.Value.Sum, 2)))
             .OrderByDescending(x => x.Sum).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         return new KirimData(items, DidoxFormat, sheet, true, note, suppliers);
+    }
+
+    /// <summary>Bir xil hujjat (sana + № + kontragent) qatorlari bitta qilib qo'shiladi.</summary>
+    static void AddDoc(List<FakDoc> docs, FakDoc d)
+    {
+        for (var i = docs.Count - 1; i >= 0 && i >= docs.Count - 20; i--)
+            if (docs[i].Day == d.Day && docs[i].No == d.No && docs[i].Partner == d.Partner) { docs[i] = docs[i] with { Q = docs[i].Q + d.Q }; return; }
+        docs.Add(d);
     }
 
     /// <summary>«04.12.2026» / sana → «2026-12-04».</summary>
@@ -569,6 +586,65 @@ public static class IkpuLimit
         return new SalesData(lines, files.Count, bad, ignored);
     }
 
+    /// <summary>Asl chek faylidagi qator (barcha ustunlari bilan), ustunlar xaritasi va sarlavha qatori.</summary>
+    public sealed record RawCheck(object?[] Row, Dictionary<string, int> Cols, object?[] Header, int VatCol, string Src);
+
+    /// <summary>
+    /// Berilgan «Маҳсулот Идси» lar bo'yicha asl chek qatorlarini (barcha ustunlari bilan) papkadagi fayllardan topadi —
+    /// o'zgartirish Exceli yuklab olingan chek faylidagi ko'rinishda chiqishi uchun.
+    /// </summary>
+    public static Dictionary<string, RawCheck> LoadRawRows(string folder, IReadOnlySet<string> ids, CancellationToken ct = default)
+    {
+        var res = new Dictionary<string, RawCheck>(StringComparer.Ordinal);
+        if (ids.Count == 0 || !Directory.Exists(folder)) return res;
+        var files = new List<string>();
+        void Walk(string dir)
+        {
+            foreach (var f in Directory.EnumerateFiles(dir, "*.xlsx"))
+            {
+                var n = Path.GetFileName(f);
+                if (!n.StartsWith("~$", StringComparison.Ordinal) && !n.StartsWith("IKPU_", StringComparison.Ordinal)) files.Add(f);
+            }
+            foreach (var d in Directory.EnumerateDirectories(dir))
+                if (!Path.GetFileName(d).StartsWith("_IKPU", StringComparison.Ordinal)) Walk(d);
+        }
+        Walk(folder);
+        files.Sort(StringComparer.Ordinal);
+        foreach (var p in files)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                foreach (var (_, rows) in Sheets(p))
+                {
+                    Dictionary<string, int>? cols = null;
+                    object?[] header = [];
+                    var vat = -1;
+                    foreach (var row in rows)
+                    {
+                        if (cols is null)
+                        {
+                            cols = CheckHeader(row);
+                            if (cols is not null)
+                            {
+                                header = row;
+                                var hs = row.Select(HKey).ToArray();
+                                vat = Array.FindIndex(hs, h => h.StartsWith("ққссумм", StringComparison.Ordinal) || h.StartsWith("ндссумм", StringComparison.Ordinal));
+                            }
+                            continue;
+                        }
+                        if (!cols.TryGetValue("id", out var ci) || ci >= row.Length) continue;
+                        var lid = Str(row[ci]);
+                        if (lid.Length > 0 && ids.Contains(lid) && !res.ContainsKey(lid)) res[lid] = new RawCheck((object?[])row.Clone(), cols, header, vat, Path.GetRelativePath(folder, p));
+                    }
+                }
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ExcelDataReader.Exceptions.ExcelReaderException) { }
+            if (res.Count >= ids.Count) break;
+        }
+        return res;
+    }
+
     /// <summary>«26.08.2026 14:21:41» → «2026-08-26 14:21:41» (to'g'ri tartiblash uchun).</summary>
     public static string DKey(string d)
     {
@@ -595,7 +671,7 @@ public static class IkpuLimit
         return res;
     }
 
-    static string SaleKey(SaleLine l)
+    internal static string SaleKey(SaleLine l)
     {
         var k = DKey(l.D);
         return k.Length >= 10 && char.IsAsciiDigit(k[0]) && k[4] == '-' ? k : l.M + "-01";
@@ -730,7 +806,7 @@ public static class IkpuLimit
             }
             var mn = double.PositiveInfinity;
             for (var i = len - 1; i >= 0; i--) { mn = Math.Min(mn, Q[i]); L[i] = mn; }
-            List<(string M, double V)> negView = !hasK || missing ? [] : idx.Where(i => Q[i] < -Eps).Select(i => (M: months[i], V: -Q[i])).ToList();
+            List<(string M, double V)> negView = !hasK || missing ? [] : idx.Where(i => Q[i] < -Tol).Select(i => (M: months[i], V: -Q[i])).ToList();
             // Kunma-kun (Didox reestri): kirim o'z sanasidan boshlab hisobga olinadi — undan oldingi chekdagi sotuv qoldiqni minusga tushiradi
             string from = "";
             double dayOver = 0;
@@ -749,7 +825,7 @@ public static class IkpuLimit
                 foreach (var e in ev)
                 {
                     bal += e.V;
-                    if (bal < -Eps) { dayOver = Math.Max(dayOver, -bal); dayBad.Add(e.M); bal = 0; }   // minus keyingi kunlarga o'tmaydi
+                    if (bal < -Tol) { dayOver = Math.Max(dayOver, -bal); dayBad.Add(e.M); bal = 0; }   // minus keyingi kunlarga o'tmaydi
                 }
                 dayOver = R3(dayOver);
             }
@@ -768,7 +844,8 @@ public static class IkpuLimit
                 kind, byFm.GetValueOrDefault(ik) ?? [], byFmN.GetValueOrDefault(ik) ?? [],
                 from, dayOver, it is { Days.Count: > 0 } ? new Dictionary<string, double>(it.Days) : null, it?.Marks.Count ?? 0, mkIn, mkOut,
                 open, ost is null ? null : Pick(ost), chiqim is null ? null : Pick(CH), R3(CH.Sum()),
-                ot is { Days.Count: > 0 } ? new Dictionary<string, double>(ot.Days) : null));
+                ot is { Days.Count: > 0 } ? new Dictionary<string, double>(ot.Days) : null,
+                ot is { Docs.Count: > 0 } ? ot.Docs.ToList() : null, it is { Docs.Count: > 0 } ? it.Docs.ToList() : null));
         }
 
         var over = rows.Where(r => r.OverMonths.Count > 0).ToList();

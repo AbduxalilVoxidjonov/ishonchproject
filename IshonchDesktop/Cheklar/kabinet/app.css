@@ -160,3 +160,75 @@ tfoot td { font-weight: 700; background: #f8fafc; position: sticky; bottom: 0; }
 .pay-foot { text-align: right; font-size: 13px; margin-top: 10px; }
 .box-head select#payYear { margin-right: 4px; }
 .tbl-wrap.flat { max-height: none; }
+
+/* solishtirma dalolatnoma */
+.top-right { display: flex; align-items: center; gap: 8px; }
+.auto-dot { width: 8px; height: 8px; border-radius: 50%; background: #34d399; box-shadow: 0 0 0 3px rgba(52,211,153,.25); }
+.auto-dot.run { background: #fbbf24; animation: pulse 1s infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+.act-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.act-filters select { height: 34px; border-radius: 9px; border: 1px solid var(--line); background: var(--field); padding: 0 8px; max-width: 320px; }
+.tbl-wrap.act, .act-sum .tbl-wrap { overflow-x: auto; overflow-y: visible; max-height: none; }
+.tbl-wrap.act td.z { color: #b6c0cc; }
+tr.saldo td { background: #f0fdfa; font-weight: 600; }
+.act-sum { margin-bottom: 14px; }
+
+/* avto-yangilash oynasi */
+.auto-modal { width: min(860px, 94vw); max-height: 90vh; display: flex; flex-direction: column; padding: 18px 20px; text-align: left; }
+.am-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.am-body { overflow: auto; display: flex; flex-direction: column; gap: 14px; padding-right: 2px; }
+.am-sec { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: #fff; }
+.am-sec h3 { margin: 0 0 8px; font-size: 13px; color: var(--muted); font-weight: 650; text-transform: uppercase; letter-spacing: .03em; }
+.am-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.switch { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+.times { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.time-chip { display: inline-flex; align-items: center; gap: 4px; background: var(--accent-soft); border-radius: 9px; padding: 3px 4px 3px 8px; }
+.time-chip input { border: 0; background: transparent; font: inherit; font-weight: 650; color: var(--accent-h); width: 104px; }
+.time-chip button { width: 22px; height: 22px; border-radius: 6px; color: var(--muted); }
+.time-chip button:hover { background: #fff; color: var(--red); }
+.am-firm { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line2); }
+.am-firm:first-of-type { border-top: 0; }
+.am-firm .t { font-weight: 650; }
+.am-firm .s { font-size: 12px; color: var(--muted); }
+.am-firm .s .bad { color: var(--red); }
+.am-firm .s .good { color: var(--green); }
+.am-firm input[type=password], .am-add select, .am-add input { height: 34px; border-radius: 9px; border: 1px solid var(--line); background: var(--field); padding: 0 10px; font: inherit; }
+.am-firm .acts { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.mini-btn { height: 30px; padding: 0 10px; border-radius: 8px; background: var(--field); border: 1px solid var(--line); font-weight: 600; font-size: 12.5px; }
+.mini-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-h); }
+.mini-btn.danger:hover:not(:disabled) { border-color: var(--red); color: var(--red); }
+.am-add { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.am-add select { flex: 1; min-width: 220px; }
+.am-note { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.tbl-wrap.act td { white-space: nowrap; }
+.tbl-wrap.act td.wrapc { white-space: normal; min-width: 200px; max-width: 280px; line-height: 1.3; overflow-wrap: anywhere; }
+.act-filters input[type=date] { height: 34px; border-radius: 9px; border: 1px solid var(--line); background: var(--field); padding: 0 8px; font: inherit; }
+.sumtbl td.ind { padding-left: 26px; }
+.sumtbl tr.dist td { background: #f0fdfa; font-weight: 650; }
+.sumtbl tr.firm td { background: var(--side); color: #fff; font-weight: 650; }
+.sumtbl tr.firm td .money, .sumtbl tr.firm td span { color: #fff; }
+
+/* katakli jadval: har katak chegarali, qatorlar navbat bilan och yashil */
+.tbl-wrap.act table { border-collapse: collapse; }
+.tbl-wrap.act th, .tbl-wrap.act td { border: 1px solid #dbe4ea; }
+.tbl-wrap.act th { background: #eef3f6; }
+.tbl-wrap.act tbody tr:nth-child(even) td { background: #ecfdf3; }
+.tbl-wrap.act tbody tr:nth-child(odd) td { background: #fff; }
+.sumtbl tr.dist td { background: #d1f5e0 !important; }
+.sumtbl tr.firm td { background: var(--side) !important; }
+.sumtbl tbody tr:not(.dist):not(.firm):nth-child(even) td { background: #ecfdf3; }
+.pg-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.pg-bar .pager { margin: 0; }
+.pg-size select { height: 32px; border-radius: 8px; border: 1px solid var(--line); background: var(--field); padding: 0 6px; margin: 0 4px; }
+.sumtbl th.sth { vertical-align: bottom; min-width: 96px; max-width: 150px; white-space: normal; line-height: 1.25; }
+.sumtbl th.sth span { font-weight: 500; font-size: 11px; color: var(--muted); }
+.sumtbl td.tot { font-weight: 650; background: #d1f5e0 !important; }
+.sumtbl td.ind0 { font-weight: 600; white-space: nowrap; }
+.tbl-wrap.act td.frz, .tbl-wrap.act th.frz { position: sticky; z-index: 3; }
+.tbl-wrap.act th.frz { z-index: 4; background: #eef3f6; }
+.tbl-wrap.act td.frz-last, .tbl-wrap.act th.frz-last { box-shadow: 3px 0 4px -2px rgba(15,23,42,.25); }
+.topscroll { overflow-x: auto; overflow-y: hidden; height: 14px; margin-bottom: 2px; }
+.sumtbl td.seq { width: 44px; text-align: center; color: var(--muted); }
+.sumtbl td.firmc { white-space: nowrap; color: var(--muted); font-size: 12.5px; }
+.sumtbl th.mh { color: var(--accent-h); }
+.sumtbl th.sth:not(.mh) { border-left: 2px solid #cfe3df; }

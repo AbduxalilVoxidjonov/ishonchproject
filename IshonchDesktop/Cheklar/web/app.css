@@ -454,3 +454,5 @@ body.ik-full { overflow: hidden; }
 @media (max-width: 760px) { .ed-grid { grid-template-columns: 1fr; } }
 .ed-warn { padding: 12px 14px; border-radius: 12px; border: 1px solid #f59e0b; background: #fef3c7; color: #92400e; font-size: 13px; line-height: 1.5; }
 .ed-warn b { color: #78350f; }
+
+#ikPlan.on { background: var(--accent-soft, #e3f5f0); border-color: var(--accent); color: var(--accent-h); font-weight: 650; }

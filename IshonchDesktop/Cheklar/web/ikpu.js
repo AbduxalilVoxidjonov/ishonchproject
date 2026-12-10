@@ -96,8 +96,33 @@ ${ik.kirim}` : t;
     api("ikpu.export").then((j) => toast("Excel saqlandi: " + j.path, "ok")).catch(() => {}).finally(sync);
   };
 
+  // «Tavsiya»: pastdagi jadval qizargan IKPU lar tavsiya bo'yicha almashtirilgan holda ko'rsatiladi; qayta bosilsa — asl holat
+  I.plan = false;
+  $("ikPlan").onclick = () => {
+    const on = !I.plan;
+    $("ikPlan").disabled = true;
+    setStatus(on ? "Tavsiya qo'llanmoqda…" : "Asl holat tiklanmoqda…");
+    api("ikpu.plan", { on }).then((r) => { I.plan = !!r.on; if (r.busy) { I.busy = true; setStatus("Hisoblanmoqda…"); }
+      else if (r.on) toast((r.fixedQty ? `Miqdori narxga teng ${n(r.fixedQty)} ta chek qatori 1 ga tuzatildi. ` : "") + `Qizargan ${n(r.total)}: boshqa IKPU ga o'tkazildi ${n(r.placed)}` + (r.cut > 0.0005 ? `. O'tkazib bo'lmadi: ${n(r.cut)}` : "")
+        + (r.junk ? `. Tovardan juda ko'p (xato) miqdorli cheklar tegilmadi: ${n(r.junk)} ta` : ""), r.cut > 0.0005 ? "err" : "ok");
+      showPlanBtn(); })
+      .catch((e) => setStatus(e.message, true)).finally(sync);
+  };
+  $("ikChanges").onclick = () => {
+    $("ikChanges").disabled = true;
+    api("ikpu.changes").then((r) => toast("Saqlandi: " + r.path, "ok")).catch(() => {}).finally(() => $("ikChanges").disabled = false);
+  };
+  function showPlanBtn() {
+    $("ikChanges").hidden = !I.plan;
+    const b = $("ikPlan");
+    b.classList.toggle("on", I.plan);
+    b.lastChild.textContent = I.plan ? "Tavsiya (yoqilgan)" : "Tavsiya";
+    b.title = I.plan ? "Jadval tavsiya bo'yicha almashtirilgan holda ko'rsatilmoqda — bosilsa asl holatga qaytadi"
+      : "Qizargan IKPU lar o'rniga mos IKPU larni qo'yib ko'rsatish (jadval o'zgaradi)";
+  }
+
   function setStatus(t, err) { const el = $("ikStatus"); el.textContent = t; el.classList.toggle("err", !!err); el.title = t; }
-  function sync() { $("ikExport").disabled = I.busy || !I.res; $("ikFirm").disabled = I.busy; }
+  function sync() { $("ikPlan").disabled = I.busy || !I.res; $("ikExport").disabled = I.busy || !I.res; $("ikFirm").disabled = I.busy; }
 
   window.onAppState = (s) => {
     const ik = s.ikpu || {};
@@ -114,6 +139,7 @@ ${ik.kirim}` : t;
     if (I.wasBusy && !mine && s.error) { setStatus("Xatolik: " + s.error, true); toast(s.error, "err"); }
     I.wasBusy = mine;
     sync();
+    if (!!ik.plan !== I.plan) { I.plan = !!ik.plan; showPlanBtn(); }
     if (ik.ver !== I.ver) {
       I.ver = ik.ver;
       if (ik.ready) load();
@@ -161,6 +187,7 @@ ${ik.kirim}` : t;
             : ` · Didox reestri yo'q — faqat 1C qoldig'i bilan solishtirildi`) : " · Kirim fayli qo'shilsa — har oy yonida solishtiriladi")
       + (sm.stockSource ? ` · 1C qoldig'i: ${sm.stockSource} — ${sm.stockNote || ""}` : "")
       + (sm.chiqimNote ? ` · Chiquvchi fakturalar: ${sm.chiqimNote}` : "")
+      + (I.plan ? " · TAVSIYA YOQILGAN: qizargan IKPU lar tavsiya bo'yicha almashtirilgan holda ko'rsatilmoqda" : "")
       + (sm.badFiles.length ? ` · o'qilmagan: ${sm.badFiles.length}` : "") + (ign ? ` · hisobga olinmagan turlar — ${ign}` : ""));
     sync();
     render();
@@ -519,11 +546,17 @@ ${ik.kirim}` : t;
       const dl = ls.filter((l) => IkDay(l.d) === day);
       const fq = (r.chDays || {})[day] || 0;   // shu kuni Didox chiquvchi fakturada chiqqan
       el.innerHTML = `<h3 class="days-h">${dTitle(day)} — cheklar (${dl.length} ta qator${dl.length ? `, sotilgan ${n(dl.reduce((a, l) => a + (l.q || 0), 0))}` : ""})${I.fm ? ` · faqat FM ${esc(I.fm)}` : ""}</h3>`
-        + (fq ? `<div class="muted">Shu kuni fakturada chiqqan (Didox chiquvchi reestr): <b>${n(fq)}</b> — sotilganga emas, qoldiqdan ayirilgan</div>` : "")
+        + (fq ? `<div class="muted">Shu kuni fakturada chiqqan (Didox chiquvchi reestr): <b>${n(fq)}</b> — sotilganga emas, qoldiqdan ayirilgan. Faktura o'zgartirilmaydi, faqat cheklar.</div>` : "")
+        + docsTbl("Chiquvchi faktura (shu kuni)", (r.chDocs || []).filter((x) => x.day === day), "Kimga")
+        + docsTbl("Kiruvchi faktura — kirim (shu kuni)", (r.kDocs || []).filter((x) => x.day === day), "Kimdan")
         + old + (dl.length ? linesTable(dl, dl.length) : `<div class="muted">Bu kuni chek yo'q</div>`);
     };
     dt.onclick = (e) => { const c = e.target.closest("[data-day]"); if (c) showDay(c.dataset.day); };
   }
+  const docsTbl = (title, arr, who) => arr.length
+    ? `<div class="muted" style="margin-top:8px">${title}</div><table class="ik-t"><thead><tr><th>Faktura №</th><th>${who}</th><th>Miqdor</th></tr></thead><tbody>`
+      + arr.map((x) => `<tr><td>${esc(x.no || "—")}</td><td>${esc(x.partner || "—")}</td><td class="n">${n(x.q)}</td></tr>`).join("") + `</tbody></table>`
+    : "";
   // «07.09.2023 19:06:16» → «2023-09-07»
   const IkDay = (d) => { const mm = /^(\d{2})\.(\d{2})\.(\d{4})/.exec(d || ""); return mm ? `${mm[3]}-${mm[2]}-${mm[1]}` : ""; };
 })();

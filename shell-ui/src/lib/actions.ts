@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  Building2, Calculator, Database, FileSpreadsheet, FileText, FileSignature, Globe, PackageOpen,
+  Building2, Calculator, Database, FileSpreadsheet, FileText, FileSignature, PackageOpen,
   Receipt, ScanSearch, Scale, Tag, Zap,
 } from 'lucide-react';
 import type { AppTarget, BaseAction } from './types';
@@ -47,10 +47,6 @@ const allActions: ActionDef[] = [
     icon: Database, run: { kind: 'base', action: 'oneC', group: 'main' }, primary: true,
   },
   {
-    key: 'soliq', title: 'my.soliq.uz', description: 'Firma INN i uchun alohida profilda soliq kabineti; baza tanlanmagan bo\'lsa — umumiy.',
-    icon: Globe, run: { kind: 'baseOptional', action: 'soliq', fallback: 'soliq', group: 'main' },
-  },
-  {
     key: 'marking', title: 'Markirovkali chek', description: 'Inventarizatsiya, Подбор, natsenka va provesti — avtomatik. E-POS orqali sotish panelda.',
     icon: Tag, run: { kind: 'base', action: 'marking', group: 'sales' }, writes: true,
   },
@@ -86,7 +82,7 @@ const allActions: ActionDef[] = [
     icon: FileSignature, run: { kind: 'app', target: 'crm' },
   },
   {
-    key: 'didox', title: 'Didox', description: 'didox.uz — elektron hujjatlar (hisob-faktura, shartnoma) kabineti.',
+    key: 'didox', title: 'Didoxdan reestrni yuklash', description: 'Didox: firmalar bo\'yicha kiruvchi/chiquvchi reestr va fakturalarni Excelga yuklash (ERI kalit bilan).',
     icon: FileText, run: { kind: 'app', target: 'didox' },
   },
   {
@@ -140,7 +136,7 @@ export function setPlatform(platform: 'windows' | 'mac') {
  * my.soliq.uz — chap menyuda, «Bazalar» ostida. Ikkalasi ham Ctrl+K qidiruvida qoladi.
  * macOS da o'ng panelda yagona amal — «1C ni ochish», u ko'rinadi.
  */
-const offPanel = new Set(['oneC', 'soliq']);
+const offPanel = new Set(['oneC']);
 let onMac = false;
 
 export const baseActionsIn = (group: GroupId) =>

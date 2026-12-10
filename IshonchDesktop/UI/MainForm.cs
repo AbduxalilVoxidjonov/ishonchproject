@@ -70,6 +70,7 @@ public sealed class MainForm : Form
 
         updater = new UpdateCoordinator(this, settings, home);
         problems = new ProblemSender(settings.Collector);
+        Cheklar.KabinetAuto.Start();
         problems.Start();
         telegram = new TelegramSender(TelegramSender.BuiltIn);
         telegram.Start();
@@ -464,15 +465,18 @@ public sealed class MainForm : Form
 
     const string DidoxKey = "didox";
 
-    /// <summary>Didox (didox.uz) — elektron hujjatlar kabineti, o'z profilida (kirish saqlanib qoladi).</summary>
-    WebTab OpenDidoxTab(bool select = true)
+    /// <summary>«Didoxdan reestrni yuklash»: firmalar bo'yicha Didox reestri va fakturalarini Excelga yuklash (ERI kalit bilan, faqat o'qiladi).</summary>
+    void OpenDidoxTab(bool select = true)
     {
         if (FindTab(DidoxKey) is { } existing)
         {
             if (select) tabs.SelectedTab = existing;
-            return existing.Controls.OfType<WebTab>().First();
+            return;
         }
-        return AddWebTab(new WebTab("Didox", DidoxKey, "https://didox.uz/"), DidoxKey, select);
+        var page = new TabPage("Didox reestri") { Tag = DidoxKey, Padding = new Padding(0), ToolTipText = "Didoxdan reestr va fakturalarni yuklash" };
+        page.Controls.Add(new DidoxReestrTab());
+        tabs.TabPages.Add(page);
+        if (select) tabs.SelectedTab = page;
     }
 
     WebTab OpenSoliqTab(BaseEntry? b, bool select = true)

@@ -34,6 +34,12 @@ public static class DidoxRegistry
     /// <summary>Faqat imzolangan kiruvchi fakturalar (Didox «Имзоланган» tabidagi holatlar).</summary>
     const string SignedStatuses = "3,33,160,180,1170";
 
+    /// <summary>
+    /// Reestr so'rovi sozlamalari («Didoxdan reestrni yuklash» bo'limi uchun). <see cref="Statuses"/>: Didox holat kodlari («3,33,...»), bo'sh — hammasi;
+    /// null — faqat imzolanganlar. <see cref="ReuseReady"/>: false — Didox «Хабарлар»ida tayyor turgan eski reestr olinmaydi, har doim yangisi so'raladi.
+    /// </summary>
+    public sealed record Options(string? Statuses = null, bool ReuseReady = true);
+
     /// <summary>Didox'ga yuborilgan, hali yuklab olinmagan reestr so'rovi.</summary>
     public sealed record Pending(string Dan, string Gacha, long Before, bool Outgoing);
 
@@ -47,9 +53,9 @@ public static class DidoxRegistry
     /// <paramref name="outgoing"/> — chiquvchi fakturalar (biz sotgan, owner=1); aks holda kiruvchi (owner=0).
     /// </summary>
     public static async Task DownloadAsync(string token, DateOnly from, DateOnly to, string path, Action<string> status, CancellationToken ct, bool outgoing = false,
-        Func<string, bool>? accept = null)
+        Func<string, bool>? accept = null, Options? opt = null)
     {
-        if (await RequestAsync(token, from, to, path, status, ct, outgoing, accept) is { } p)
+        if (await RequestAsync(token, from, to, path, status, ct, outgoing, accept, opt) is { } p)
             await WaitAsync(token, p, path, status, ct, accept);
     }
 
@@ -59,19 +65,20 @@ public static class DidoxRegistry
     /// </summary>
     /// <param name="accept">Fayl kerakli turdami (kiruvchi/chiquvchi) — tayyor turgan reestrni tanlashda.</param>
     public static async Task<Pending?> RequestAsync(string token, DateOnly from, DateOnly to, string path, Action<string> status, CancellationToken ct, bool outgoing,
-        Func<string, bool>? accept)
+        Func<string, bool>? accept, Options? opt = null)
     {
         string dan = Ymd(from), gacha = Ymd(to);
         var old = await MessagesAsync(token, ct);
-        foreach (var x in old.OrderByDescending(Id))
-        {
-            status("Didox'da tayyor reestr tekshirilmoqda…");
-            if (await TryTakeAsync(token, x, dan, gacha, path, accept, ct)) return null;
-        }
+        if (opt?.ReuseReady != false)
+            foreach (var x in old.OrderByDescending(Id))
+            {
+                status("Didox'da tayyor reestr tekshirilmoqda…");
+                if (await TryTakeAsync(token, x, dan, gacha, path, accept, ct)) return null;
+            }
         var before = old.Select(Id).DefaultIfEmpty(0).Max();
         var body = new
         {
-            doctype = DocTypes, tin = (string?)null, status = SignedStatuses, name = (string?)null, totalSum = (string?)null,
+            doctype = DocTypes, tin = (string?)null, status = opt?.Statuses is null ? SignedStatuses : opt.Statuses.Length == 0 ? null : opt.Statuses, name = (string?)null, totalSum = (string?)null,
             docDateFrom = dan, docDateTo = gacha, contractName = (string?)null, contractDate = (string?)null, fields = Fields, owner = outgoing ? 1 : 0,
         };
         var j = await PostAsync(token, "/v1/documents/extended-registry-request", body, ct);

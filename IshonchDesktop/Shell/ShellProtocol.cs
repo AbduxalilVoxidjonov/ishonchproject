@@ -33,6 +33,12 @@ public sealed record OneCInfoDto(string ODataUrl, string User, bool HasPassword,
 
 public sealed record OneCTestDto(bool Ok, string Message, int Objects);
 
+/// <summary>ERI kalit (E-IMZO): parolning o'zi sahifaga yuborilmaydi, faqat saqlangan-saqlanmagani.</summary>
+public sealed record KeyPasswordDto(string Serial, string Title, string File, bool Expired, bool HasPassword, bool Active = true);
+
+/// <param name="Error">E-IMZO ishlamayotgan bo'lsa — sababi; ro'yxat bo'sh bo'ladi.</param>
+public sealed record KeyPasswordsDto(IReadOnlyList<KeyPasswordDto> Keys, string Error);
+
 /// <summary>Integratsiyalar holati: kalit va tokenlarning o'zi hech qachon sahifaga yuborilmaydi.</summary>
 public sealed record IntegrationsDto(bool AiConfigured, string KnowledgePath, int KnowledgeFiles, bool TelegramConfigured, string TelegramChatId,
     bool AllowWrite, string DigestTime, bool DigestWeekdaysOnly);
@@ -107,6 +113,12 @@ public interface IShellActions
     /// <summary>comcntr.dll ni ro'yxatdan o'tkazish (Windows administrator ruxsati bilan).</summary>
     Task<OneCTestDto> RegisterComAsync(CancellationToken ct);
     Task<OneCTestDto> TestOneCAsync(BaseEntry b, CancellationToken ct);
+    /// <summary>ERI kalitlar va ularning parollari saqlanganmi (E-IMZO dan o'qiladi).</summary>
+    Task<KeyPasswordsDto> ListKeyPasswordsAsync(CancellationToken ct) => Task.FromResult(new KeyPasswordsDto([], "Faqat Windows da."));
+    void SaveKeyPassword(string serial, string password) { }
+    void RemoveKeyPassword(string serial) { }
+    /// <summary>«Doim ishlatiladi» belgisi: olingan kalit dasturning boshqa joylarida ko'rinmaydi.</summary>
+    void SetKeyActive(string serial, bool active) { }
     /// <summary>kind — <see cref="ShellProtocol.ReportKinds"/> dan biri; davr tekshirilgan; account — hisob tahlili uchun (tekshirilgan).</summary>
     Task<ReportTable> RunReportAsync(BaseEntry b, string kind, Period period, string? account, CancellationToken ct);
     /// <summary>Oxirgi ko'rsatilgan jadval (hisobot, akt, import natijasi) Excel ga.</summary>
@@ -359,6 +371,21 @@ public static class ShellProtocol
             }
             case "onec.test":
                 return await a.TestOneCAsync(Base(args, a), ct);
+            case "keys.list":
+                return await a.ListKeyPasswordsAsync(ct);
+            case "keys.save":
+            {
+                var pw = Str(args, "password");
+                if (pw.Length is 0 or > 200) throw new ShellException("Kalit parolini kiriting.");
+                a.SaveKeyPassword(Str(args, "serial").Trim(), pw);
+                return null;
+            }
+            case "keys.active":
+                a.SetKeyActive(Str(args, "serial").Trim(), Bool(args, "active"));
+                return null;
+            case "keys.remove":
+                a.RemoveKeyPassword(Str(args, "serial").Trim());
+                return null;
             case "onec.registerCom":
                 return await a.RegisterComAsync(ct);
             case "report.run":

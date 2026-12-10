@@ -132,6 +132,12 @@ public sealed class CheklarHost : IDisposable
     // IKPU jadvali
     IkpuResult? ikRes;
     SalesData? ikSales;
+    // «Tavsiya» rejimi: ikRes0/ikSales0 — asl hisob; ikK/ikCh/ikStock — qayta hisoblash uchun (shu seansda hisoblangan bo'lsa)
+    IkpuResult? ikRes0;
+    SalesData? ikSales0;
+    KirimData? ikK, ikCh;
+    StockData? ikStock;
+    bool ikPlanOn;
     int ikVer;
     string ikChecks = "", ikReport = "";
     string ikFirm = "";        // tanlangan firma STIRi
@@ -204,6 +210,7 @@ public sealed class CheklarHost : IDisposable
             if (busyKind == "ikpu") return Fail("Hisoblash ketmoqda — tugashini kuting");
             ikFirm = tin;
             ikRes = null; ikSales = null; ikReport = "";
+            ikRes0 = null; ikSales0 = null; ikK = null; ikCh = null; ikStock = null; ikPlanOn = false;
             ikChecks = firm?.Path ?? "";
             ikLoading = true;
             ikVer++;
@@ -223,6 +230,7 @@ public sealed class CheklarHost : IDisposable
                         if (ikFirm != tin) return;
                         ikSales = c.Sales;
                         ikRes = IkpuLimit.WithKinds(c.Res, c.Sales);
+                        ikRes0 = ikRes; ikSales0 = ikSales;
                         if (c.Checks.Length > 0) ikChecks = c.Checks;
                         if (oldKirim.Length > 0 && !settings.KirimBy.ContainsKey(tin)) settings.KirimBy[tin] = oldKirim;
                         ikLoading = false;
@@ -247,7 +255,7 @@ public sealed class CheklarHost : IDisposable
         var ch = Sig(Parts(tin, true));
         var ex = settings.ExcludeBy.GetValueOrDefault(tin);
         // «|v5|chiqim» — davrsiz, 1C qoldig'i va chiquvchi fakturalar bilan, minus keyingi oyga o'tmaydi; undan oldingi saqlangan hisoblar bir marta qayta hisoblanadi
-        return k + "|v6|" + ch + (ex is { Count: > 0 } ? "|-" + string.Join(",", ex.Order(StringComparer.Ordinal)) : "");
+        return k + "|v7|" + ch + (ex is { Count: > 0 } ? "|-" + string.Join(",", ex.Order(StringComparer.Ordinal)) : "");
     }
 
     void SaveCache(string tin, string kirim)
@@ -318,6 +326,8 @@ public sealed class CheklarHost : IDisposable
                 case "ikpu.result": return ikRes is null ? Fail("Hali hisoblanmagan") : new { ok = true, ver = ikVer, res = ikRes, fmStatus = FmStatus(ikChecks) };
                 case "ikpu.lines": return IkpuLines(S(msg, "ikpu"), S(msg, "m"), msg.TryGetProperty("missing", out var mi) && mi.ValueKind == JsonValueKind.True, S(msg, "fm"));
                 case "ikpu.export": return new { ok = true, path = IkpuExport() };
+                case "ikpu.changes": return new { ok = true, path = await Task.Run(IkpuChangesExport) };
+                case "ikpu.plan": return await IkpuPlanToggle(msg.TryGetProperty("on", out var po) && po.ValueKind == JsonValueKind.True);
                 case "ikpu.suppliers": return await Task.Run(() => Suppliers(S(msg, "tin") is { Length: > 0 } st2 ? st2 : ikFirm));
                 case "ikpu.exclude": return Exclude(S(msg, "tin") is { Length: > 0 } st3 ? st3 : ikFirm, msg);
                 case "edit.open": return await EditOpenAsync(S(msg, "fm"), S(msg, "no"), S(msg, "d"));
@@ -359,7 +369,7 @@ public sealed class CheklarHost : IDisposable
                     didox = settings.DidoxBy.GetValueOrDefault(ikFirm, ""),
                     excluded = settings.ExcludeBy.GetValueOrDefault(ikFirm)?.Count ?? 0,
                     checksFrom = ChecksFrom(ikChecks.Length > 0 ? ikChecks : DefaultChecksDir()),
-                    ver = ikVer, ready = ikRes is not null, report = ikReport, at = ikRes?.At },
+                    ver = ikVer, ready = ikRes is not null, report = ikReport, at = ikRes?.At, plan = ikPlanOn },
             };
         }
     }
@@ -743,19 +753,66 @@ public sealed class CheklarHost : IDisposable
         if (s.Ignored.Count > 0) Write("  hisobga olinmagan chek turlari: " + string.Join(", ", s.Ignored.Select(x => $"{x.Key} — {x.Value}")), "dim");
         status = "Hisoblanmoqda...";
         var res = IkpuLimit.Compute(k, s, stock: stock, chiqim: ch);
+        var shown = res; var shownS = s;
+        if (ikPlanOn && res.HasKirim && res.Summary.HasDays)
+        {
+            status = "Tavsiya qo'llanmoqda...";
+            (shown, shownS) = PlanApplied(k, ch, stock, res, s);
+        }
         lock (gate)
         {
             if (ikFirm != tin) { ikFirm = tin; settings.IkFirm = tin; }
-            ikRes = res; ikSales = s; ikReport = ""; ikChecks = checks; ikLoading = false; ikVer++;
+            ikRes0 = res; ikSales0 = s; ikK = k; ikCh = ch; ikStock = stock;
+            ikRes = shown; ikSales = shownS; ikReport = ""; ikChecks = checks; ikLoading = false; ikVer++;
         }
         status = "Saqlanmoqda...";
-        SaveCache(tin, kirim);
+        if (ikRes0 is { } r0 && ikSales0 is { } s0 && tin.Length > 0)
+        {
+            try { IkpuCache.Save(tin, new IkpuCache.Data(r0, s0, ikChecks, CacheKirimKey(tin))); }
+            catch (Exception e) { Log.Error("cheklar.cache", e); }
+        }
         var sm = res.Summary;
         Write(!res.HasKirim
             ? $"TUGADI. Sotilgan IKPU: {sm.Sold}, chek qatorlari: {sm.PeriodLines}"
             : $"TUGADI. IKPU: {sm.Ikpu}, oshib ketgan: {sm.Over}, kirimda yo'q: {sm.Missing}"
               + (sm.HasDays ? $", kirim sanasidan oldin sotilgan: {sm.DayOver}, kirimda yo'q markirovka kodi: {sm.MkOut}" : ""),
             res.HasKirim && (sm.Over > 0 || sm.Missing > 0 || sm.MkOut > 0) ? "err" : "ok");
+    }
+
+    /// <summary>Tavsiya qo'llangan hisob: qizargan chek qatorlari tavsiya IKPU larga o'tkazilib, jadval qayta hisoblanadi.</summary>
+    static (IkpuResult Res, SalesData Sales) PlanApplied(KirimData? k, KirimData? ch, StockData? stock, IkpuResult res, SalesData s)
+        => PlanApplied(k, ch, stock, res, s, out _, out _, out _, out _, out _);
+
+    static (IkpuResult Res, SalesData Sales) PlanApplied(KirimData? k, KirimData? ch, StockData? stock, IkpuResult res, SalesData s, out double total, out double placed, out double cut, out int junk, out int fixedQty)
+    {
+        var s2 = IkpuLimit.Annotate(IkpuPlan.Apply(res, s, out total, out placed, out cut, out junk, out fixedQty), k, stock);
+        return (IkpuLimit.Compute(k, s2, stock: stock, chiqim: ch), s2);
+    }
+
+    /// <summary>«Tavsiya» tugmasi: jadval qizargan IKPU lar tavsiya bo'yicha almashtirilgan holda ko'rsatiladi (qayta bosilsa — asl holat).</summary>
+    async Task<object> IkpuPlanToggle(bool on)
+    {
+        string tin; string checks;
+        lock (gate)
+        {
+            if (ikRes0 is null || ikSales0 is null) return Fail("Avval «Hisoblash»ni bosing");
+            tin = ikFirm; checks = ikChecks;
+            if (!on) { ikPlanOn = false; ikRes = ikRes0; ikSales = ikSales0; ikVer++; return new { ok = true, on = false }; }
+            if (!ikRes0.HasKirim || !ikRes0.Summary.HasDays) return Fail("Tavsiya uchun Didox kirim reestri (kunma-kun kirim) kerak");
+            if (busyKind.Length > 0) return Fail("Boshqa ish ketmoqda — tugashini kuting");
+        }
+        if (ikK is null && ikStock is null)
+        {
+            // asl ma'lumotlar xotirada yo'q (saqlangan hisob ochilgan) — bir marta to'liq qayta hisoblanadi, tavsiya bilan
+            lock (gate) ikPlanOn = true;
+            Run("ikpu", ct => { CalcJob(tin, checks, ct); return Task.CompletedTask; });
+            return new { ok = true, on = true, busy = true };
+        }
+        var (k, ch, stock, r0, s0) = (ikK, ikCh, ikStock, ikRes0, ikSales0);
+        double tot = 0, pl = 0, cu = 0; int jk = 0, fq = 0;
+        var (res, s2) = await Task.Run(() => PlanApplied(k, ch, stock, r0!, s0!, out tot, out pl, out cu, out jk, out fq));
+        lock (gate) { if (ikFirm != tin) return Fail("Firma almashdi"); ikPlanOn = true; ikRes = res; ikSales = s2; ikVer++; }
+        return new { ok = true, on = true, total = tot, placed = pl, cut = cu, junk = jk, fixedQty = fq };
     }
 
     static readonly System.Text.RegularExpressions.Regex FmDirRx = new(@"^(?<fm>\S+) \((?<st>Faol|Nofaol)\)$");
@@ -1088,6 +1145,22 @@ public sealed class CheklarHost : IDisposable
         return path;
     }
 
+    /// <summary>Tavsiya bo'yicha o'zgartirilishi kerak cheklar ro'yxati (Excel): asl hisob asosida.</summary>
+    string IkpuChangesExport()
+    {
+        if (ikRes0 is not { } res || ikSales0 is not { } sales) throw new InvalidOperationException("Avval «Hisoblash»ni bosing");
+        var firm = Path.GetFileName(Path.TrimEndingDirectorySeparator(ikChecks));
+        var folder = Path.Combine(ikChecks, "_IKPU_hisobot");
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, $"IKPU_ozgartirish_{res.P1}_{res.P2}_{DateTime.Now:yyyyMMdd_HHmmss}.xlsx");
+        var up = Path.Combine(folder, $"IKPU_soliqqa_yuklash_{res.P1}_{res.P2}_{DateTime.Now:yyyyMMdd_HHmmss}.xlsx");
+        File.WriteAllBytes(up, IkpuPlan.ExportChanges(res, sales, firm, ikChecks, false));   // bitta fayl: asl chek fayli ko'rinishida, faqat o'zgargan qatorlar
+        File.WriteAllBytes(path, IkpuPlan.ExportChanges(res, sales, firm, ikChecks));        // avval → keyin ro'yxati (ko'rish uchun)
+        Write("Soliqqa yuklash fayli -> " + up + " ; o'zgartirish ro'yxati -> " + path);
+        Open(up);
+        return up;
+    }
+
     // ---- fayl va papkalar --------------------------------------------------------------------------
 
     static void Open(string path)
@@ -1228,9 +1301,9 @@ public sealed class CheklarHost : IDisposable
             if (!dt.ContainsKey("commissionTin")) dt["commissionTin"] = "";
             if (dt["vatPercent"] is null) dt["vatPercent"] = "12";
         }
-        // naqd ishlatilmaydi: butun to'lov doim karta (terminal) orqali
-        const double cash = 0;
-        var card = msg.TryGetProperty("card", out var cd) && cd.ValueKind == JsonValueKind.Number ? cd.GetDouble() : R2(Num(c["cardTotal"]) + Num(c["cashTotal"]));
+        // to'lov turi o'zgarmaydi: naqd — naqdligicha, karta — kartaligicha (summa o'zgargan bo'lsa, oynadagi qiymatlar olinadi)
+        var cash = msg.TryGetProperty("cash", out var cs) && cs.ValueKind == JsonValueKind.Number ? cs.GetDouble() : Num(c["cashTotal"]);
+        var card = msg.TryGetProperty("card", out var cd) && cd.ValueKind == JsonValueKind.Number ? cd.GetDouble() : Num(c["cardTotal"]);
         if (cash != Num(c["cashTotal"])) changes.Add($"naqd {Num(c["cashTotal"])} → {cash}");
         if (card != Num(c["cardTotal"])) changes.Add($"karta {Num(c["cardTotal"])} → {card}");
         if (changes.Count == 0) return Fail("Hech narsa o'zgartirilmagan");

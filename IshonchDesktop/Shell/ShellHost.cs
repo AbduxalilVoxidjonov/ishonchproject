@@ -410,6 +410,51 @@ public sealed class ShellHost : UserControl, IUpdateView
             return runner;
         }
 
+        // ---- ERI kalitlar paroli (Sozlamalar → Kalitlar paroli): bir marta kiritiladi, DPAPI bilan shifrlanadi, hamma bo'limda o'zi kiritiladi ----
+
+        public override async Task<KeyPasswordsDto> ListKeyPasswordsAsync(CancellationToken ct)
+        {
+            try
+            {
+                var certs = await IshonchDesktop.Crm.EImzoClient.ListAsync(true);
+                var now = DateTime.Now;
+                var saved = IshonchDesktop.Cheklar.KabinetAuto.Get().Firms.Where(f => f.Pw.Length > 0).Select(f => f.Serial).ToHashSet();
+                var seen = new Dictionary<string, int>();
+                var list = certs.Where(c => c.Serial.Length > 0).Select(c =>
+                {
+                    var t = IshonchDesktop.Cheklar.SoliqCabinetHost.KeyTitle(c);
+                    seen[t] = seen.GetValueOrDefault(t) + 1;
+                    return new KeyPasswordDto(c.Serial, seen[t] == 1 ? t : $"{t} ({seen[t]})", c.Name, c.IsExpired(now), saved.Contains(c.Serial), !IshonchDesktop.Cheklar.KabinetAuto.IsHidden(c.Serial));
+                }).OrderBy(k => k.Expired).ThenBy(k => k.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
+                return new KeyPasswordsDto(list, "");
+            }
+            catch (Exception e) when (e is IshonchDesktop.Crm.EImzoException or HttpRequestException or TaskCanceledException)
+            {
+                return new KeyPasswordsDto([], "E-IMZO ishlamayapti yoki kalit topilmadi: " + e.Message);
+            }
+        }
+
+        public override void SaveKeyPassword(string serial, string password)
+        {
+            var cert = IshonchDesktop.Crm.EImzoClient.ListAsync(true).GetAwaiter().GetResult().FirstOrDefault(c => c.Serial == serial)
+                ?? throw new ShellException("Kalit topilmadi — E-IMZO ishlab turganini tekshiring.");
+            var firms = IshonchDesktop.Cheklar.KabinetAuto.Get().Firms;
+            var on = firms.FirstOrDefault(f => f.Serial == serial)?.On ?? true;
+            IshonchDesktop.Cheklar.KabinetAuto.SetFirm(cert, IshonchDesktop.Cheklar.SoliqCabinetHost.KeyTitle(cert), on, password);
+        }
+
+        public override void SetKeyActive(string serial, bool active) => IshonchDesktop.Cheklar.KabinetAuto.SetActive(serial, active);
+
+        public override void RemoveKeyPassword(string serial)
+        {
+            // parol o'chadi; avto-yangilash ro'yxatidagi firma qoladi (parolsiz)
+            var f = IshonchDesktop.Cheklar.KabinetAuto.Get().Firms.FirstOrDefault(x => x.Serial == serial);
+            if (f is null) return;
+            var cert = IshonchDesktop.Crm.EImzoClient.ListAsync(true).GetAwaiter().GetResult().FirstOrDefault(c => c.Serial == serial);
+            if (cert is not null) IshonchDesktop.Cheklar.KabinetAuto.SetFirm(cert, f.Title, f.On, "");
+            else IshonchDesktop.Cheklar.KabinetAuto.RemoveFirm(serial);
+        }
+
         public override async Task<OneCTestDto> RegisterComAsync(CancellationToken ct)
         {
             var message = await ComPlatform.RegisterAsync();

@@ -402,6 +402,11 @@ public abstract partial class ShellService : IShellActions, IshonchCore.Ai.IMcpH
         return new ComUnavailableRunner(ComStatus());
     }
 
+    public virtual Task<KeyPasswordsDto> ListKeyPasswordsAsync(CancellationToken ct) => Task.FromResult(new KeyPasswordsDto([], "Faqat Windows da."));
+    public virtual void SaveKeyPassword(string serial, string password) { }
+    public virtual void RemoveKeyPassword(string serial) { }
+    public virtual void SetKeyActive(string serial, bool active) { }
+
     public virtual Task<OneCTestDto> RegisterComAsync(CancellationToken ct) =>
         throw new ShellException("COM ni ro'yxatdan o'tkazish faqat Windows da.");
 

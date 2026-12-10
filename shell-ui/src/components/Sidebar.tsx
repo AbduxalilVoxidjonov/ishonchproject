@@ -113,23 +113,26 @@ export function Sidebar({
         {mainOpen && (
           <>
             {page('bases', 'Bazalar', Users)}
-            {tool('didox', 'Didox')}
-            {tool('soliq', 'my.soliq.uz')}
-            {tool('cheklar', 'Soliqdan cheklarni yuklash')}
-            {tool('soliqCabinet', 'Soliq kabineti')}
-            {tool('ijara', 'Ijara')}
-            {tool('crm', 'Main Ishonch')}
+            {/* Ketma-ketlik: savdo va markirovka → hisob-kitob → soliq va hujjatlar → boshqa */}
             {/* To'liq nusxada E-POS va sotilmaydigan kodlar «Asosiy» da (relizda — o'z guruhida, pastda) */}
             {full && page('epos', 'E-POS cheklari', Receipt)}
-            {full && page('unsellable', 'Sotilmaydigan kodlar', Ban)}
             {tool('unmarkedCom', 'COM orqali markirovkasiz')}
             {tool('markedCom', 'COM orqali markirovkali')}
+            {full && page('unsellable', 'Sotilmaydigan kodlar', Ban)}
+            {full && <div className="my-1 border-t border-side-border/60 max-lg:mx-2" />}
             {full && onReport && navButton('vedomost', 'Vedomost', ClipboardList, section === 'reports' && report === 'vedomost', () => onReport('vedomost'),
               'Оборотно-сальдовая ведомость — barcha bazalardan COM orqali')}
             {full && onReport && navButton('materialCom', 'Tovar astatka', Boxes, section === 'reports' && report === 'materialCom', () => onReport('materialCom'),
               'Tovarlar IKPU bilan oyma-oy — barcha bazalardan COM orqali')}
             {full && onReport && navButton('dtkt', 'Dt--Kt', ArrowLeftRight, section === 'reports' && report === 'dtkt', () => onReport('dtkt'), 'Dt–Kt')}
+            <div className="my-1 border-t border-side-border/60 max-lg:mx-2" />
+            {tool('soliqCabinet', 'Soliq kabineti')}
+            {tool('cheklar', 'Soliqdan cheklarni yuklash')}
+            {tool('didox', 'Didoxdan reestrni yuklash')}
+            {tool('ijara', 'Ijara')}
             {tool('elektr', 'Elektr (HET)')}
+            <div className="my-1 border-t border-side-border/60 max-lg:mx-2" />
+            {tool('crm', 'Main Ishonch')}
           </>
         )}
         {/* Relizda «Yangilanish» shu yerda; to'liq nusxada «Sozlamalar» menyuning eng pastida (versiya ustida) */}

@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using IshonchDesktop.Crm;
+using IshonchDesktop.Models;
 
 namespace IshonchDesktop.Cheklar;
 
@@ -95,6 +96,93 @@ public sealed class SoliqChecksApi : IDisposable
     {
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", d["access_token"]!.ToString());
         if (d["refresh_token"]?.ToString() is { Length: > 0 } rt) refreshToken = rt;
+        SaveSession();
+    }
+
+    // ---- saqlanadigan sessiya: ERI paroli qayta so'ralmasligi uchun -----------------------------------
+
+    static readonly byte[] SessEntropy = Encoding.UTF8.GetBytes("Ishonch.SoliqSessiya.v1");
+    static readonly object sessLock = new();
+    static string SessFile => Path.Combine(Paths.AppData, "soliq-sessiya.dat");
+
+    /// <summary>Shu STIR uchun sessiya shu kalitda saqlanadi (bo'sh — saqlanmaydi). Kirishdan oldin o'rnatiladi.</summary>
+    public string SessionTin { get; set; } = "";
+
+    static Dictionary<string, string[]> ReadSessions()
+    {
+        try
+        {
+            if (File.Exists(SessFile))
+            {
+                var plain = System.Security.Cryptography.ProtectedData.Unprotect(File.ReadAllBytes(SessFile), SessEntropy, System.Security.Cryptography.DataProtectionScope.CurrentUser);
+                return JsonSerializer.Deserialize<Dictionary<string, string[]>>(plain) ?? [];
+            }
+        }
+        catch (Exception e) when (e is IOException or System.Security.Cryptography.CryptographicException or JsonException or UnauthorizedAccessException) { }
+        return [];
+    }
+
+    static void WriteSessions(Dictionary<string, string[]> all)
+    {
+        try
+        {
+            var bytes = System.Security.Cryptography.ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(all), SessEntropy, System.Security.Cryptography.DataProtectionScope.CurrentUser);
+            var tmp = SessFile + ".part";
+            File.WriteAllBytes(tmp, bytes);
+            File.Move(tmp, SessFile, overwrite: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException) { Log.Write("soliq sessiyasi saqlanmadi: " + e.GetType().Name); }
+    }
+
+    void SaveSession()
+    {
+        if (SessionTin.Length == 0 || http.DefaultRequestHeaders.Authorization?.Parameter is not { Length: > 0 } access) return;
+        lock (sessLock)
+        {
+            var all = ReadSessions();
+            all[SessionTin] = [access, refreshToken ?? "", DateTime.Now.ToString("o")];
+            WriteSessions(all);
+        }
+    }
+
+    static void ForgetSession(string tin)
+    {
+        lock (sessLock) { var all = ReadSessions(); if (all.Remove(tin)) WriteSessions(all); }
+    }
+
+    /// <summary>
+    /// Saqlangan sessiya bilan kirishga urinadi (ERI paroli va E-IMZO kerak emas). Sessiya tirik bo'lsa — akkaunt ma'lumoti,
+    /// bo'lmasa null (eskirgani o'chiriladi; tarmoq xatosida saqlanganicha qoladi).
+    /// </summary>
+    public async Task<JsonObject?> TryRestoreAsync(string tin, CancellationToken ct)
+    {
+        SessionTin = tin;
+        if (!ReadSessions().TryGetValue(tin, out var t) || t.Length < 2 || t[0].Length == 0) return null;
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", t[0]);
+        refreshToken = t[1].Length > 0 ? t[1] : null;
+        try
+        {
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                using var r = await http.GetAsync(Api + "/auth/oauth/account", ct);
+                if (r.StatusCode == HttpStatusCode.Unauthorized && attempt == 0 && await RefreshAsync(ct)) continue;
+                if (!r.IsSuccessStatusCode) break;
+                var acc = JsonNode.Parse(await r.Content.ReadAsStringAsync(ct));
+                var o = acc?["data"] as JsonObject ?? acc as JsonObject;
+                if (o is null || o.Count == 0) break;
+                log("Saqlangan sessiya bilan kirildi.");
+                return o;
+            }
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            http.DefaultRequestHeaders.Authorization = null; refreshToken = null;
+            return null; // tarmoq xatosi — sessiya saqlanib qoladi
+        }
+        catch (JsonException) { }
+        http.DefaultRequestHeaders.Authorization = null; refreshToken = null;
+        ForgetSession(tin);
+        return null;
     }
 
     async Task<bool> RefreshAsync(CancellationToken ct)

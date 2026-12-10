@@ -32,8 +32,8 @@
       E.check = c;
       E.orig = det.map((d) => Object.assign({}, d));
       E.det = det;
-      // naqd ishlatilmaydi: butun to'lov — karta (terminal)
-      E.cash = 0; E.card = r2(num(c.cardTotal) + num(c.cashTotal)); E.payTouched = false;
+      // to'lov turi o'zgarmaydi: naqd — naqdligicha, karta — kartaligicha qoladi
+      E.cash = num(c.cashTotal); E.card = num(c.cardTotal); E.payTouched = false;
       E.captcha = j.captcha; E.zip = j.zip || "";
       E.pk = {};   // qator → MXIK bo'yicha o'lchov birliklari
       render();
@@ -67,12 +67,15 @@
     return out;
   }
 
-  // Summa o'zgarsa — karta (terminal) to'lovi ham shuncha o'zgaradi (qo'lda tegilmagan bo'lsa); naqd doim 0
+  // Summa o'zgarsa — to'lov ham shunga mos o'zgaradi (qo'lda tegilmagan bo'lsa), lekin to'lov turi saqlanadi:
+  // faqat naqd bo'lsa — naqd, faqat karta bo'lsa — karta; ikkalasi bo'lsa — avvalgi nisbatda
   function syncPay() {
-    E.cash = 0;
     if (E.payTouched) return;
     const delta = r2(E.det.reduce((a, d) => a + num(d.price), 0) - E.orig.reduce((a, d) => a + num(d.price), 0));
-    E.card = r2(num(E.check.cardTotal) + num(E.check.cashTotal) + delta);
+    const cash0 = num(E.check.cashTotal), card0 = num(E.check.cardTotal), tot = r2(cash0 + card0 + delta);
+    if (cash0 === 0) { E.cash = 0; E.card = tot; }
+    else if (card0 === 0) { E.cash = tot; E.card = 0; }
+    else { E.cash = r2(cash0 * tot / (cash0 + card0)); E.card = r2(tot - E.cash); }
   }
 
   function render() {
@@ -109,6 +112,7 @@
         <div class="ed-tw"><table class="ik-t ed-t"><thead><tr><th>№</th><th>Mahsulot</th><th>MXIK</th><th>O'lchov birligi</th><th>Miqdor</th><th>Summa</th><th>QQS</th><th>QQS summasi</th></tr></thead>
         <tbody>${rows}</tbody></table></div>
         <div class="ed-pay">
+          <label>Naqd <input class="nm${E.cash !== num(E.check.cashTotal) ? " chg" : ""}" id="edCash" value="${E.cash}" inputmode="decimal"></label>
           <label>Karta (terminal) <input class="nm${E.card !== num(E.check.cardTotal) ? " chg" : ""}" id="edCard" value="${E.card}" inputmode="decimal"></label>
           <span class="${Math.abs(pay - sum) > 0.009 ? "ed-bad" : "muted"}">Qatorlar summasi: <b>${n(sum)}</b> · to'lov: <b>${n(pay)}</b>${Math.abs(pay - sum) > 0.009 ? " — mos emas" : ""}</span>
         </div>
@@ -139,7 +143,8 @@
     const t = e.target;
     if (!E || !E.det) return;
     if (t.id === "edCap") { E.capVal = t.value; return; }
-    if (t.id === "edCard") { E.card = num(t.value); E.cash = 0; E.payTouched = true; render(); return; }
+    if (t.id === "edCard") { E.card = num(t.value); E.payTouched = true; render(); return; }
+    if (t.id === "edCash") { E.cash = num(t.value); E.payTouched = true; render(); return; }
     const i = +t.dataset.i, k = t.dataset.k;
     if (isNaN(i) || !k) return;
     const d = E.det[i];

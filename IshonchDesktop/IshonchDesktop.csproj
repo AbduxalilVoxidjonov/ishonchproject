@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Ishonch</AssemblyName>
     <RootNamespace>IshonchDesktop</RootNamespace>
-    <Version>0.19.3</Version>
+    <Version>0.19.4</Version>
     <!-- Mahsulot nomi «Ishonch» o'zgarmaydi: eski versiyalar yangilanish faylini shu nom bo'yicha tekshiradi -->
     <Product>Ishonch</Product>
     <!-- Ko'rinadigan nom (Vazifalar menejeri, fayl xususiyatlari) va belgi -->
@@ -104,6 +104,9 @@
     <EmbeddedResource Include="Cheklar\kabinet\index.html" LogicalName="kabinet/index.html" />
     <EmbeddedResource Include="Cheklar\kabinet\app.css" LogicalName="kabinet/app.css" />
     <EmbeddedResource Include="Cheklar\kabinet\app.js" LogicalName="kabinet/app.js" />
+    <EmbeddedResource Include="Didox\web\index.html" LogicalName="didox/index.html" />
+    <EmbeddedResource Include="Didox\web\app.css" LogicalName="didox/app.css" />
+    <EmbeddedResource Include="Didox\web\app.js" LogicalName="didox/app.js" />
     <EmbeddedResource Include="Ijara\web\index.html" LogicalName="ijara/index.html" />
     <EmbeddedResource Include="Ijara\web\app.css" LogicalName="ijara/app.css" />
     <EmbeddedResource Include="Ijara\web\app.js" LogicalName="ijara/app.js" />

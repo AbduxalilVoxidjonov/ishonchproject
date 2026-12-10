@@ -199,7 +199,7 @@ public static class EImzoClient
     /// Kompyuterdagi barcha PFX kalitlar. E-IMZO ishga tushmagan bo'lsa — o'rnatilgan bo'lsa o'zi ishga tushiriladi
     /// va 20 soniyagacha kutiladi.
     /// </summary>
-    public static async Task<List<EImzoCert>> ListAsync()
+    public static async Task<List<EImzoCert>> ListAsync(bool all = false)
     {
         JsonNode res;
         try { res = await FuncAsync("pfx", "list_all_certificates", null, TimeSpan.FromSeconds(20)); }
@@ -211,6 +211,8 @@ public static class EImzoClient
         foreach (var c in res["certificates"] as JsonArray ?? new())
             if (c is not null)
                 list.Add(new EImzoCert(c["disk"]?.ToString() ?? "", c["path"]?.ToString() ?? "", c["name"]?.ToString() ?? "", c["alias"]?.ToString() ?? ""));
+        // Sozlamalarda «doim ishlatiladi» belgisi olingan kalitlar dasturning boshqa joylarida ko'rinmaydi
+        if (!all && IsHidden is { } hide) list.RemoveAll(c => c.Serial.Length > 0 && hide(c.Serial));
         return list;
     }
 
@@ -248,6 +250,21 @@ public static class EImzoClient
     /// qayta parol so'ramaydi.
     /// </summary>
     public static async Task<EImzoSignature> SignAsync(EImzoCert cert, string text)
+    {
+        // Saqlangan parol bo'lsa — E-IMZO parol oynasi ochilganda o'zi kiritiladi (oyna E-IMZO'niki ekani tekshiriladi)
+        using var typing = new CancellationTokenSource();
+        if (PasswordFor?.Invoke(cert) is { Length: > 0 } pw) _ = TypePasswordAsync(pw, RememberSixHours?.Invoke() ?? false, typing.Token);
+        try { return await SignCoreAsync(cert, text); }
+        finally { typing.Cancel(); }
+    }
+
+    /// <summary>Serial bo'yicha kalit dasturda yashirilganmi (Sozlamalar → Kalitlar paroli). Dastur ishga tushganda o'rnatiladi.</summary>
+    public static Func<string, bool>? IsHidden { get; set; }
+
+    /// <summary>Kalit uchun saqlangan parolni beradi (yo'q bo'lsa null). Dastur ishga tushganda o'rnatiladi.</summary>
+    public static Func<EImzoCert, string?>? PasswordFor { get; set; }
+
+    static async Task<EImzoSignature> SignCoreAsync(EImzoCert cert, string text)
     {
         var data = Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
         if (Loaded.TryGetValue(cert.Serial, out var cached))
@@ -288,6 +305,92 @@ public static class EImzoClient
     delegate bool EnumProc(IntPtr h, IntPtr l);
 
     /// <summary>E-IMZO parol oynasi Ishonch oynasi ortida qolib ketmasligi uchun: chiqqach oldinga olinadi (bir necha soniya kuzatiladi).</summary>
+    static HashSet<uint> EImzoPids()
+    {
+        var pids = new HashSet<uint>();
+        foreach (var p in Process.GetProcesses())
+        {
+            try
+            {
+                if (p.ProcessName is "javaw" or "E-IMZO" && (p.MainModule?.FileName ?? "").Contains("E-IMZO", StringComparison.OrdinalIgnoreCase)) pids.Add((uint)p.Id);
+            }
+            catch { /* ruxsat yo'q — bu jarayon emas */ }
+            finally { p.Dispose(); }
+        }
+        return pids;
+    }
+
+    static IntPtr FindEImzoWindow(HashSet<uint> pids)
+    {
+        var found = IntPtr.Zero;
+        EnumWindows((h, _) =>
+        {
+            if (!IsWindowVisible(h)) return true;
+            GetWindowThreadProcessId(h, out var pid);
+            if (!pids.Contains(pid)) return true;
+            found = h;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+    [DllImport("user32.dll")] static extern short VkKeyScan(char ch);
+    [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public KBD ki; public long pad; }
+    [StructLayout(LayoutKind.Sequential)] struct KBD { public ushort vk, scan; public uint flags, time; public IntPtr extra; }
+
+    static void Tap(ushort vk) { Key(vk, 0, 0); Key(vk, 0, 0x0002); }
+
+    /// <summary>E-IMZO oynasidagi «Запомнить на 6 час.» belgisi qo'yilsinmi (sozlama).</summary>
+    public static Func<bool>? RememberSixHours { get; set; }
+
+    static void Key(ushort vk, ushort scan, uint flags) =>
+        SendInput(1, new[] { new INPUT { type = 1, ki = new KBD { vk = vk, scan = scan, flags = flags } } }, Marshal.SizeOf<INPUT>());
+
+    /// <summary>E-IMZO parol oynasi ochilishini kutadi, u oldinga chiqqanini tekshiradi va parolni yozib Enter bosadi (bir marta).</summary>
+    static async Task TypePasswordAsync(string password, bool remember, CancellationToken ct)
+    {
+        try
+        {
+            for (var i = 0; i < 120 && !ct.IsCancellationRequested; i++)
+            {
+                await Task.Delay(500, ct);
+                var pids = EImzoPids();
+                if (pids.Count == 0) continue;
+                var h = FindEImzoWindow(pids);
+                if (h == IntPtr.Zero) continue;
+                SetForegroundWindow(h);
+                await Task.Delay(700, ct);
+                // parol faqat E-IMZO oynasi haqiqatan oldinda bo'lsa yoziladi (boshqa dasturga tushib ketmasligi uchun)
+                GetWindowThreadProcessId(GetForegroundWindow(), out var fpid);
+                if (!pids.Contains(fpid)) continue;
+                foreach (var ch in password)
+                {
+                    var vks = VkKeyScan(ch);
+                    if (vks == -1)
+                    {
+                        Key(0, ch, 0x0004); Key(0, ch, 0x0004 | 0x0002); // KEYEVENTF_UNICODE
+                    }
+                    else
+                    {
+                        var vk = (ushort)(vks & 0xff); var shift = (vks & 0x100) != 0;
+                        if (shift) Key(0x10, 0, 0);
+                        Key(vk, 0, 0); Key(vk, 0, 0x0002);
+                        if (shift) Key(0x10, 0, 0x0002);
+                    }
+                    await Task.Delay(25, ct);
+                }
+                await Task.Delay(150, ct);
+                Key(0x0D, 0, 0); Key(0x0D, 0, 0x0002);
+                Log.Write("E-IMZO: saqlangan parol kiritildi");
+                return;
+            }
+        }
+        catch (OperationCanceledException) { /* kalit yuklandi — kerak bo'lmadi */ }
+        catch (Exception e) { Log.Write("E-IMZO parol kiritish: " + e.Message); }
+    }
+
     static async Task FocusPasswordWindowAsync()
     {
         try

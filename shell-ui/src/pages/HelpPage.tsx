@@ -1,14 +1,16 @@
 import { useState, type ReactNode } from 'react';
-import { Bug, ChevronDown, Copy, Database, Download, FolderOpen, Info, Keyboard, Phone, RefreshCw, Send, Settings2, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react';
+import { Bug, ChevronDown, Copy, Database, Download, FolderOpen, Info, KeyRound, Keyboard, Phone, RefreshCw, Send, Settings2, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react';
 import type { AppInfo, BaseInfo, HelpAction, UpdateStatus } from '../lib/types';
 import { Button, Card, PageHeader, cx } from '../components/ui';
 import { IntegrationsCards } from '../components/IntegrationsCards';
 import { OneCConnections } from '../components/OneCConnections';
+import { KeyPasswords } from '../components/KeyPasswords';
 
-type SettingsTab = 'onec' | 'access' | 'app';
+type SettingsTab = 'onec' | 'keys' | 'access' | 'app';
 const TAB_KEY = 'ishonch.settingsTab';
 const settingsTabs: [SettingsTab, string, LucideIcon][] = [
   ['onec', '1C bazalari', Database],
+  ['keys', 'Kalitlar paroli', KeyRound],
   ['access', 'Ruxsatlar va ulanishlar', ShieldCheck],
   ['app', 'Dastur', Info],
 ];
@@ -111,6 +113,8 @@ export function HelpPage({ app, update, bases, selected, focusBaseId = null, onH
       )}
 
       {full && tab === 'onec' && <OneCConnections bases={bases} selected={selected} focus={focusBaseId} mac={app.platform === 'mac'} />}
+
+      {full && tab === 'keys' && <KeyPasswords />}
 
       {full && tab === 'access' && <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3"><IntegrationsCards /></div>}
 
