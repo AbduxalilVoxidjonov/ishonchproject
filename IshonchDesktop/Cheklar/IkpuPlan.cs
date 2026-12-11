@@ -254,7 +254,7 @@ public static class IkpuPlan
             {
                 // tez rad etish: eng katta 40 ta donorning qoldig'i ham yetmasa (xato kiritilgan katta miqdor) — qidirib o'tirilmaydi
                 var caps = new List<double>();
-                foreach (var d in donors) if (d.Ikpu != p.Line.Ikpu) { var cp = d.Cap(key); if (cp >= 0.0005) caps.Add(cp); }
+                foreach (var d in donors) if (d.Ikpu != p.Line.Ikpu && kinds.GetValueOrDefault(d.Ikpu, "u") == kind) { var cp = d.Cap(key); if (cp >= 0.0005) caps.Add(cp); }
                 if (caps.OrderByDescending(x => x).Take(40).Sum() + IkpuLimit.Tol < p.Excess) continue;
             }
             for (var step = 0; step < 40 && left > IkpuLimit.Tol; step++)
@@ -263,6 +263,8 @@ public static class IkpuPlan
                 foreach (var d in donors)
                 {
                     if (d.Ikpu == p.Line.Ikpu) continue;
+                    // markirovkali IKPU faqat markirovka bilan sotiladi: markirovkali qator — faqat markirovkali IKPU ga, markirovkasiz — markirovkasizga
+                    if (kinds.GetValueOrDefault(d.Ikpu, "u") != kind) continue;
                     var cap = d.Cap(key);
                     if (cap < 0.0005) continue;
                     var fits = cap + Eps >= left;

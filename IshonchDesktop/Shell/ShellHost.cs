@@ -419,12 +419,13 @@ public sealed class ShellHost : UserControl, IUpdateView
                 var certs = await IshonchDesktop.Crm.EImzoClient.ListAsync(true);
                 var now = DateTime.Now;
                 var saved = IshonchDesktop.Cheklar.KabinetAuto.Get().Firms.Where(f => f.Pw.Length > 0).Select(f => f.Serial).ToHashSet();
+                var tinSaved = IshonchDesktop.Cheklar.KabinetAuto.Get().TinPw.Keys.ToHashSet();
                 var seen = new Dictionary<string, int>();
                 var list = certs.Where(c => c.Serial.Length > 0).Select(c =>
                 {
                     var t = IshonchDesktop.Cheklar.SoliqCabinetHost.KeyTitle(c);
                     seen[t] = seen.GetValueOrDefault(t) + 1;
-                    return new KeyPasswordDto(c.Serial, seen[t] == 1 ? t : $"{t} ({seen[t]})", c.Name, c.IsExpired(now), saved.Contains(c.Serial), !IshonchDesktop.Cheklar.KabinetAuto.IsHidden(c.Serial));
+                    return new KeyPasswordDto(c.Serial, seen[t] == 1 ? t : $"{t} ({seen[t]})", c.Name, c.IsExpired(now), saved.Contains(c.Serial) || (c.OrgTin.Length > 0 && tinSaved.Contains(c.OrgTin)), !IshonchDesktop.Cheklar.KabinetAuto.IsHidden(c.Serial));
                 }).OrderBy(k => k.Expired).ThenBy(k => k.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
                 return new KeyPasswordsDto(list, "");
             }

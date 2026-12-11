@@ -737,8 +737,8 @@ Console.WriteLine("CRM shartnoma PDF shabloni (OCR)");
             "Didox sessiyasi: yangilanganda tanlangan kalit saqlanadi, boshqa firmaniki o'zgarmaydi");
         IshonchDesktop.Crm.DidoxContracts.ForgetSessions();
         Check(IshonchDesktop.Crm.DidoxContracts.SavedSessions().Count == 0, "Didox sessiyasi: tozalash hammasini o'chiradi");
-        Check(typeof(IshonchDesktop.Crm.DidoxContracts).GetMembers(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance)
-            .All(m => !m.Name.Contains("Password", StringComparison.OrdinalIgnoreCase)), "Didox: parol bilan kirish kodi qolmagan");
+        // Login/parol bilan kirish bor, lekin parol hech qayerda saqlanmaydi: faqat so'rov bo'yicha beruvchi (delegate), odatda bo'sh
+        Check(IshonchDesktop.Crm.DidoxContracts.LoginPassword is null, "Didox: parol saqlanmaydi (LoginPassword — faqat beruvchi, odatda bo'sh)");
     }
     finally { try { File.Delete(IshonchDesktop.Crm.DidoxContracts.TokensFile); } catch { } IshonchDesktop.Crm.DidoxContracts.TokensFile = oldTf; }
 

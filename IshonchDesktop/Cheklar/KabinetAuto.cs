@@ -32,6 +32,8 @@ public static class KabinetAuto
         public bool Remember6h { get; set; } = true;   // E-IMZO oynasida «Запомнить на 6 час.» belgisi
         public List<string> Times { get; set; } = ["08:00"];
         public List<Firm> Firms { get; set; } = [];
+        public Dictionary<string, string> DidoxPw { get; set; } = [];   // STIR → DPAPI(Didox login paroli; login — STIR)
+        public Dictionary<string, string> TinPw { get; set; } = [];   // STIR → DPAPI(parol): kalit hali ulanmagan firmalar uchun ham
         public List<string> Hidden { get; set; } = [];   // «doim ishlatiladi» belgisi olingan kalitlar (serial) — dasturda ko'rinmaydi
         public string LastSlot { get; set; } = "";  // oxirgi ishlagan "yyyy-MM-dd HH:mm"
     }
@@ -74,6 +76,31 @@ public static class KabinetAuto
         catch (Exception e) when (e is CryptographicException or FormatException) { return null; }
     }
 
+    /// <summary>Firma STIRi bo'yicha kalit paroli (kalit E-IMZO da hali ko'rinmasa ham saqlanadi). Bo'sh — o'chiradi.</summary>
+    public static void SetTinPassword(string tin, string password)
+    {
+        lock (lk)
+        {
+            if (password.Length > 0) Get().TinPw[tin] = Protect(password); else Get().TinPw.Remove(tin);
+            Save();
+        }
+    }
+
+    public static void SetDidoxPassword(string tin, string password)
+    {
+        lock (lk)
+        {
+            if (password.Length > 0) Get().DidoxPw[tin] = Protect(password); else Get().DidoxPw.Remove(tin);
+            Save();
+        }
+    }
+
+    public static string? DidoxPassword(string tin) { lock (lk) return Get().DidoxPw.TryGetValue(tin, out var e) ? Unprotect(e) : null; }
+
+    public static bool HasDidoxPassword(string tin) { lock (lk) return Get().DidoxPw.ContainsKey(tin); }
+
+    public static bool HasTinPassword(string tin) { lock (lk) return Get().TinPw.ContainsKey(tin) || Get().Firms.Any(f => f.Tin == tin && f.Pw.Length > 0); }
+
     public static bool IsHidden(string serial) { lock (lk) return Get().Hidden.Contains(serial); }
 
     public static void SetActive(string serial, bool active)
@@ -89,7 +116,11 @@ public static class KabinetAuto
     /// <summary>E-IMZO oynasiga kiritish uchun shu kalitning saqlangan paroli.</summary>
     public static string? PasswordFor(EImzoCert c)
     {
-        lock (lk) return Get().Firms.FirstOrDefault(f => f.Serial == c.Serial) is { } f ? Unprotect(f.Pw) : null;
+        lock (lk)
+        {
+            if (Get().Firms.FirstOrDefault(f => f.Serial == c.Serial) is { } f && Unprotect(f.Pw) is { } p) return p;
+            return c.OrgTin.Length > 0 && Get().TinPw.TryGetValue(c.OrgTin, out var e) ? Unprotect(e) : null;
+        }
     }
 
     // ---- UI uchun ------------------------------------------------------------------------------------
@@ -149,6 +180,13 @@ public static class KabinetAuto
     {
         EImzoClient.PasswordFor = PasswordFor;
         EImzoClient.IsHidden = IsHidden;
+        DidoxContracts.LoginPassword = DidoxPassword;
+        // pub291 da Excel/«Firma qo'shish» parollari «kalit paroli» sifatida yozilgan edi — Didox paroliga ko'chiriladi
+        lock (lk)
+        {
+            var s = Get();
+            if (s.TinPw.Count > 0) { foreach (var (t, v) in s.TinPw) s.DidoxPw.TryAdd(t, v); s.TinPw.Clear(); Save(); }
+        }
         EImzoClient.RememberSixHours = () => Get().Remember6h;
         timer ??= new System.Threading.Timer(_ => Tick(), null, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(30));
     }

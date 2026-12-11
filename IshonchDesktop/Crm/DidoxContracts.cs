@@ -166,7 +166,7 @@ public sealed class DidoxContracts
 
     /// <summary>Xotiradagi sessiya: token va oxirgi marta Didox'da tekshirilgan vaqt.</summary>
     sealed record Live(string Token, DateTime Checked);
-    static readonly Dictionary<string, Live> Session = new(); // tin -> sessiya (har firma alohida)
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Live> Session = new(); // tin -> sessiya (har firma alohida)
 
     /// <summary>Yaqinda tekshirilgan sessiya qayta tekshirilmaydi (har bosishda ortiqcha so'rov ketmasin).</summary>
     static readonly TimeSpan Recheck = TimeSpan.FromMinutes(10);
@@ -226,13 +226,18 @@ public sealed class DidoxContracts
     }
 
     /// <summary>Bitta firma sessiyasini saqlaydi — boshqa firmalarniki o'zgarmaydi.</summary>
+    static readonly object SessFileLock = new();
+
     public static void SaveSession(string tin, string token, string? keySerial)
     {
         try
         {
+            lock (SessFileLock)
+            {
             var all = SavedSessions();
             all[tin] = new SavedSession(token, DateTime.UtcNow, keySerial ?? (all.TryGetValue(tin, out var old) ? old.Key : null));
             WriteSessions(all);
+            }
         }
         catch (Exception e) { Log.Error("Didox sessiyasini saqlash", e); }
     }
@@ -313,9 +318,12 @@ public sealed class DidoxContracts
     }
 
     /// <summary>Token ishlamay qolganda (401): xotiradan olib tashlanadi — keyingi so'rovda qayta kiriladi.</summary>
+    /// <summary>Firma STIRi bo'yicha saqlangan Didox paroli (dastur ishga tushganda o'rnatiladi).</summary>
+    public static Func<string, string?>? LoginPassword { get; set; }
+
     internal static void Drop(string token)
     {
-        foreach (var tin in Session.Where(kv => kv.Value.Token == token).Select(kv => kv.Key).ToList()) Session.Remove(tin);
+        foreach (var tin in Session.Where(kv => kv.Value.Token == token).Select(kv => kv.Key).ToList()) Session.TryRemove(tin, out _);
     }
 
     /// <summary>Shu firmaning hali ishlayotgan sessiyasi (xotiradagi yoki saqlangan); yo'q bo'lsa null.</summary>
@@ -325,7 +333,7 @@ public sealed class DidoxContracts
         {
             if (DateTime.UtcNow - live.Checked < Recheck) return live.Token;
             if (await ValidAsync(live.Token)) { Session[tin] = live with { Checked = DateTime.UtcNow }; return live.Token; }
-            Session.Remove(tin);
+            Session.TryRemove(tin, out _);
         }
         if (SavedSessions().TryGetValue(tin, out var saved) && saved.Token.Length > 0 && await ValidAsync(saved.Token))
         {
@@ -339,15 +347,39 @@ public sealed class DidoxContracts
     /// Firma uchun yaroqli token: shu firmaning saqlangan sessiyasi (xotiradagi yoki Ishonch saqlagani);
     /// hech biri ishlamasa — ERI kalit bilan kirish (E-IMZO parol oynasi chiqadi).
     /// </summary>
-    public async Task<string> TokenAsync(Firm firm, Action<string> status, EImzoCert? pick = null)
+    public async Task<string> TokenAsync(Firm firm, Action<string> status, EImzoCert? pick = null, bool passwordOnly = false)
     {
         if (await CachedAsync(firm.Tin) is { } ready) return ready;
+        // 1) Didox login/paroli (login — firma STIRi): Sozlamalarda yoki Didox bo'limida bir marta saqlangan bo'lsa shu bilan kiriladi
+        string? pwError = null;
+        if (passwordOnly && (pick is not null || LoginPassword?.Invoke(firm.Tin) is not { Length: > 0 }))
+            throw new InvalidOperationException($"{firm.Name} ({firm.Tin}): Didox paroli saqlanmagan — «+ Firma qo'shish» yoki Excel orqali firmani login paroli bilan kiriting.");
+        if (pick is null && LoginPassword?.Invoke(firm.Tin) is { Length: > 0 } pw)
+        {
+            status("Didox'ga login va parol bilan kirilmoqda…");
+            var (pc, pb) = await PostAsync($"/v1/auth/{firm.Tin}/password/uz", new { password = pw });
+            if (pc is >= 200 and < 300 && TokenOf(pb) is { } pt)
+            {
+                Log.Write($"Didox: {firm.Tin} ga login/parol bilan kirildi");
+                SaveSession(firm.Tin, pt, null);
+                Session[firm.Tin] = new Live(pt, DateTime.UtcNow);
+                return pt;
+            }
+            Log.Write($"Didox login/parol: {firm.Tin}, HTTP {pc}: {Short(pb)}");
+            pwError = pc is 400 or 401 or 403 or 404 or 422 or 423
+                ? $"{firm.Name} ({firm.Tin}): Didox login/paroli qabul qilinmadi (HTTP {pc}{(Short(pb) is { Length: > 0 } t ? ": " + t : "")}) — parolni tekshiring"
+                : LoginError(pc, pb, $"{firm.Name} ({firm.Tin})");
+        }
         await LoginGate.WaitAsync();
         try
         {
             // Navbat kutilayotganda boshqa so'rov shu firmaga kirib bo'lgan bo'lishi mumkin
             if (await CachedAsync(firm.Tin) is { } again) return again;
-            var (token, serial) = await EImzoLoginAsync(firm, status, pick);
+            if (passwordOnly && pwError is not null) throw new InvalidOperationException(pwError);   // faqat login/parol — ERI kalit so'ralmaydi
+            // 2) ERI kalit (E-IMZO)
+            string token, serial;
+            try { (token, serial) = await EImzoLoginAsync(firm, status, pick); }
+            catch (InvalidOperationException) when (pwError is not null) { throw new InvalidOperationException(pwError); }
             SaveSession(firm.Tin, token, serial);
             Session[firm.Tin] = new Live(token, DateTime.UtcNow);
             return token;

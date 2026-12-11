@@ -456,3 +456,13 @@ body.ik-full { overflow: hidden; }
 .ed-warn b { color: #78350f; }
 
 #ikPlan.on { background: var(--accent-soft, #e3f5f0); border-color: var(--accent); color: var(--accent-h); font-weight: 650; }
+
+.addfirm { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--card); }
+.addfirm summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--accent); }
+.addgrid { display: grid; grid-template-columns: 1fr 120px 1fr auto; gap: 8px; margin-top: 8px; }
+.addgrid input { height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--field); color: inherit; font: inherit; min-width: 0; outline: none; }
+.addgrid button { height: 40px; padding: 0 16px; }
+.term .rm { margin-left: auto; border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 15px; padding: 0 4px; }
+.term .rm:hover { color: #dc2626; }
+.badge.pw { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.addrow { margin-top: 8px; }

@@ -84,7 +84,7 @@
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
           </button>
         </div>
-        <div class="hint">Har firma uchun «FIRMA (STIR)» papkasi ochiladi. Faqat o'qiladi — hech narsa imzolanmaydi yoki tasdiqlanmaydi.</div>
+        <div class="hint">Papkalar ochilmaydi: har firma uchun «FIRMA (STIR) - Didox reestr …xlsx» ko'rinishida alohida Excel fayl shu papkaning o'zida saqlanadi. Faqat o'qiladi — hech narsa imzolanmaydi yoki tasdiqlanmaydi.</div>
       </div>
 
       <div class="actions">
@@ -118,7 +118,17 @@
           <label class="check"><input type="checkbox" id="selAll"><i></i><span>Ko'rinayotganlarning hammasini tanlash</span></label>
         </div>
         <div class="terms" id="firms"><div class="empty">E-IMZO dan firmalar yuklanmoqda…</div></div>
-        <div class="hint">Firmalar E-IMZO'dagi ERI kalitlardan olinadi. Didox'ga kirishda firma kaliti paroli E-IMZO oynasida so'raladi.</div>
+        <details class="addfirm" id="addBox">
+          <summary>+ Firma qo'shish (bir marta kiritiladi, doim saqlanadi)</summary>
+          <div class="addgrid">
+            <input type="text" id="afName" placeholder="Firma nomi" autocomplete="off">
+            <input type="text" id="afTin" placeholder="STIR" inputmode="numeric" maxlength="14" autocomplete="off">
+            <input type="password" id="afPw" placeholder="Didox paroli (login — STIR)" autocomplete="new-password">
+            <button class="primary" id="afSave">Saqlash</button>
+          </div>
+          <div class="addrow"><button class="ghost sm" id="afImport" title="Excel: 1-ustun — firma, 2-ustun — STIR (ИНН), 3-ustun — kalit paroli">Excel dan yuklash (Firma | ИНН | Parol)</button></div>
+        </details>
+        <div class="hint">Didox'ga login (STIR) va parol bilan kiriladi: parol bir marta kiritiladi, shifrlab saqlanadi, keyin hamma yuklashda shu ishlatiladi. Parol saqlanmagan firma uchun ERI kalit (E-IMZO) ishlatiladi. Qo'lda qo'shilgan va kalitlardan olingan firmalar ro'yxatda saqlanib qoladi.</div>
       </div>
 
       <div class="card">

@@ -17,6 +17,14 @@ public sealed class DidoxReestrSettings
     public bool Reestr { get; set; } = true;
     public bool Fakturalar { get; set; }
     public List<string> Statuses { get; set; } = ["signed"];
+    /// <summary>Bir marta kiritilgan / kalitlardan olingan firmalar: keyingi safar E-IMZO ishlamasa ham ro'yxatda turadi.</summary>
+    public List<SavedFirm> Firms { get; set; } = [];
+
+    public sealed class SavedFirm
+    {
+        public string Tin { get; set; } = "";
+        public string Name { get; set; } = "";
+    }
 
     static string FilePath => Path.Combine(Paths.AppData, "didox-reestr.json");
 
@@ -35,7 +43,7 @@ public sealed class DidoxReestrSettings
 
 /// <summary>
 /// «Didoxdan reestrni yuklash» bo'limi (Faktura yuklash dasturidan ko'chirilgan): tanlangan firmalar uchun Didox «Кенгайтирилган реестр»ini
-/// (kiruvchi / chiquvchi) va fakturalar ro'yxatini tovar qatorlari bilan Excelga yuklaydi. Didox'ga firma ERI kaliti bilan kiriladi.
+/// (kiruvchi / chiquvchi) va fakturalar ro'yxatini tovar qatorlari bilan Excelga yuklaydi. Didox'ga firma login (STIR) va paroli bilan kiriladi; parol saqlanmagan bo'lsa — ERI kalit bilan.
 /// Hech narsa imzolanmaydi, tasdiqlanmaydi yoki rad etilmaydi — faqat o'qiladi.
 /// </summary>
 public sealed class DidoxReestrHost : IDisposable
@@ -46,7 +54,7 @@ public sealed class DidoxReestrHost : IDisposable
     readonly List<object> logs = [];
     readonly DidoxContracts didox = new();
 
-    sealed record FirmInfo(string Tin, string Name, bool Expired);
+    sealed record FirmInfo(string Tin, string Name, bool Expired, bool NoKey = false);
 
     List<FirmInfo> firms = [];
     bool keysLoading;
@@ -78,6 +86,9 @@ public sealed class DidoxReestrHost : IDisposable
             {
                 case "state": return State(msg.TryGetProperty("since", out var s) && s.TryGetInt32(out var n) ? n : 0);
                 case "keys": _ = LoadKeysAsync(); return Ok();
+                case "addFirm": return await AddFirmAsync(S(msg, "name"), S(msg, "tin"), S(msg, "password"));
+                case "importFirms": return ImportFirms();
+                case "removeFirm": RemoveFirm(S(msg, "tin")); return Ok();
                 case "start": Start(msg); return Ok();
                 case "stop": stop?.Cancel(); return Ok();
                 case "pickDir": return PickFolder();
@@ -109,7 +120,7 @@ public sealed class DidoxReestrHost : IDisposable
             return new
             {
                 version = AppInfo.Text,
-                firms = firms.Select(f => new { tin = f.Tin, name = f.Name, expired = f.Expired }),
+                firms = firms.Select(f => new { tin = f.Tin, name = f.Name, expired = f.Expired, noKey = f.NoKey, hasPw = HasPassword(f.Tin) }),
                 keysLoading, keysError,
                 busy, status,
                 progress = new { done = progress.Done, total = progress.Total },
@@ -153,15 +164,83 @@ public sealed class DidoxReestrHost : IDisposable
                 .Select(g => new FirmInfo(g.Key, string.Join(' ', (g.Select(c => c.Org).FirstOrDefault(o => o.Length > 0) ?? g.Key).ToUpperInvariant()
                         .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), g.All(c => c.IsExpired(now))))
                 .OrderBy(f => f.Expired).ThenBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            // kalitlardan olingan firmalar saqlanadi; saqlangan, lekin kaliti hozir ko'rinmaganlar ham ro'yxatda qoladi
             lock (gate)
             {
-                firms = list;
+                foreach (var f in list)
+                    if (settings.Firms.FirstOrDefault(x => x.Tin == f.Tin) is { } sf) sf.Name = f.Name; else settings.Firms.Add(new DidoxReestrSettings.SavedFirm { Tin = f.Tin, Name = f.Name });
+                settings.Save();
+                firms = list.Concat(settings.Firms.Where(sf => list.All(f => f.Tin != sf.Tin)).Select(sf => new FirmInfo(sf.Tin, sf.Name, false, true)))
+                    .OrderBy(f => f.Expired).ThenBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
                 if (list.Count == 0) keysError = @"E-IMZO'da firma kaliti topilmadi — kalit (.pfx) C:\DSKEYS papkasida yoki ulangan fleshkada bo'lishi kerak.";
             }
         }
         catch (EImzoException e) { lock (gate) keysError = e.Message; }
         catch (Exception e) { Log.Error("didox.keys", e); lock (gate) keysError = e.Message; }
         finally { lock (gate) keysLoading = false; }
+    }
+
+    static bool HasPassword(string tin) => KabinetAuto.HasDidoxPassword(tin);
+
+    /// <summary>Firmani (nom, STIR) bir marta saqlaydi; Didox paroli berilsa — shifrlab saqlanadi, Didox'ga login (STIR) va shu parol bilan kiriladi.</summary>
+    async Task<object> AddFirmAsync(string name, string tin, string password)
+    {
+        tin = new string(tin.Where(char.IsAsciiDigit).ToArray());
+        name = string.Join(' ', name.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
+        if (tin.Length is not (9 or 14)) return Fail("STIR 9 ta raqam bo'lishi kerak (jismoniy shaxs uchun PINFL — 14)");
+        if (name.Length == 0) return Fail("Firma nomini kiriting");
+        if (password.Length > 0) KabinetAuto.SetDidoxPassword(tin, password);
+        lock (gate)
+        {
+            if (settings.Firms.FirstOrDefault(x => x.Tin == tin) is { } sf) sf.Name = name; else settings.Firms.Add(new DidoxReestrSettings.SavedFirm { Tin = tin, Name = name });
+            settings.Save();
+        }
+        _ = LoadKeysAsync();
+        return new { ok = true, note = (string?)null };
+    }
+
+    /// <summary>Excel (Фирма | ИНН | Parol) dan firmalarni va Didox parollarini yuklaydi: nom va STIR ro'yxatga, parol shifrlab saqlanadi.</summary>
+    object ImportFirms()
+    {
+        string? path = null;
+        owner.Invoke(() =>
+        {
+            using var dlg = new OpenFileDialog { Title = "Firma, STIR, parol — Excel fayl", Filter = "Excel (*.xlsx;*.xls)|*.xlsx;*.xls", CheckFileExists = true };
+            if (dlg.ShowDialog(owner) == DialogResult.OK) path = dlg.FileName;
+        });
+        if (path is null) return new { ok = true, count = 0, withPw = 0, skipped = 0 };
+        int count = 0, withPw = 0, skipped = 0;
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var rd = ExcelDataReader.ExcelReaderFactory.CreateReader(fs);
+        while (rd.Read())
+        {
+            string C(int i) => i < rd.FieldCount ? (rd.GetValue(i) is { } v ? (v is double d ? d.ToString("0", CultureInfo.InvariantCulture) : Convert.ToString(v, CultureInfo.InvariantCulture) ?? "") : "").Trim() : "";
+            var tin = new string(C(1).Where(char.IsAsciiDigit).ToArray());
+            var name = string.Join(' ', C(0).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
+            if (tin.Length is not (9 or 14) || name.Length == 0) { skipped++; continue; }   // sarlavha va noto'g'ri qatorlar
+            var pw = C(2);
+            if (pw.Length > 0) { KabinetAuto.SetDidoxPassword(tin, pw); withPw++; }
+            lock (gate)
+                if (settings.Firms.FirstOrDefault(x => x.Tin == tin) is { } sf) sf.Name = name; else settings.Firms.Add(new DidoxReestrSettings.SavedFirm { Tin = tin, Name = name });
+            count++;
+        }
+        lock (gate) settings.Save();
+        _ = LoadKeysAsync();
+        Write($"Excel dan yuklandi: {count} ta firma, {withPw} tasida Didox paroli saqlandi (qatorlar o'tkazib yuborildi: {skipped})");
+        return new { ok = true, count, withPw, skipped };
+    }
+
+    void RemoveFirm(string tin)
+    {
+        lock (gate)
+        {
+            settings.Firms.RemoveAll(x => x.Tin == tin);
+            settings.Tins.Remove(tin);
+            KabinetAuto.SetDidoxPassword(tin, "");
+            settings.Save();
+            firms = firms.Where(f => f.Tin != tin || !f.NoKey).ToList();
+        }
     }
 
     // ---- yuklash --------------------------------------------------------------------------------------
@@ -215,8 +294,8 @@ public sealed class DidoxReestrHost : IDisposable
     async Task RunAsync(List<FirmInfo> chosen, DateOnly d1, DateOnly d2, bool incoming, bool outgoing, bool reestr, bool fakt, HashSet<string> groups, CancellationToken ct)
     {
         Write($"=== Didox: {chosen.Count} ta firma, {d1:dd.MM.yyyy} — {d2:dd.MM.yyyy}");
-        // Kirish (ERI parol oynasi) ketma-ket — DidoxContracts ichida bitta-bitta; yuklashlar parallel (3 firmagacha)
-        using var gate3 = new SemaphoreSlim(3);
+        // Kirish (ERI parol oynasi) ketma-ket — DidoxContracts ichida bitta-bitta; login/parol bilan kirish navbatsiz — yuklashlar parallel (25 firmagacha)
+        using var gate3 = new SemaphoreSlim(25);
         await Task.WhenAll(chosen.Select(async f =>
         {
             await gate3.WaitAsync(ct);
@@ -242,15 +321,15 @@ public sealed class DidoxReestrHost : IDisposable
 
     async Task FirmAsync(FirmInfo f, DateOnly d1, DateOnly d2, bool incoming, bool outgoing, bool reestr, bool fakt, HashSet<string> groups, CancellationToken ct)
     {
-        var folder = Path.Combine(outDir, $"{SafeName(f.Name)} ({f.Tin})");
+        var prefix = $"{SafeName(f.Name)} ({f.Tin}) - ";   // papka ochilmaydi: har firma — o'z Excel fayllari, bitta papkada
         var period = $"{d1:dd.MM.yyyy}-{d2:dd.MM.yyyy}";
         string? token = null;
         void St(string t) { lock (gate) status = $"{f.Name}: {t}"; }
         async Task<string> Login()
         {
-            St("Didox'ga kirilmoqda (ERI kalit)...");
+            St("Didox'ga kirilmoqda (login va parol)...");
             // kirish (kalit tanlash oynasi) — oyna oqimida
-            var t = await (Task<string>)owner.Invoke(() => didox.TokenAsync(new DidoxContracts.Firm(f.Tin, f.Name), St));
+            var t = await (Task<string>)owner.Invoke(() => didox.TokenAsync(new DidoxContracts.Firm(f.Tin, f.Name), St, null, passwordOnly: true));
             Write($"[{f.Name}] Didox'ga kirildi");
             return t;
         }
@@ -276,7 +355,7 @@ public sealed class DidoxReestrHost : IDisposable
             if (reestr)
             {
                 ct.ThrowIfCancellationRequested();
-                var path = Path.Combine(folder, $"Didox reestr {kind} {period}.xlsx");
+                var path = Path.Combine(outDir, $"{prefix}Didox reestr {kind} {period}.xlsx");
                 var p = await With(t => DidoxRegistry.RequestAsync(t, d1, d2, path, x => St($"{Kind} reestr: {x}"), ct, isOut, null, opt));
                 if (p is not null)
                     await With(async t => { await DidoxRegistry.WaitAsync(t, p, path, x => St($"{Kind} reestr: {x}"), ct, null); return 0; });
@@ -285,7 +364,7 @@ public sealed class DidoxReestrHost : IDisposable
             if (fakt)
             {
                 ct.ThrowIfCancellationRequested();
-                var path = Path.Combine(folder, $"Didox fakturalar {kind} {period}.xlsx");
+                var path = Path.Combine(outDir, $"{prefix}Didox fakturalar {kind} {period}.xlsx");
                 St($"{Kind} fakturalar ro'yxati o'qilmoqda...");
                 var items = await With(t => DidoxInvoices.ListAsync(t, d1, d2, isOut, ct));
                 items = DidoxInvoices.FilterStatus(items, groups);

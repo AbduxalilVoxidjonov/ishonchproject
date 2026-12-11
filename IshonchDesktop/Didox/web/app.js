@@ -99,9 +99,9 @@
       <div class="term ${f.expired ? "off" : ""} ${S.selected.has(f.tin) ? "sel" : ""}" data-tin="${esc(f.tin)}">
         <label class="check"><input type="checkbox" ${S.selected.has(f.tin) ? "checked" : ""} ${f.expired ? "disabled" : ""}><i></i></label>
         <div class="term-main">
-          <div class="term-top"><span class="fm">${esc(f.name)}</span>${f.expired ? `<span class="badge off">Kalit muddati o'tgan</span>` : ""}</div>
+          <div class="term-top"><span class="fm">${esc(f.name)}</span>${f.expired ? `<span class="badge off">Kalit muddati o'tgan</span>` : ""}${f.noKey ? `<span class="badge off">Kalit ko'rinmayapti</span>` : ""}${f.hasPw ? `<span class="badge pw">Parol saqlangan</span>` : ""}</div>
           <div class="term-sub">STIR ${esc(f.tin)}</div>
-        </div>
+        </div>${f.noKey ? `<button class="rm" data-rm="${esc(f.tin)}" title="Ro'yxatdan olib tashlash">✕</button>` : ""}
       </div>`).join("") : `<div class="empty">${S.firms.length ? "Hech narsa topilmadi" : esc(S.keysMsg || "Firmalar topilmadi")}</div>`;
     const selVis = vis.filter((f) => S.selected.has(f.tin)).length, sel = vis.filter((f) => !f.expired).length;
     $("selAll").checked = sel > 0 && selVis === sel;
@@ -109,6 +109,8 @@
     $("firmCount").textContent = S.firms.length ? `Tanlangan: ${S.selected.size} / ${S.firms.length}` : "";
   }
   $("firms").onclick = (e) => {
+    const rm = e.target.closest("[data-rm]");
+    if (rm) { e.preventDefault(); if (confirm("Firma ro'yxatdan olib tashlansinmi?")) api("removeFirm", { tin: rm.dataset.rm }).then(() => { S.selected.delete(rm.dataset.rm); S.firmSig = ""; }).catch(() => {}); return; }
     const row = e.target.closest(".term"); if (!row || row.classList.contains("off")) return;
     e.preventDefault();
     const t = row.dataset.tin;
@@ -119,6 +121,14 @@
     visible().filter((f) => !f.expired).forEach((f) => e.target.checked ? S.selected.add(f.tin) : S.selected.delete(f.tin));
     renderFirms();
   };
+  $("afSave").onclick = () => api("addFirm", { name: $("afName").value, tin: $("afTin").value, password: $("afPw").value }).then((j) => {
+    toast(j.note || "Firma saqlandi", j.note ? "err" : "ok");
+    $("afName").value = $("afTin").value = $("afPw").value = ""; $("addBox").open = false; S.firmSig = "";
+  }).catch(() => {});
+  $("afImport").onclick = () => api("importFirms").then((j) => {
+    if (!j.count) { if (j.skipped) toast("Mos qator topilmadi (Firma | ИНН | Parol)", "err"); return; }
+    toast(`Yuklandi: ${j.count} ta firma, ${j.withPw} tasida Didox paroli saqlandi`, "ok"); S.firmSig = "";
+  }).catch(() => {});
   $("search").oninput = (e) => { S.q = e.target.value.trim(); renderFirms(); };
   $("reloadKeys").onclick = () => api("keys").then(() => toast("Kalitlar qayta o'qilmoqda…")).catch(() => {});
 
@@ -153,7 +163,7 @@
     }
     if (!S.outTouched && document.activeElement !== $("outDir")) $("outDir").value = s.outDir;
 
-    const sig = s.firms.map((f) => f.tin + (f.expired ? "!" : "")).join(",") + "|" + s.keysLoading + "|" + s.keysError;
+    const sig = s.firms.map((f) => f.tin + (f.expired ? "!" : "") + (f.noKey ? "k" : "") + (f.hasPw ? "p" : "")).join(",") + "|" + s.keysLoading + "|" + s.keysError;
     if (sig !== S.firmSig) {
       S.firmSig = sig;
       S.firms = s.firms;

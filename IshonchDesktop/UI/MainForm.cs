@@ -106,6 +106,7 @@ public sealed class MainForm : Form
         {
             if (settings.LastBaseId is int id) home.Select(id);
             RestoreOpenTabs();
+            WarmUpCom();
             await updater.CheckOnStartupAsync();
         };
     }
@@ -157,6 +158,20 @@ public sealed class MainForm : Form
             list.Add(key);
         }
         settings.OpenTabs = list;
+    }
+
+    /// <summary>Ochilishda fonda 1C ga COM orqali ulanib qo'yadi: oxirgi tanlangan baza, so'ng ochiq tablardagi bazalar.</summary>
+    void WarmUpCom()
+    {
+        try
+        {
+            var keys = new List<BaseEntry>();
+            if (settings.LastBaseId is int id && store.Bases.FirstOrDefault(b => b.Id == id) is { } last) keys.Add(last);
+            foreach (var k in settings.OpenTabs)
+                if (store.Bases.FirstOrDefault(b => b.ProfileKey == k) is { } bb && !keys.Contains(bb)) keys.Add(bb);
+            if (keys.Count > 0) _ = Task.Run(() => Unmarked.UnmarkedComRunner.WarmUpOnStartupAsync(keys, settings));
+        }
+        catch (Exception e) { Log.Error("WarmUpCom", e); }
     }
 
     void RestoreOpenTabs()

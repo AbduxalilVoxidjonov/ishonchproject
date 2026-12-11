@@ -184,6 +184,25 @@ public sealed class UnmarkedComRunner(BaseEntry baseEntry, Settings settings, Un
             : $"1C ga ulandi ({sw.Elapsed.TotalSeconds:0} s). Ulanish saqlanadi: dastur qayta ochilganda kutilmaydi ({KeepAliveMinutes} daqiqa ishlatilmasa yopiladi).", "ok");
     }
 
+    /// <summary>
+    /// Dastur ochilganda fonda: oxirgi tanlangan baza va ochiq tablardagi bazalarga COM orqali ulanib qo'yadi (sozlamalarda login/parol
+    /// saqlangan va rejim «faqat OData» emas bo'lsa) — keyin hisobot yoki chek kerak bo'lganda ulanish tayyor turadi.
+    /// Ketma-ket, 2 tadan ko'p emas (1C litsenziyasi); xato bo'lsa jim — kerak bo'lganda o'zi qayta ulanadi.
+    /// </summary>
+    public static async Task WarmUpOnStartupAsync(IEnumerable<BaseEntry> bases, Settings s, CancellationToken ct = default)
+    {
+        foreach (var b in bases.Where(b => s.OneCByBase.GetValueOrDefault(b.ProfileKey) is { Mode: not "odata", User.Length: > 0, PasswordProtected.Length: > 0 }).Take(2))
+        {
+            try
+            {
+                var sw = Stopwatch.StartNew();
+                await WarmUpAsync(b, s, (_, _) => { }, ct);
+                Log.Write($"COM avto-ulanish: {b.ProfileKey} — tayyor ({sw.Elapsed.TotalSeconds:0.0} s)");
+            }
+            catch (Exception e) { Log.Write($"COM avto-ulanish: {b.ProfileKey} — ulanmadi: {e.Message}"); }
+        }
+    }
+
     /// <summary>Dastur yopilganda: barcha saqlangan ulanishlar (band bo'lsa ham) yopiladi.</summary>
     public static void CloseAll()
     {
@@ -306,8 +325,8 @@ public sealed class UnmarkedComRunner(BaseEntry baseEntry, Settings settings, Un
         З.УстановитьПараметр("Орг", Шаблон.Организация);
         Т = З.Выполнить().Выгрузить();
         Если Д.write Тогда
-        	// Yangisi yaratilmaydi: shu skladning eng oxirgi inventarizatsiyasi olinadi (1C oynasidagidek), sanasi to'g'rilanib,
-        	// qoldiq bo'yicha qayta to'ldiriladi. Shu skladda hali bo'lmasa — bittasi yaratiladi.
+        	// Yangisi hech qachon yaratilmaydi: shu skladning eng oxirgi inventarizatsiyasi olinadi (1C oynasidagidek), sanasi to'g'rilanib,
+        	// qoldiq bo'yicha qayta to'ldiriladi. Skladda bo'lmasa — xato (hujjatni 1C da qo'lda yaratish kerak).
         	ЗИ = Новый Запрос("ВЫБРАТЬ ПЕРВЫЕ 1 Инв.Ссылка КАК Ссылка ИЗ Документ.ИнвентаризацияТоваровНаСкладе КАК Инв ГДЕ Инв.Склад = &Склад И НЕ Инв.ПометкаУдаления УПОРЯДОЧИТЬ ПО Инв.Дата УБЫВ, Инв.Номер УБЫВ");
         	ЗИ.УстановитьПараметр("Склад", Склад);
         	ВИ = ЗИ.Выполнить().Выбрать();
@@ -315,9 +334,7 @@ public sealed class UnmarkedComRunner(BaseEntry baseEntry, Settings settings, Un
         		Док = ВИ.Ссылка.ПолучитьОбъект();
         		Док.Товары.Очистить();
         	Иначе
-        		Док = Документы.ИнвентаризацияТоваровНаСкладе.СоздатьДокумент();
-        		Док.Организация = Шаблон.Организация; Док.ПодразделениеОрганизации = Шаблон.ПодразделениеОрганизации;
-        		Док.Склад = Склад; Док.Ответственный = Шаблон.Ответственный;
+        		ВызватьИсключение "Shu skladda inventarizatsiya hujjati topilmadi: " + Д.warehouse + ". Dastur yangisini yaratmaydi — 1C da bitta inventarizatsiya yarating, keyin qayta urining.";
         	КонецЕсли;
         	Док.Дата = ДатаИнв;
         	Если НЕ ЗначениеЗаполнено(Док.Ответственный) Тогда Док.Ответственный = Шаблон.Ответственный; КонецЕсли;
