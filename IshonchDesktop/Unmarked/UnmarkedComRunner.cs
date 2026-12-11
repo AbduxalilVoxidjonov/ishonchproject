@@ -278,7 +278,15 @@ public sealed class UnmarkedComRunner(BaseEntry baseEntry, Settings settings, Un
         var candidates = ComPlatform.Candidates(ShellService.Remembered(p));
         // Saqlanadigan rejim: 1C ulanishi Ishonch yopilganda ham qoladi — keyingi ochilishda (yangi pub ham) 2–3 daqiqa kutilmaydi
         return new ComWorkerRunner(candidates, c => new ProcessStartInfo(ComPlatform.KeepWorkerPath(c.Is64)),
-            ComWorkerRunner.ConnectionString(server, db, p.User, password), timeout: TimeSpan.FromMinutes(10), keepAliveMinutes: KeepAliveMinutes);
+            ComWorkerRunner.ConnectionString(server, db, p.User, password), timeout: TimeSpan.FromMinutes(10), keepAliveMinutes: KeepAliveMinutes,
+            // Ishlagan nomzod eslab qolinadi: keyingi ulanishda 1C versiyalari birma-bir sinalmaydi
+            onConnected: c =>
+            {
+                if (p.ComProgId == c.ProgId && p.ComDll == c.Dll && p.ComIs64 == c.Is64) return;
+                p.ComProgId = c.ProgId; p.ComDll = c.Dll; p.ComIs64 = c.Is64; p.ComVersion = c.Version?.ToString();
+                settings.Save();
+                Log.Write($"COM: {baseEntry.ProfileKey} uchun ishlagan nomzod eslab qolindi — {c.Label}");
+            });
     }
 
     /// <summary>

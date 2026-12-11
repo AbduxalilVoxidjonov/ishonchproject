@@ -12,7 +12,7 @@ namespace IshonchDesktop.Unmarked;
 /// Tartib: sklad qoldig'i inventarizatsiya sanasi-vaqti bo'yicha (Инвентаризация товаров yoziladi) → skladdagi bo'sh markirovka
 /// kodlari (КодыМаркировки: Поступление bilan kelgan, hali hech bir hujjatda ishlatilmagan) → ketma-ket terish (chek summasi maqsadga
 /// yetguncha tovarlar tartib bilan) → har chek: kodlar my.soliq.uz da tekshiriladi (faqat «available») → oxirgi markirovkali Реализация dan
-/// nusxa, qatorlar (inventarizatsiya narxida — natsenkani foydalanuvchi o'zi qo'yadi; NDS ustidan), «маркирован» belgisi, kodlar КодыМаркировки registriga yoziladi → provesti.
+/// nusxa, qatorlar (inventarizatsiya narxida — natsenka — tannarx + % va 100 ga yuqoriga yaxlitlash, 1C dagidek; NDS ustidan), «маркирован» belgisi, kodlar КодыМаркировки registriga yoziladi → provesti.
 /// </summary>
 public sealed class MarkedComRunner(BaseEntry baseEntry, Settings settings, UnmarkedOptions opt, Func<Task<WebTab>> getSoliqTab, Action<string, string> log)
 {
@@ -55,7 +55,7 @@ public sealed class MarkedComRunner(BaseEntry baseEntry, Settings settings, Unma
                 log($"Inventarizatsiya № {InventoryNumber} ({invDate:dd.MM.yyyy HH:mm:ss}) sklad qoldig'i bo'yicha to'ldirildi va provesti qilindi", "info");
             }
             var stock = invOut.Where(x => x.StartsWith("ROW|")).Select(x => x.Split('|', 7))
-                .Select(a => new Item(a[1], a[2], D(a[3]), Math.Round(D(a[4]) * (1 + opt.Percent / 100m), 2), a[6])).ToList();
+                .Select(a => new Item(a[1], a[2], D(a[3]), Markup(D(a[4]), opt.Percent), a[6])).ToList();
 
             // Bo'sh kodlar: har tovardan sotiladigani — qoldiq va bo'sh kodlar sonining kichigi
             var freeOut = await UnmarkedComRunner.Bg(com, FreeCode, new { warehouse = opt.Warehouse }, TimeSpan.FromMinutes(5), ct);
@@ -71,7 +71,13 @@ public sealed class MarkedComRunner(BaseEntry baseEntry, Settings settings, Unma
 
             // Ketma-ket terish (oynadagi markirovka paneli kabi): tovarlar tartib bilan olinadi, chek summasi maqsadga
             // yetguncha; yetgach chek yoziladi va keyingi chek shu joydan (tovar tugamagan bo'lsa — o'sha tovardan) davom etadi
-            var targets = Planner.SplitTotal(opt.Target * opt.Count, opt.Count, opt.Variation, new Random());
+            // Skladdagi (kodi bor) tovarning jami narxi maqsaddan kam bo'lsa — maqsadga yetib bo'lmaydi: hammasi sotiladi
+            // (pul cheklarga bo'linadi, oxirgi chek qolgan hamma tovarni oladi)
+            var wanted = opt.Target * opt.Count;
+            var available = Math.Round(full.Sum(i => i.Qty * i.Price * (1 + opt.VatRate / 100m)), 2);
+            var takeAll = wanted >= available;
+            if (takeAll) log($"Sklad qoldig'i (≈{Fmt(available)} so'm) maqsaddan ({Fmt(wanted)} so'm) kam — qoldiqning hammasi sotiladi.", "warn");
+            var targets = Planner.SplitTotal(takeAll ? available : wanted, opt.Count, opt.Variation, new Random());
             var left = full.Select(i => i.Qty).ToArray();
             var cursor = 0;
             var created = 0;
@@ -81,9 +87,10 @@ public sealed class MarkedComRunner(BaseEntry baseEntry, Settings settings, Unma
             {
                 ct.ThrowIfCancellationRequested();
                 if (left.All(q => q < 1)) { log($"Qoldiq tugadi: {k} ta chek.", "warn"); break; }
-                var goal = targets[k];
+                var lastSweep = takeAll && k == targets.Count - 1;
+                var goal = lastSweep ? 1_000_000_000_000m : targets[k];
                 log($"— {k + 1}/{targets.Count}-chek —", "head");
-                log($"Maqsad ≈{Fmt(goal)} so'm", "info");
+                log(lastSweep ? "Maqsad: qolgan hamma tovar" : $"Maqsad ≈{Fmt(goal)} so'm", "info");
                 var c = Stopwatch.StartNew();
                 var lines = new List<object>();
                 decimal have = 0;
@@ -176,6 +183,16 @@ public sealed class MarkedComRunner(BaseEntry baseEntry, Settings settings, Unma
         }
         if (bad.Count > 0) UnsellableStore.AddCodes(baseEntry, opt.Warehouse, bad);
         return picked;
+    }
+
+    /// <summary>
+    /// 1C «Заполнить цены (себестоимость + %)» kabi: narx = tannarx × (1 + natsenka); keyin 100 ga YUQORIGA yaxlitlanadi
+    /// («Порядок округления» 100, «Округлять в большую сторону»). Natsenka 0 bo'lsa — tannarxning o'zi.
+    /// </summary>
+    internal static decimal Markup(decimal cost, decimal percent)
+    {
+        var p = Math.Round(cost * (1 + percent / 100m), 2);
+        return percent > 0 ? Math.Ceiling(p / 100m) * 100m : p;
     }
 
     static decimal D(string s) => decimal.Parse(s, NumberStyles.Number, CultureInfo.InvariantCulture);

@@ -38,7 +38,7 @@ public static class DidoxRegistry
     /// Reestr so'rovi sozlamalari («Didoxdan reestrni yuklash» bo'limi uchun). <see cref="Statuses"/>: Didox holat kodlari («3,33,...»), bo'sh — hammasi;
     /// null — faqat imzolanganlar. <see cref="ReuseReady"/>: false — Didox «Хабарлар»ida tayyor turgan eski reestr olinmaydi, har doim yangisi so'raladi.
     /// </summary>
-    public sealed record Options(string? Statuses = null, bool ReuseReady = true);
+    public sealed record Options(string? Statuses = null, bool ReuseReady = true, string? PartnerTin = null);
 
     /// <summary>Didox'ga yuborilgan, hali yuklab olinmagan reestr so'rovi.</summary>
     public sealed record Pending(string Dan, string Gacha, long Before, bool Outgoing);
@@ -78,7 +78,7 @@ public static class DidoxRegistry
         var before = old.Select(Id).DefaultIfEmpty(0).Max();
         var body = new
         {
-            doctype = DocTypes, tin = (string?)null, status = opt?.Statuses is null ? SignedStatuses : opt.Statuses.Length == 0 ? null : opt.Statuses, name = (string?)null, totalSum = (string?)null,
+            doctype = DocTypes, tin = opt?.PartnerTin is { Length: > 0 } pt ? pt : null, status = opt?.Statuses is null ? SignedStatuses : opt.Statuses.Length == 0 ? null : opt.Statuses, name = (string?)null, totalSum = (string?)null,
             docDateFrom = dan, docDateTo = gacha, contractName = (string?)null, contractDate = (string?)null, fields = Fields, owner = outgoing ? 1 : 0,
         };
         var j = await PostAsync(token, "/v1/documents/extended-registry-request", body, ct);

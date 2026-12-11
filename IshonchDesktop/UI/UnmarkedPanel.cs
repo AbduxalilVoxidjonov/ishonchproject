@@ -94,7 +94,7 @@ public sealed class UnmarkedPanel : UserControl
         lines.Value = Math.Clamp(prefs.Lines, 1, 500);
         maxPerItem.Value = Math.Clamp(prefs.MaxPerItem, 0, 100000);
         // Markirovkalida natsenka qo'yilmaydi — uni foydalanuvchining o'zi keyin qiladi (chek inventarizatsiya narxida yoziladi)
-        percent.Text = this.marked ? "0" : prefs.Percent.ToString("0.##", ru);
+        percent.Text = prefs.Percent.ToString("0.##", ru);
         warehouse.Text = prefs.Warehouse;
         post.Checked = prefs.Post;
         refresh.Checked = prefs.RefreshInventory;
@@ -179,16 +179,15 @@ public sealed class UnmarkedPanel : UserControl
         var setGrid = Grid(64);
         var whField = Field("Sklad (1C dagi nomi)", warehouse);
         setGrid.Controls.Add(whField, 0, 0);
-        if (this.marked) setGrid.SetColumnSpan(whField, 2);
-        else setGrid.Controls.Add(Field("Narxga foiz, %", percent, "Inventarizatsiya narxiga qo'shiladigan foiz"), 1, 0);
+        setGrid.Controls.Add(Field("Narxga foiz (natsenka), %", percent, this.marked
+            ? "Tannarxga qo'shiladigan foiz; narx 100 ga yuqoriga yaxlitlanadi (1C «Заполнить цены (себестоимость + %)» kabi)"
+            : "Inventarizatsiya narxiga qo'shiladigan foiz"), 1, 0);
         var dateField = Field("Inventarizatsiya sanasi va vaqti", inventoryDate, "Qoldiq shu sana va vaqt holatida olinadi");
         setGrid.Controls.Add(dateField, 0, 1);
         setGrid.SetColumnSpan(dateField, 2);
-        var (setCard, setOpen) = Section("①", "Sozlamalar", setGrid,
-            () => $"{(warehouse.Text.Trim() is { Length: > 0 } w ? w : "sklad?")}" + (this.marked ? "" : $" · {percent.Text}%") + $" · {inventoryDate.Value:dd.MM HH:mm}");
-        openSettings = setOpen;
-
+        // Sozlamalar va Cheklar — bitta karta: bir bosishda yig'iladi/yoyiladi
         var checkGrid = Grid(64);
+
         checkGrid.Controls.Add(Field("Umumiy summa (NDS bilan, so'm)", target, "Hamma cheklarning jami summasi — cheklarga har xil bo'linadi"), 0, 0);
         checkGrid.Controls.Add(Field("Nechta chek", count, "Umumiy summa shuncha chekka bo'linadi"), 1, 0);
         // Markirovkalida qatorlar soni yo'q: chek summasi maqsadga yetguncha tovarlar ketma-ket olinadi
@@ -197,8 +196,14 @@ public sealed class UnmarkedPanel : UserControl
         var checks = new Panel { Dock = DockStyle.Top, Height = 48, Padding = new Padding(0, 2, 0, 0), BackColor = PanelStyle.Card };
         checks.Controls.Add(refresh);
         checks.Controls.Add(post);
-        var (checkCard, checkOpen) = Section("②", "Cheklar", checkGrid,
-            () => $"{target.Text} so'm · {count.Value} ta chek" + (this.marked ? "" : $" · {lines.Value} qator"), checks);
+        var both = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, BackColor = PanelStyle.Card };
+        both.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        setGrid.Dock = DockStyle.Fill; checkGrid.Dock = DockStyle.Fill;
+        both.Controls.Add(setGrid, 0, 0);
+        both.Controls.Add(checkGrid, 0, 1);
+        var (checkCard, checkOpen) = Section("①", "Cheklar", both,
+            () => $"{(warehouse.Text.Trim() is { Length: > 0 } w ? w : "sklad?")} · {percent.Text}% · {inventoryDate.Value:dd.MM HH:mm} · {target.Text} so'm · {count.Value} ta chek" + (this.marked ? "" : $" · {lines.Value} qator"), checks);
+        openSettings = checkOpen;
         openChecks = checkOpen;
 
         var buttons = new TableLayoutPanel { Dock = DockStyle.Top, Height = 48, ColumnCount = 3, Padding = new Padding(0, 8, 0, 4) };
@@ -246,8 +251,6 @@ public sealed class UnmarkedPanel : UserControl
         Controls.Add(buttons);
         Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8 });
         Controls.Add(checkCard);
-        Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8 });
-        Controls.Add(setCard);
         Controls.Add(header);
 
 
@@ -402,7 +405,7 @@ public sealed class UnmarkedPanel : UserControl
     }
 
     public string Describe() =>
-        $"{BaseTitle}: jami {Parse(target.Text):N0} so'm = {count.Value} ta chek × ≈{Parse(target.Text) / count.Value:N0} so'm" + (marked ? ", ketma-ket" : $", {lines.Value} ta qatordan") + (maxPerItem.Value > 0 ? $", bir tovardan ≤{maxPerItem.Value} dona" : "") + (marked ? ", natsenkasiz (o'zingiz qo'yasiz)" : $", +{percent.Text}%") +
+        $"{BaseTitle}: jami {Parse(target.Text):N0} so'm = {count.Value} ta chek × ≈{Parse(target.Text) / count.Value:N0} so'm" + (marked ? ", ketma-ket" : $", {lines.Value} ta qatordan") + (maxPerItem.Value > 0 ? $", bir tovardan ≤{maxPerItem.Value} dona" : "") + $", +{percent.Text}%" + (marked ? " (100 ga yaxlitlanadi)" : "") +
         (post.Checked ? ", provesti" : ", provesti qilinmaydi") +
         (refresh.Checked ? $", inventarizatsiya {inventoryDate.Value:dd.MM.yyyy HH:mm:ss}" : "");
 
@@ -412,7 +415,7 @@ public sealed class UnmarkedPanel : UserControl
         var owner = FindForm();
         if (ValidateInput() is { } problem) { Log(problem, "err"); if (confirm) MessageBox.Show(owner, problem, AppInfo.DisplayName); return; }
         var sum = Parse(target.Text)!.Value;
-        var pct = marked ? 0 : Parse(percent.Text)!.Value;
+        var pct = Parse(percent.Text)!.Value;
         var options = new UnmarkedOptions(Math.Round(sum / (int)count.Value, 2), (int)count.Value, (int)lines.Value, pct, warehouse.Text.Trim(), post.Checked)
             { RefreshInventory = refresh.Checked, InventoryNumber = prefs.InventoryNumber, MaxPerItem = (int)maxPerItem.Value, InventoryDate = inventoryDate.Value };
 

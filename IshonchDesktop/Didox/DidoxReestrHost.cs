@@ -17,6 +17,8 @@ public sealed class DidoxReestrSettings
     public bool Reestr { get; set; } = true;
     public bool Fakturalar { get; set; }
     public List<string> Statuses { get; set; } = ["signed"];
+    /// <summary>Kontragent STIR: bo'sh bo'lmasa — hamma tanlangan firmalardan faqat shu STIR bilan bo'lgan hujjatlar yuklanadi.</summary>
+    public string Partner { get; set; } = "";
     /// <summary>Bir marta kiritilgan / kalitlardan olingan firmalar: keyingi safar E-IMZO ishlamasa ham ro'yxatda turadi.</summary>
     public List<SavedFirm> Firms { get; set; } = [];
 
@@ -127,7 +129,7 @@ public sealed class DidoxReestrHost : IDisposable
                 stats = new { saved, err = errors },
                 logs = logs.Skip(Math.Clamp(since, 0, logs.Count)).ToList(), logCount = logs.Count,
                 outDir, error = lastError, results = results.ToList(),
-                saved = new { tins = settings.Tins, incoming = settings.Incoming, outgoing = settings.Outgoing, reestr = settings.Reestr, fakturalar = settings.Fakturalar, statuses = settings.Statuses },
+                saved = new { tins = settings.Tins, incoming = settings.Incoming, outgoing = settings.Outgoing, reestr = settings.Reestr, fakturalar = settings.Fakturalar, statuses = settings.Statuses, partner = settings.Partner },
                 statuses = DidoxInvoices.StatusGroups.Select(g => new { key = g.Key, name = g.Name }),
             };
         }
@@ -261,12 +263,14 @@ public sealed class DidoxReestrHost : IDisposable
             throw new InvalidOperationException("Sanani to'g'ri kiriting");
         if (d1 > d2) throw new InvalidOperationException("Boshlanish sanasi tugash sanasidan katta");
         if (groups.Count == 0) throw new InvalidOperationException("Kamida bitta hujjat holatini belgilang");
+        var partner = new string(S(msg, "partner").Where(char.IsAsciiDigit).ToArray());
+        if (partner.Length > 0 && partner.Length is not (9 or 14)) throw new InvalidOperationException("Kontragent STIR 9 ta raqam bo'lishi kerak (jismoniy shaxs uchun PINFL — 14) yoki bo'sh qoldiring");
         if (S(msg, "out").Trim() is { Length: > 0 } od) outDir = od;
         var chosen = firms.Where(f => tins.Contains(f.Tin)).ToList();
         if (chosen.Count == 0) throw new InvalidOperationException("Tanlangan firmalar ro'yxatda yo'q — kalitlarni qayta o'qing");
 
         settings.OutDir = outDir; settings.Tins = tins; settings.Incoming = incoming; settings.Outgoing = outgoing;
-        settings.Reestr = reestr; settings.Fakturalar = fakt; settings.Statuses = groups;
+        settings.Reestr = reestr; settings.Fakturalar = fakt; settings.Statuses = groups; settings.Partner = partner;
         settings.Save();
 
         CancellationTokenSource cts;
@@ -279,7 +283,7 @@ public sealed class DidoxReestrHost : IDisposable
         var groupSet = groups.ToHashSet();
         _ = Task.Run(async () =>
         {
-            try { await RunAsync(chosen, d1, d2, incoming, outgoing, reestr, fakt, groupSet, cts.Token); }
+            try { await RunAsync(chosen, d1, d2, incoming, outgoing, reestr, fakt, groupSet, partner, cts.Token); }
             catch (OperationCanceledException) when (cts.IsCancellationRequested) { Write("To'xtatildi.", "err"); }
             catch (Exception e)
             {
@@ -291,9 +295,9 @@ public sealed class DidoxReestrHost : IDisposable
         });
     }
 
-    async Task RunAsync(List<FirmInfo> chosen, DateOnly d1, DateOnly d2, bool incoming, bool outgoing, bool reestr, bool fakt, HashSet<string> groups, CancellationToken ct)
+    async Task RunAsync(List<FirmInfo> chosen, DateOnly d1, DateOnly d2, bool incoming, bool outgoing, bool reestr, bool fakt, HashSet<string> groups, string partner, CancellationToken ct)
     {
-        Write($"=== Didox: {chosen.Count} ta firma, {d1:dd.MM.yyyy} — {d2:dd.MM.yyyy}");
+        Write($"=== Didox: {chosen.Count} ta firma, {d1:dd.MM.yyyy} — {d2:dd.MM.yyyy}" + (partner.Length > 0 ? $", faqat kontragent STIR {partner} bilan" : ""));
         // Kirish (ERI parol oynasi) ketma-ket — DidoxContracts ichida bitta-bitta; login/parol bilan kirish navbatsiz — yuklashlar parallel (25 firmagacha)
         using var gate3 = new SemaphoreSlim(25);
         await Task.WhenAll(chosen.Select(async f =>
@@ -301,7 +305,7 @@ public sealed class DidoxReestrHost : IDisposable
             await gate3.WaitAsync(ct);
             try
             {
-                try { await FirmAsync(f, d1, d2, incoming, outgoing, reestr, fakt, groups, ct); }
+                try { await FirmAsync(f, d1, d2, incoming, outgoing, reestr, fakt, groups, partner, ct); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception e)
                 {
@@ -319,10 +323,10 @@ public sealed class DidoxReestrHost : IDisposable
         Write(errors > 0 ? $"TUGADI: {saved} ta fayl saqlandi, {errors} ta xatolik." : $"TUGADI: {saved} ta fayl saqlandi.", errors > 0 ? "" : "ok");
     }
 
-    async Task FirmAsync(FirmInfo f, DateOnly d1, DateOnly d2, bool incoming, bool outgoing, bool reestr, bool fakt, HashSet<string> groups, CancellationToken ct)
+    async Task FirmAsync(FirmInfo f, DateOnly d1, DateOnly d2, bool incoming, bool outgoing, bool reestr, bool fakt, HashSet<string> groups, string partner, CancellationToken ct)
     {
         var prefix = $"{SafeName(f.Name)} ({f.Tin}) - ";   // papka ochilmaydi: har firma — o'z Excel fayllari, bitta papkada
-        var period = $"{d1:dd.MM.yyyy}-{d2:dd.MM.yyyy}";
+        var period = $"{d1:dd.MM.yyyy}-{d2:dd.MM.yyyy}" + (partner.Length > 0 ? $" (STIR {partner})" : "");
         string? token = null;
         void St(string t) { lock (gate) status = $"{f.Name}: {t}"; }
         async Task<string> Login()
@@ -346,7 +350,7 @@ public sealed class DidoxReestrHost : IDisposable
         }
 
         var statusCodes = string.Join(',', DidoxInvoices.StatusGroups.Where(g => groups.Contains(g.Key)).SelectMany(g => g.Codes).Distinct());
-        var opt = new DidoxRegistry.Options(statusCodes, ReuseReady: false);
+        var opt = new DidoxRegistry.Options(statusCodes, ReuseReady: false, PartnerTin: partner.Length > 0 ? partner : null);
         foreach (var isOut in new[] { false, true })
         {
             if (isOut ? !outgoing : !incoming) continue;
@@ -359,23 +363,43 @@ public sealed class DidoxReestrHost : IDisposable
                 var p = await With(t => DidoxRegistry.RequestAsync(t, d1, d2, path, x => St($"{Kind} reestr: {x}"), ct, isOut, null, opt));
                 if (p is not null)
                     await With(async t => { await DidoxRegistry.WaitAsync(t, p, path, x => St($"{Kind} reestr: {x}"), ct, null); return 0; });
-                Done(path, $"[{f.Name}] {Kind} reestr {period} -> {path}");
+                // Fayl nomiga qo'shiladi: ichida hujjat bormi yoki bo'shmi
+                var has = CountDataRows(path) > 0;
+                var named = path[..^".xlsx".Length] + (has ? " - ma'lumot bor" : " - bo'sh") + ".xlsx";
+                File.Move(path, named, overwrite: true);
+                Done(named, $"[{f.Name}] {Kind} reestr {period}: {(has ? "ma'lumot bor" : "bo'sh")} -> {named}");
             }
             if (fakt)
             {
                 ct.ThrowIfCancellationRequested();
                 var path = Path.Combine(outDir, $"{prefix}Didox fakturalar {kind} {period}.xlsx");
                 St($"{Kind} fakturalar ro'yxati o'qilmoqda...");
-                var items = await With(t => DidoxInvoices.ListAsync(t, d1, d2, isOut, ct));
+                var items = await With(t => DidoxInvoices.ListAsync(t, d1, d2, isOut, ct, partner.Length > 0 ? partner : null));
                 items = DidoxInvoices.FilterStatus(items, groups);
                 if (items.Count == 0) { Write($"[{f.Name}] {Kind} fakturalar {period}: mos faktura yo'q", "dim"); continue; }
                 Write($"[{f.Name}] {Kind}: ro'yxatda {items.Count} ta faktura, ichini o'qiyapman...");
                 var invs = await With(t => DidoxInvoices.LoadAsync(t, items, isOut, (a, b) => St($"{Kind} fakturalar o'qilmoqda {a}/{b}"), ct));
                 var notFull = invs.Count(v => !v.Full);
+                path = path[..^".xlsx".Length] + " - ma'lumot bor.xlsx";
                 await Task.Run(() => DidoxInvoices.Save(path, invs, isOut), ct);
                 Done(path, $"[{f.Name}] {Kind} fakturalar: {invs.Count} ta{(notFull > 0 ? $" ({notFull} tasining ichi o'qilmadi)" : "")} -> {path}");
             }
         }
+    }
+
+    /// <summary>Reestr Excelidagi ma'lumot qatorlari soni (birinchi ustun — tartib raqami, sarlavha va bo'sh qatorlar sanalmaydi).</summary>
+    static int CountDataRows(string path)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var rd = ExcelDataReader.ExcelReaderFactory.CreateReader(fs);
+            var n = 0;
+            while (rd.Read())
+                if (rd.FieldCount > 0 && rd.GetValue(0) is { } v && int.TryParse(Convert.ToString(v, CultureInfo.InvariantCulture)?.Trim(), out var i) && i > 0) n++;
+            return n;
+        }
+        catch (Exception e) { Log.Error("didox.reestr.count", e); return 1; }   // o'qib bo'lmasa — «ma'lumot bor» deb qoldiramiz (yo'qotib qo'ymaslik uchun)
     }
 
     void Done(string path, string msg)

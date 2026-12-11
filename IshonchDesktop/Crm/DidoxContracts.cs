@@ -37,7 +37,7 @@ public sealed class DidoxLoginCancelledException : InvalidOperationException
 /// firmaning ERI kaliti bilan (E-IMZO, parol faqat E-IMZO oynasida kiritiladi). Parol bilan kirish YO'Q.
 /// Token jurnalga chiqmaydi.
 /// </summary>
-public sealed class DidoxContracts
+public sealed partial class DidoxContracts
 {
     const string Api = "https://api2.didox.uz";
 
@@ -86,8 +86,14 @@ public sealed class DidoxContracts
     /// <summary>CRM'dagi firma nomi bo'yicha STIR: Ishonch bazalari ro'yxatidan (aniq mos nom).</summary>
     public static List<Firm> FindFirm(string crmName, IEnumerable<BaseEntry> bases)
     {
-        var key = NormName(crmName);
         var all = bases.Where(b => b.Inn.Trim().Length > 0).Select(b => new Firm(b.Inn.Trim(), b.Firm)).ToList();
+        return FindFirm(crmName, all);
+    }
+
+    /// <summary>CRM'dagi firma nomi bo'yicha STIR: berilgan firmalar ro'yxatidan (aniq mos nom, so'ng taxminiy).</summary>
+    public static List<Firm> FindFirm(string crmName, List<Firm> all)
+    {
+        var key = NormName(crmName);
         // Avval aniq nom (qavsdagi izoh bilan); topilmasa — izohsiz. Shunda «X (ANDIJON)» va «X (NAMANGAN)» aralashmaydi,
         // agar CRM nomi ulardan biriga aniq mos kelsa
         var strict = NormName(crmName, true);

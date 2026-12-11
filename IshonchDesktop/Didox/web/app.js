@@ -134,6 +134,7 @@
 
   // ---------- papka va boshqaruv
   $("outDir").oninput = () => { S.outTouched = true; };
+  $("partner").oninput = () => { S.partnerTouched = true; $("partner").value = $("partner").value.replace(/\D/g, ""); };
   $("outDir").onchange = () => api("setDir", { dir: $("outDir").value }).catch(() => {});
   $("pickDir").onclick = () => api("pickDir").then((j) => { if (j.path) { $("outDir").value = j.path; S.outTouched = false; } }).catch(() => {});
   $("openDir").onclick = () => api("openDir", { dir: $("outDir").value }).catch(() => {});
@@ -146,7 +147,7 @@
     S.stopped = false;
     $("results").innerHTML = "";
     api("start", { d1: toIso(a), d2: toIso(b), tins: [...S.selected], out: $("outDir").value, incoming: dir.includes("in"), outgoing: dir.includes("out"),
-                   reestr: kind.includes("reestr"), fakturalar: kind.includes("fakt"), statuses: checked("#statuses") }).catch(() => {});
+                   reestr: kind.includes("reestr"), fakturalar: kind.includes("fakt"), statuses: checked("#statuses"), partner: $("partner").value }).catch(() => {});
   };
   $("stopBtn").onclick = () => api("stop").then(() => { S.stopped = true; toast("To'xtatilmoqda…"); }).catch(() => {});
   $("results").onclick = (e) => { const b = e.target.closest("button[data-p]"); if (b) api("openFile", { path: b.dataset.p }).catch(() => {}); };
@@ -159,6 +160,7 @@
         `<label><input type="checkbox" value="${x.key}" ${s.saved.statuses.includes(x.key) ? "checked" : ""}><span>${esc(x.name)}</span></label>`).join("");
       document.querySelectorAll("#dir input").forEach((i) => i.checked = i.value === "in" ? s.saved.incoming : s.saved.outgoing);
       document.querySelectorAll("#kind input").forEach((i) => i.checked = i.value === "reestr" ? s.saved.reestr : s.saved.fakturalar);
+      if (document.activeElement !== $("partner") && !S.partnerTouched) $("partner").value = s.saved.partner || "";
       S.selected = new Set(s.saved.tins);
     }
     if (!S.outTouched && document.activeElement !== $("outDir")) $("outDir").value = s.outDir;

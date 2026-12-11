@@ -721,6 +721,86 @@
     } finally { filterBusy = false; }
   }
   setInterval(() => { if (!/\/new-payments/.test(location.pathname)) { filterPath = ''; filterTries = 0; } else autoFilter(); }, 1500);
+  // ---- «Ишончномани юбориш» oynasi: Didox'da ishonchnoma QORALAMASINI yaratish ----
+  // Oynadagi ma'lumot (firma, ta'minotchi, shartnoma, summa, maqsad) Ishonch'ga yuboriladi; Didox'da qoralama yaratilgach
+  // «Ишончнома рақами» katagiga shu raqam yoziladi. «Юбориш» ni o'zingiz bosasiz.
+  const dovDialog = () => [...document.querySelectorAll('[role=dialog]')].filter(vis)
+    .find((d) => /Ишончномани юбориш|Ishonchnomani yuborish/i.test(d.textContent));
+  let dovBar = null, dovBtn = null, dovMsg = null, dovBusy = false;
+  const dovSay = (text, kind) => {
+    if (!dovMsg) return;
+    dovMsg.textContent = text;
+    dovMsg.style.color = kind === 'err' ? '#b91c1c' : kind === 'ok' ? '#166534' : kind === 'warn' ? '#92400e' : '#374151';
+  };
+  // «Label: qiymat» — qiymat shu qatorda yoki keyingi qatorda bo'lishi mumkin
+  const dovGet = (txt, re) => { const m = re.exec(txt); return m ? norm(m[1]) : ''; };
+  const dovRead = (dlg) => {
+    const t = dlg.innerText.replace(/\r/g, '');
+    const L = (label) => dovGet(t, new RegExp('(?:' + label + ')\\s*:?\\s*\\n?\\s*([^\\n]+)', 'i'));
+    const contract = L('Шартнома рақами ва санаси|Shartnoma raqami va sanasi');
+    const cm = /^(.+?)\s*[•·\-–]\s*(\d{2}\.\d{2}\.\d{4})\s*$/.exec(contract) || [];
+    const sum = L('Умумий қиймат|Umumiy qiymat').replace(/UZS/i, '').replace(/\s/g, '').replace(',', '.');
+    // «Таъминотчи фирмаси» va «Таъминотчи фирмаси ИНН» alohida qatorlar: INN uchun aniq label olinadi
+    const tin = (L('Таъминотчи фирмаси ИНН|Ta.minotchi firmasi INN').match(/\d{9,14}/) || [''])[0];
+    const sup = dovGet(t, /Таъминотчи фирмаси\s*:?\s*\n?\s*([^\n]+?)\s*\n+\s*Таъминотчи фирмаси ИНН/i) || L('Таъминотчи фирмаси');
+    return {
+      firm: L('Фирма номи|Firma nomi'), supplierName: sup, supplierTin: tin,
+      contractNo: norm(cm[1] || ''), contractDate: cm[2] || '', amount: parseFloat(sum) || 0,
+      purpose: L('Тўлов мақсади|To.lov maqsadi'),
+    };
+  };
+  function dovEnsure() {
+    const dlg = dovDialog();
+    if (!dlg) { dovBar = dovBtn = dovMsg = null; return; }
+    if (dovBar && dlg.contains(dovBar)) return;
+    // Ma'lumot kartochkasidan keyin (u topilmasa — «Ишончнома рақами» maydoni oldidan)
+    const card = [...dlg.querySelectorAll('div')]
+      .filter((e) => /Умумий қиймат|Umumiy qiymat/i.test(e.textContent) && /Таъминотчи|Ta.minotchi/i.test(e.textContent) && !e.querySelector('input,textarea,label'))
+      .sort((a, b) => a.textContent.length - b.textContent.length)[0];
+    const lab = [...dlg.querySelectorAll('label')].find((l) => /Ишончнома рақами|Ishonchnoma raqami/i.test(norm(l.textContent)));
+    if (!card && !lab) return;
+    dovBar = document.createElement('div');
+    dovBar.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0;padding:8px 10px;border:1px dashed #16a34a;border-radius:8px;background:#f0fdf4;font:13px Inter,Segoe UI,sans-serif';
+    dovBtn = document.createElement('button');
+    dovBtn.type = 'button';
+    dovBtn.textContent = '📝 Didox\'da qoralama yaratish';
+    dovBtn.style.cssText = 'background:#16a34a;color:#fff;border:0;border-radius:6px;padding:6px 12px;font-weight:600;cursor:pointer;white-space:nowrap';
+    dovMsg = document.createElement('span');
+    dovMsg.style.flexBasis = '100%';
+    dovMsg.textContent = 'Firma Didox\'ida ishonchnoma qoralamasi yaratiladi (bugungi sana, oy oxirigacha), raqam pastdagi katakka yoziladi. Imzolanmaydi va yuborilmaydi.';
+    dovMsg.style.color = '#374151';
+    dovBar.append(dovBtn, dovMsg);
+    if (card) card.insertAdjacentElement('afterend', dovBar);
+    else lab.parentElement.insertAdjacentElement('beforebegin', dovBar);
+    dovBtn.onclick = () => {
+      if (dovBusy) return;
+      const d = dovDialog();
+      if (!d) return;
+      const x = dovRead(d);
+      if (!x.firm || !/^\d{9,14}$/.test(x.supplierTin)) { dovSay('Oynadan firma yoki ta\'minotchi INN o\'qilmadi.', 'err'); diag('ishonchnoma oynasi o\'qilmadi: ' + JSON.stringify(x)); return; }
+      if (!x.contractNo || !x.contractDate) { dovSay('Shartnoma raqami va sanasi o\'qilmadi.', 'err'); return; }
+      if (!(x.amount > 0)) { dovSay('Umumiy qiymat o\'qilmadi.', 'err'); return; }
+      dovBusy = true; dovBtn.disabled = true; dovBtn.style.opacity = '.6';
+      dovSay('Didox\'ga kirilmoqda…');
+      chrome.webview.postMessage({ kind: 'crmDovernost', ...x });
+    };
+  }
+  chrome.webview.addEventListener('message', (ev) => {
+    const d = ev.data || {};
+    if (!dovBusy || (d.kind !== 'crmDovStatus' && d.kind !== 'crmStatus')) return;
+    if (d.text) dovSay(d.text, d.level);
+    if (d.done) {
+      dovBusy = false;
+      if (dovBtn) { dovBtn.disabled = false; dovBtn.style.opacity = ''; }
+      if (d.kind === 'crmDovStatus' && d.number) {
+        const dlg = dovDialog();
+        const inp = dlg && [...dlg.querySelectorAll('input')].find((i) => /Ишончнома рақами|Ishonchnoma raqami/i.test(i.placeholder));
+        if (inp) setValue(inp, d.number);
+      }
+    }
+  });
+  setInterval(dovEnsure, 1000);
+
   addEventListener('DOMContentLoaded', () => chrome.webview.postMessage({ kind: 'crmReady' }));
 
   // Skript hujjat yaratilayotganda ishlaydi (documentElement hali yo'q bo'lishi mumkin): document kuzatiladi, zaxira — taymer

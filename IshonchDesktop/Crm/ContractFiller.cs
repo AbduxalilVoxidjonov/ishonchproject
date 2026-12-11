@@ -100,7 +100,8 @@ public static class ContractFiller
         {
             Req? req;
             try { req = JsonSerializer.Deserialize<Req>(e.WebMessageAsJson, Json); } catch { return; }
-            if (req?.Kind == "crmFill") await HandleAsync(core, req, bases());
+            if (req?.Kind == "crmDovernost") await DovernostAsync(core, e.WebMessageAsJson, bases());
+            else if (req?.Kind == "crmFill") await HandleAsync(core, req, bases());
             else if (req?.Kind == "crmPick") await PickAsync(core, req);
             else if (req?.Kind == "crmPreview") await PreviewAsync(core, req, tab);
             else if (req?.Kind == "crmClick")
@@ -141,6 +142,55 @@ public static class ContractFiller
             core.PostWebMessageAsJson(node.ToJsonString());
         }
         catch { /* sahifa yopilgan */ }
+    }
+
+    sealed record DovReq(string Firm, string SupplierName, string SupplierTin, string ContractNo, string ContractDate, decimal Amount, string Purpose);
+
+    static void DovStatus(CoreWebView2 core, string text, string level = "", bool done = false, string number = "") =>
+        Post(core, new { kind = "crmDovStatus", text, level, done, number });
+
+    /// <summary>
+    /// «Ишончномани юбориш» oynasidagi ma'lumot bo'yicha firma Didox'ida ishonchnoma QORALAMASI yaratiladi (imzolanmaydi, yuborilmaydi).
+    /// Didox'ga firma login/paroli bilan (saqlangan bo'lsa), bo'lmasa ERI kalit bilan kiriladi.
+    /// </summary>
+    static async Task DovernostAsync(CoreWebView2 core, string json, IEnumerable<BaseEntry> bases)
+    {
+        DovReq? r;
+        try { r = JsonSerializer.Deserialize<DovReq>(json, Json); } catch { r = null; }
+        if (r is null || r.SupplierTin.Trim().Length == 0 || r.Firm.Trim().Length == 0)
+        {
+            DovStatus(core, "Oynadan firma yoki ta'minotchi STIRi o'qilmadi.", "err", true);
+            return;
+        }
+        Log.Write($"CRM ishonchnoma: firma «{r.Firm}», ta'minotchi {r.SupplierTin}, shartnoma {r.ContractNo} • {r.ContractDate}, summa {r.Amount}");
+        try
+        {
+            // Firma nomi bo'yicha: «Didoxdan reestr» ro'yxatidagi va 1C bazalaridagi firmalar; topilsa kalit tanlash oynasi chiqmaydi
+            var known = IshonchDesktop.Didox.DidoxReestrSettings.Load().Firms.Where(f => f.Tin.Length > 0).Select(f => new DidoxContracts.Firm(f.Tin, f.Name)).ToList();
+            known.AddRange(bases.Where(b => b.Inn.Trim().Length > 0).Select(b => new DidoxContracts.Firm(b.Inn.Trim(), b.Firm)));
+            var hits = DidoxContracts.FindFirm(r.Firm, known);
+            (DidoxContracts.Firm firm, EImzoCert? cert, bool remembered)? resolved;
+            if (hits.Count > 0)
+            {
+                var one = hits.FirstOrDefault(f => IshonchDesktop.Cheklar.KabinetAuto.HasDidoxPassword(f.Tin)) ?? hits[0];
+                Log.Write($"CRM ishonchnoma: «{r.Firm}» -> {one.Name} ({one.Tin}) ro'yxatdan topildi");
+                resolved = (one, (EImzoCert?)null, true);
+            }
+            else resolved = await ResolveFirmAsync(core, r.Firm, bases);
+            if (resolved is not { } res0) { DovStatus(core, "Firma aniqlanmadi.", "err", true); return; }
+            resolved = res0;
+            var didox = new DidoxContracts();
+            var token = await didox.TokenAsync(res0.firm, t => DovStatus(core, t), res0.cert);
+            DovStatus(core, "Didox'da qoralama yaratilmoqda…");
+            var res = await didox.CreateDovernostDraftAsync(token, res0.firm, new DovernostRequest(r.SupplierTin, r.SupplierName, r.ContractNo, r.ContractDate, r.Amount, r.Purpose), DateTime.Today);
+            var text = $"Didox'da qoralama yaratildi: № {res.Number}, {res.Date} — {res.Expire} gacha" + (res.Agent.Length > 0 ? $", ishonchli shaxs: {res.Agent}" : "") + ". " + res.ContractNote;
+            DovStatus(core, text.Trim(), res.ContractNote.Length > 0 ? "warn" : "ok", true, res.Number);
+        }
+        catch (Exception e)
+        {
+            Log.Error("CRM ishonchnoma", e);
+            DovStatus(core, e.Message, "err", true);
+        }
     }
 
     static void Status(CoreWebView2 core, string text, string level = "", bool done = false) =>

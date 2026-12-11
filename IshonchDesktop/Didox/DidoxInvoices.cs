@@ -74,7 +74,7 @@ public static class DidoxInvoices
     // ---- ro'yxat -----------------------------------------------------------------------------------
 
     /// <summary>Ro'yxat [from, to] (hujjat sanasi bo'yicha); «Ishonchli vakil» bo'limi bilan. <paramref name="outgoing"/>: owner=1 (chiquvchi).</summary>
-    public static async Task<List<JsonObject>> ListAsync(string token, DateOnly from, DateOnly to, bool outgoing, CancellationToken ct)
+    public static async Task<List<JsonObject>> ListAsync(string token, DateOnly from, DateOnly to, bool outgoing, CancellationToken ct, string? partnerTin = null)
     {
         var cutoff = from.AddDays(-45).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var dan = from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -94,7 +94,8 @@ public static class DidoxInvoices
                 if (items.Count == 0 || page * 100 >= total || items.All(x => string.CompareOrdinal(Str(x["doc_date"]) is { Length: > 0 } d ? d : "9999", cutoff) < 0)) break;
             }
         }
-        return res.Where(x => Types.Contains(Str(x["doctype"])) && Str(x["doc_date"]) is { Length: >= 10 } d
+        return res.Where(x => (string.IsNullOrEmpty(partnerTin) || Str(x["partnerTin"]) == partnerTin)
+            && Types.Contains(Str(x["doctype"])) && Str(x["doc_date"]) is { Length: >= 10 } d
             && string.CompareOrdinal(d[..10], dan) >= 0 && string.CompareOrdinal(d[..10], gacha) <= 0).ToList();
     }
 
